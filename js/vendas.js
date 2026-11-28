@@ -124,6 +124,13 @@ window.Vendas = (() => {
         PlanLimitService.canCreateSale(),
         "registrar novas vendas",
       );
+    const individual = typeof window.SaleMoney?.DISCOUNT_POLICY === 'string' &&
+      d.monetaryPolicy === window.SaleMoney.DISCOUNT_POLICY;
+    if ((d.discountBreakdown !== undefined || d.itens?.some(item => item.descontoItem !== undefined)) && !individual)
+      throw Error('Atualize o aplicativo para salvar o desconto por produto. O carrinho foi preservado.');
+    const discountQuote = individual ? window.SaleMoney.assertSale(d) : null;
+    if (individual && (d.onlineOrderId || !d.ajusteManual || d.appliedCampaignIds?.length))
+      throw Error('Revise os descontos antes de registrar a venda.');
     let criada;
     const nextData = typeof structuredClone === "function"
       ? structuredClone(currentData)
@@ -131,7 +138,7 @@ window.Vendas = (() => {
     ((db) => {
       const cliente = db.clientes.find((c) => c.id === d.clienteId),
         data = new Date().toISOString(), actor = window.TeamAccess?.actor?.() || {};
-      const itensComCampanha = d.onlineOrderId ? d.itens :
+      const itensComCampanha = d.onlineOrderId || individual ? d.itens :
         window.Campanhas?.aplicarBeneficios?.(d.itens, d.clienteId, {
           manualAdjustment: Boolean(d.ajusteManual),
           selectedCampaignIds: d.appliedCampaignIds || [],
@@ -203,9 +210,15 @@ window.Vendas = (() => {
           quantidade,
           quantity: quantidade,
           precoOriginal,
+          ...(individual ? {
+            precoBaseUnitario: i.precoBaseUnitario ?? precoOriginal,
+            ...(i.descontoItem ? {descontoItem: {...i.descontoItem}} : {}),
+            descontoItemCents: discountQuote.lines[itemIndex].itemDiscountCents,
+            descontoGeralCents: discountQuote.lines[itemIndex].generalDiscountCents,
+          } : {}),
           precoFinalUnitario,
           custoUnitario,
-          subtotalOriginal,
+          subtotalOriginal: individual ? discountQuote.lines[itemIndex].baseCents / 100 : subtotalOriginal,
           subtotalFinal,
           custoTotal,
           lucro: subtotalFinal - custoTotal,
@@ -224,14 +237,14 @@ window.Vendas = (() => {
         if(item.quantidade!==1)throw Error('Cada execução de serviço deve ter quantidade 1.');
         if(item.serviceCostSnapshot){item.custoUnitario=item.costSnapshot=item.serviceCostSnapshot.estimatedCost;item.custoTotal=item.custoUnitario;item.lucro=item.subtotalFinal-item.custoTotal;}
       }
-      const monetary = d.onlineOrderId ? null : window.SaleMoney.summarize(itens);
+      const monetary = d.onlineOrderId ? null : discountQuote || window.SaleMoney.summarize(itens);
       if (FOUR_DECIMAL_INTAKE_PAUSED && monetary?.lines.some(line=>line.unit4%100!==0))
         throw Error('Novas vendas com preço fracionado estão temporariamente pausadas. Revise os preços em centavos; seu carrinho foi preservado.');
       if (monetary) itens.forEach((item,index)=>{
         item.subtotalFinal=monetary.lines[index].totalCents/100;
         item.lucro=item.subtotalFinal-item.custoTotal;
       });
-      const subtotalOriginal = itens.reduce(
+      const subtotalOriginal = individual ? discountQuote.discountBreakdown.baseCents / 100 : itens.reduce(
           (s, i) => s + i.subtotalOriginal,
           0,
         ),
@@ -254,7 +267,8 @@ window.Vendas = (() => {
         operationId,
         idempotencyKey: operationId,
         syncPipelineVersion: 2,
-        ...(monetary ? {monetaryPolicy: window.SaleMoney.POLICY} : {}),
+        ...(monetary ? {monetaryPolicy: individual ? discountQuote.policy : window.SaleMoney.POLICY} : {}),
+        ...(individual ? {discountBreakdown: discountQuote.discountBreakdown} : {}),
         clienteId: d.clienteId || null,
         clientId: d.clienteId || null,
         customerId: d.clienteId || null,

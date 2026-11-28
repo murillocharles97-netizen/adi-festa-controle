@@ -38,9 +38,19 @@ window.Modais=(()=>{
   const {dinheiro,escapar}=Utils;
   const value=sale=>Number(sale?.valorFinal??sale?.valorTotal??0);
   const unitPrice=item=>Number(item?.precoFinalUnitario??item?.precoUnitario??0);
-  const precise=sale=>sale?.monetaryPolicy==='unit4-total-cent-v1';
-  const unitLabel=(sale,item)=>precise(sale)?unitPrice(item).toLocaleString('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:2,maximumFractionDigits:4}):dinheiro(unitPrice(item));
+  const itemDiscountSale=sale=>sale?.monetaryPolicy==='line-discounts-cent-v2';
+  const precise=sale=>sale?.monetaryPolicy==='unit4-total-cent-v1'||itemDiscountSale(sale);
+  const unitLabel=(sale,item)=>precise(sale)?(itemDiscountSale(sale)?Number(item.precoBaseUnitario??item.precoOriginal??unitPrice(item)):unitPrice(item)).toLocaleString('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:2,maximumFractionDigits:4}):dinheiro(unitPrice(item));
   const lineValue=(sale,item)=>precise(sale)&&Number.isFinite(item.subtotalFinal)?item.subtotalFinal:Number(item.quantidade||0)*unitPrice(item);
+  const lineDiscountLabel=(sale,item)=>itemDiscountSale(sale)&&Number(item.descontoItemCents)>0? `Desconto do item: -${dinheiro(item.descontoItemCents/100)}` : '';
+  function discountLines(sale){
+    if(!itemDiscountSale(sale))return Number(sale.descontoTotal)>0?[['Desconto',sale.descontoTotal]]:[];
+    const {generalCents=0,itemCents=0}=sale.discountBreakdown||{};
+    return [
+      ...(generalCents>0?[['Desconto geral',generalCents/100]]:[]),
+      ...(itemCents+generalCents>0?[['Economia total',(itemCents+generalCents)/100]]:[]),
+    ];
+  }
   const debt=balance=>Math.abs(Math.min(0,Number(balance||0)));
   const isMobile=()=>matchMedia('(max-width:767px)').matches;
   const paymentLabels={pix:'Pix',dinheiro:'Dinheiro',cartao:'Cartão',cartao_presencial:'Cartão presencial',credito:'Cartão de crédito',debito:'Cartão de débito',entrega:'Pago na entrega',pago:'Pago',fiado:'Fiado'};
@@ -101,6 +111,17 @@ window.Modais=(()=>{
       if(Number(sale.troco)>0)lines.push('','↩️ Troco:',dinheiro(sale.troco));
       lines.push('','✅ Pagamento confirmado','','Obrigado pela preferência! 💚','Até a próxima.');
     }
+    if(itemDiscountSale(sale)){
+      lines.push('','Itens da venda:');
+      for(const item of sale.itens||[]){
+        const discount=lineDiscountLabel(sale,item);
+        lines.push(`${item.quantidade} × ${item.nome} · Original por unidade: ${unitLabel(sale,item)}`);
+        if(discount)lines.push(discount);
+        lines.push(`Líquido do item: ${dinheiro(lineValue(sale,item))}`);
+      }
+      for(const [label,amount] of discountLines(sale))lines.push(`${label}: ${dinheiro(amount)}`);
+      lines.push(`Total da venda: ${amount}`);
+    }
     const campaignLines=(sale.campaignReceiptSummary||[]).map(item=>`🎁 ${item.campaignName}: ${item.text}${item.rewardUnlocked?` · ${item.rewardUnlocked} recompensa disponível`:''}`);
     if(sale.serviceBeneficiaryName&&sale.status!=='fiado')lines.push('','Cliente atendido:',sale.serviceBeneficiaryName,'Responsável pelo pagamento:',customerName||'Venda avulsa');
     if(campaignLines.length)lines.push('','Benefícios da compra:',...campaignLines);
@@ -121,7 +142,7 @@ window.Modais=(()=>{
     const renewalLines=recurringItems(sale).length;
     const installmentLines=sale.installmentPlan?window.InstallmentCredit.text(sale).split('\n'):[];
     const beneficiaryLines=sale.serviceBeneficiaryName?wrapText(probe,`Cliente atendido: ${sale.serviceBeneficiaryName}`,400):[];
-    const height=(business.branded?110:0)+installmentLines.length*42+520+(sale.itens||[]).length*70+extraLines*20+renewalLines*42+(sale.status==='fiado'?125:0)+(sale.source==='exchange_credit_checkout'?70:0)+(sale.observacao?70:0)+campaignLines*48+beneficiaryLines.length*20;
+    const height=(business.branded?110:0)+installmentLines.length*42+520+(sale.itens||[]).length*70+extraLines*20+renewalLines*42+(sale.status==='fiado'?125:0)+(sale.source==='exchange_credit_checkout'?70:0)+(sale.observacao?70:0)+campaignLines*48+beneficiaryLines.length*20+(itemDiscountSale(sale)?(sale.itens||[]).filter(item=>lineDiscountLabel(sale,item)).length*19+50:0);
     const canvas=document.createElement('canvas');canvas.width=width*scale;canvas.height=height*scale;
     const context=canvas.getContext('2d');context.scale(scale,scale);context.fillStyle='#fff';context.fillRect(0,0,width,height);context.textBaseline='alphabetic';
     let headingBottom=68;
@@ -142,10 +163,12 @@ window.Modais=(()=>{
       itemLines[index].forEach(line=>{context.fillText(line,25,y);y+=19});
       context.font='13px Arial';context.fillStyle='#697586';context.fillText(`${item.quantidade} × ${unitLabel(sale,item)}`,25,y);
       context.textAlign='right';context.fillStyle='#344052';context.fillText(dinheiro(lineValue(sale,item)),width-25,y);y+=34;
+      const discount=lineDiscountLabel(sale,item);
+      if(discount){context.textAlign='left';context.font='12px Arial';context.fillStyle='#697586';context.fillText(discount,25,y-14);y+=19}
       if(item.productType==='recurring'&&item.subscriptionExpiresAt){context.textAlign='left';context.font='12px Arial';context.fillStyle='#087d64';context.fillText(`${item.subscriptionAction==='renewal'?'Renovado':'Ativo'} até ${new Date(item.subscriptionExpiresAt).toLocaleDateString('pt-BR')} · ${durationLabel(item)}`,25,y);y+=26}
     });
     context.setLineDash([]);context.textAlign='left';context.font='14px Arial';context.fillStyle='#344052';context.fillText(`Subtotal: ${dinheiro(sale.subtotalOriginal??value(sale))}`,25,y);
-    if(Number(sale.descontoTotal)>0){y+=25;context.fillStyle='#bd303b';context.fillText(`Desconto: -${dinheiro(sale.descontoTotal)}`,25,y)}
+    for(const [label,amount] of discountLines(sale)){y+=25;context.fillStyle='#bd303b';context.fillText(`${label}: ${label==='Economia total'?'':'-'}${dinheiro(amount)}`,25,y)}
     y+=36;context.fillStyle='#344052';context.font='bold 19px Arial';context.fillText('VALOR FINAL',25,y);context.textAlign='right';context.fillText(dinheiro(value(sale)),width-25,y);
     y+=38;context.textAlign='center';context.fillStyle=sale.status==='fiado'?'#a86600':'#087d64';context.font='bold 15px Arial';context.fillText(`FORMA DE PAGAMENTO: ${paymentLabel(sale).toUpperCase()}`,width/2,y);
     if(sale.source==='exchange_credit_checkout'){y+=30;context.textAlign='left';context.fillStyle='#344052';context.font='14px Arial';context.fillText(`Crédito de troca: ${dinheiro(Number(sale.exchangeCreditUsedCents||0)/100)}`,35,y);y+=25;context.fillText(`Complemento recebido: ${dinheiro(Number(sale.cashReceivedCents||0)/100)}`,35,y)}
@@ -173,10 +196,10 @@ window.Modais=(()=>{
     return`<section class="sale-operation-status">${checks.map(([icon,label])=>`<span><i data-lucide="${icon}"></i>${label}</span>`).join('')}${pending?'<p><i data-lucide="cloud-off"></i> Venda salva neste aparelho e aguardando sincronização.</p>':''}</section>`;
   }
   function itemsMarkup(sale){
-    return(sale.itens||[]).map(item=>`<div class="receipt-line sale-receipt-item"><span><b>${escapar(item.nome)}</b><small>${Number(item.quantidade||0)} × ${unitLabel(sale,item)}</small>${window.FlexibleServiceUI?.summary(item)||""}${item.productType==='recurring'&&item.subscriptionExpiresAt?`<small class="receipt-renewal-validity"><b>${item.subscriptionAction==='renewal'?'Renovado':'Ativo'} até ${new Date(item.subscriptionExpiresAt).toLocaleDateString('pt-BR')}</b> · ${durationLabel(item)}</small>`:''}</span><strong>${dinheiro(lineValue(sale,item))}</strong></div>`).join('');
+    return(sale.itens||[]).map(item=>`<div class="receipt-line sale-receipt-item"><span><b>${escapar(item.nome)}</b><small>${Number(item.quantidade||0)} × ${unitLabel(sale,item)}</small>${lineDiscountLabel(sale,item)?'<small>'+lineDiscountLabel(sale,item)+'</small>':''}${window.FlexibleServiceUI?.summary(item)||""}${item.productType==='recurring'&&item.subscriptionExpiresAt?`<small class="receipt-renewal-validity"><b>${item.subscriptionAction==='renewal'?'Renovado':'Ativo'} até ${new Date(item.subscriptionExpiresAt).toLocaleDateString('pt-BR')}</b> · ${durationLabel(item)}</small>`:''}</span><strong>${dinheiro(lineValue(sale,item))}</strong></div>`).join('');
   }
   function receiptMarkup(sale,customer,business){
-    const discount=Number(sale.descontoTotal)>0?`<div class="receipt-line"><span>Desconto</span><strong>-${dinheiro(sale.descontoTotal)}</strong></div>`:'';
+    const discount=discountLines(sale).map(([label,amount])=>`<div class="receipt-line"><span>${label}</span><strong>${label==='Economia total'?'':'-'}${dinheiro(amount)}</strong></div>`).join('');
     const financed=sale.status==='fiado'?(saleOnlyDebt(sale,customer)?`<div class="receipt-debt"><div><span>Valor fiado desta venda</span><strong>${dinheiro(value(sale))}</strong></div><div><span>Recebido no momento da venda</span><strong>${dinheiro(0)}</strong></div><small>Comprovante referente somente a esta venda.</small></div>`:`<div class="receipt-debt"><div><span>Saldo anterior</span><strong>${dinheiro(debt(sale.saldoAnterior))}</strong></div><div><span>Valor fiado nesta venda</span><strong>${dinheiro(value(sale))}</strong></div><div><span>${sale.installmentPlan?"Total contratado em aberto (inclui futuras)":"Total em aberto agora"}</span><strong>${dinheiro(debt(sale.saldoAtual))}</strong></div></div>`):'';
     const paid=sale.status!=='fiado'?`<div class="sale-payment-confirmed"><i data-lucide="badge-check"></i><span><b>${paymentLabel(sale)}</b><small>Pagamento confirmado</small>${Number(sale.valorRecebido)>0?`<small>Recebido: ${dinheiro(sale.valorRecebido)}</small>`:''}${Number(sale.troco)>0?`<small>Troco: ${dinheiro(sale.troco)}</small>`:''}</span></div>${terminalPaymentMarkup(sale)}`:'';
     const campaigns=(sale.campaignReceiptSummary||[]).length?`<div class="sale-receipt-campaigns"><b>Benefícios da compra</b>${sale.campaignReceiptSummary.map(item=>`<span><i data-lucide="gift"></i><span><strong>${escapar(item.campaignName)}</strong><small>${escapar(item.text)}${item.rewardUnlocked?` · ${Number(item.rewardUnlocked)} recompensa disponível`:''}</small></span></span>`).join('')}</div>`:'';

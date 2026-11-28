@@ -1,0 +1,277 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { resolve } = require('node:path');
+const { createRequire } = require('node:module');
+const admin = createRequire(resolve('functions/package.json'));
+const { initializeApp, deleteApp } = admin('firebase-admin/app');
+const { getFirestore } = admin('firebase-admin/firestore');
+const { operationalCommitService } = require('../../functions/src/services/operational-commit-service');
+const Money = require('../../functions/src/shared/sale-money');
+const { saleExchangeService } = require('../../functions/src/services/sale-exchange-service');
+const { harness, bridge } = require('../helpers/fiado-cancellation-harness.cjs');
+
+if (!/^127\.0\.0\.1:\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST || '')) {
+  throw Error('Firestore Emulator em loopback é obrigatório.');
+}
+
+const projectId = 'demo-veconi-v24216-qa';
+const primaryProduct = 'qa-product';
+const secondaryProduct = 'qa-other-product';
+const customerId = 'qa-client';
+const initialStock = 12;
+let app, db;
+
+test.before(() => {
+  app = initializeApp({ projectId }, 'sale-item-discount');
+  db = getFirestore(app);
+});
+test.after(async () => deleteApp(app));
+
+async function setup({emptyAccount = false} = {}) {
+  const businessId = 'qa-discount-' + randomUUID();
+  const spaceId = businessId + '-space', uid = businessId + '-owner';
+  const root = db.doc('businesses/' + businessId);
+  const frontend = harness({ businessId, spaceId, uid });
+  const data = frontend.data();
+  if (emptyAccount) Object.assign(data.clientes[0], {
+    saldo:0,financialVersion:0,totalComprado:0,quantidadeVendas:0,workspaceGeneration:0,
+    active:true,ativo:true,customerSpaceIds:[spaceId],
+  });
+  Object.assign(data.produtos[0], {
+    preco: 3.3333, custo: 1, estoque: initialStock, estoqueAtual: initialStock, totalStock: initialStock,
+  });
+  data.produtos.push({
+    ...data.produtos[0], id: secondaryProduct, nome: 'Produto QA adicional', preco: 2.04, custo: 1.25,
+  });
+  const batch = db.batch();
+  batch.set(root, {
+    businessId, ownerId: uid, workspaceGeneration: 0, legacyAccessDisabled: true,
+    active: true, subscription: { planId: 'internal', status: 'active' },
+  });
+  batch.set(db.doc('users/' + uid), { uid, businessId, active: true, role: 'owner' });
+  batch.set(root.collection('members').doc(uid), { uid, status: 'active', role: 'owner', spaceAccess: 'all' });
+  batch.set(db.doc('financialSpaces/' + spaceId), {
+    id: spaceId, businessId, linkedBusinessId: businessId, active: true, type: 'business',
+    ownerUid: uid, capabilities: { sales: true, inventory: true, products: true, finance: false },
+  });
+  for (const row of data.produtos) batch.set(root.collection('products').doc(row.id), row);
+  for (const row of data.clientes) batch.set(root.collection('clients').doc(row.id), row);
+  await batch.commit();
+
+  const read = async (collection, id) => (await root.collection(collection).doc(id).get()).data();
+  const count = async collection => (await root.collection(collection).count().get()).data().count;
+  const commit = (item, service = operationalCommitService(db)) =>
+    service.commit({ auth: { uid }, data: { businessId, clientRelease:242, item } });
+  return { frontend, businessId, spaceId, uid, read, count, commit };
+}
+
+const lines = () => [
+  { produtoId: primaryProduct, quantidade: 3, precoBaseUnitario: 3.3333, descontoItem: { type: 'amount', value: 1 } },
+  { produtoId: secondaryProduct, quantidade: 2, precoBaseUnitario: 2.04, descontoItem: { type: 'percent', value: 2500 } },
+];
+
+function draft(fixture, options = {}) {
+  const { frontend, businessId, spaceId, uid } = fixture;
+  const before = structuredClone(frontend.data());
+  const entry = {
+    id: randomUUID(), operationId: randomUUID(), businessId, spaceId, clienteId: customerId,
+    status: 'pago', formaPagamento: 'pix', ...options,
+  };
+  const sale = frontend.c.Vendas.registrar(entry);
+  const packet = {
+    operationId: sale.operationId, businessId, userId: uid, workspaceGeneration: 0,
+    syncProtocolVersion: 1, payloadVersion: 4,
+    payload: { eventKind: 'sale', writes: bridge(frontend.c.diffWrites(before, frontend.data())) },
+  };
+  return { sale, packet };
+}
+
+function discounted(fixture, status = 'pago', extra = {}) {
+  const source = lines();
+  const quote = fixture.frontend.c.SaleMoney.allocateDiscounts(source, { type: 'amount', value: 2 });
+  return draft(fixture, {
+    monetaryPolicy: quote.policy, discountBreakdown: quote.discountBreakdown, ajusteManual: true,
+    subtotalOriginal: quote.discountBreakdown.baseCents / 100,
+    descontoTotal: (quote.discountBreakdown.baseCents - quote.totalCents) / 100,
+    valorFinal: quote.totalCents / 100, valorTotal: quote.totalCents / 100,
+    status, formaPagamento: status === 'fiado' ? 'fiado' : 'pix',...extra,
+    itens: source.map((item, index) => {
+      const line = quote.lines[index];
+      return {
+        ...item,
+        precoOriginal: item.precoBaseUnitario,
+        precoFinalUnitario: line.unit4 / 10000,
+        subtotalOriginal: line.baseCents / 100,
+        subtotalFinal: line.totalCents / 100,
+        descontoItemCents: line.itemDiscountCents,
+        descontoGeralCents: line.generalDiscountCents,
+      };
+    }),
+  });
+}
+
+function assertDiscounted(sale) {
+  assert.equal(sale.monetaryPolicy, Money.DISCOUNT_POLICY);
+  assert.ok(sale.discountBreakdown);
+  assert.equal(sale.subtotalOriginal, 14.08);
+  assert.equal(sale.descontoTotal, 1.07);
+  assert.equal(sale.valorFinal, 13.01);
+  assert.deepEqual(Array.from(sale.itens, line => [
+    line.subtotalOriginal, line.descontoItemCents, line.descontoGeralCents, line.subtotalFinal,
+  ]), [[10, 3, 2, 9.95], [4.08, 102, 0, 3.06]]);
+}
+
+test('crediário confirma parcelas pelo líquido e conserva a venda em retentativa',async()=>{
+  const fixture=await setup({emptyAccount:true}),svc=operationalCommitService(db);
+  const {businessId,uid}=fixture;
+  const Plan=require('../../functions/src/shared/installment-plan');
+  const {account}=await svc.receipt({auth:{uid},data:{
+    businessId,workspaceGeneration:0,kind:'fiado_account',clientId:customerId,fiadoHistoryVersion:1,
+  }});
+  const {sale,packet}=discounted(fixture,'fiado',{
+    installmentTerms:{downPayment:0,count:3,firstDueDate:Plan.month(Plan.today(),1)},
+    installmentAccount:account,
+  });
+  packet.payload.fiadoHistoryVersion=1;
+  assert.equal(sale.installmentPlan.totalCents,1301);
+  await fixture.commit(packet,svc);
+  const remote=await fixture.read('sales',sale.id);
+  assertDiscounted(remote);
+  assert.equal(remote.installmentPlan.totalCents,1301);
+  assert.equal((await fixture.read('clients',customerId)).saldo,-13.01);
+  assert.equal((await fixture.commit(packet,svc)).replayed,true);
+  assert.equal((await fixture.read('clients',customerId)).saldo,-13.01);
+});
+
+test('venda paga confirma centavos e estoque uma vez após perda de resposta', async () => {
+  const fixture = await setup();
+  const { sale, packet } = discounted(fixture);
+  assertDiscounted(sale);
+  assert.equal(sale.custoTotal, 5.5);
+  assert.equal(Math.round(sale.lucro * 100), 751);
+  const queued = JSON.stringify(packet);
+  await fixture.commit(packet);
+  const receipt = await fixture.read('processedOperations', packet.operationId);
+  assert.ok(receipt);
+  const saved = await fixture.read('sales', sale.id);
+  assertDiscounted(saved);
+  const replay = await fixture.commit(JSON.parse(queued));
+  assert.equal(replay.replayed, true);
+  assert.deepEqual(await fixture.read('processedOperations', packet.operationId), receipt);
+  assert.deepEqual(await fixture.read('sales', sale.id), saved);
+  assert.equal(JSON.stringify(packet), queued);
+  assert.equal(await fixture.count('sales'), 1);
+  assert.equal(await fixture.count('stockMovements'), 2);
+  assert.equal(await fixture.count('balanceEvents'), 0);
+  assert.equal((await fixture.read('products', primaryProduct)).estoqueAtual, initialStock - 3);
+  assert.equal((await fixture.read('products', secondaryProduct)).estoqueAtual, initialStock - 2);
+
+  const exchanges = saleExchangeService(db), refunds = [];
+  for (let index=0; index<3; index++) {
+    const request={auth:{uid:fixture.uid},data:{
+      businessId:fixture.businessId, workspaceGeneration:0, saleId:sale.id,
+      reason:'Troca parcial em fixture QA',
+      returns:[{line:0,quantity:1,restock:true}],
+      replacements:[{productId:secondaryProduct,quantity:1}], paymentMethod:'pix',
+    }};
+    const preview=await exchanges.quote(request);
+    const confirmation={...request,data:{...request.data,operationId:randomUUID(),fingerprint:preview.fingerprint}};
+    await exchanges.confirm(confirmation);
+    assert.equal((await exchanges.confirm(confirmation)).replayed,true);
+    refunds.push((await fixture.read('saleExchanges',confirmation.data.operationId)).returnCents);
+  }
+  assert.deepEqual(refunds, [331, 332, 332]);
+  assert.equal(refunds.reduce((sum, cents) => sum + cents, 0), 995);
+  assert.deepEqual(await fixture.read('sales',sale.id),saved);
+  assert.equal(await fixture.count('saleExchanges'),3);
+  assert.equal(await fixture.count('stockMovements'),8);
+});
+
+test('cancelamento confirma o líquido original, preserva desconto e repõe o estoque uma vez', async () => {
+  const fixture = await setup();
+  const { sale, packet } = discounted(fixture);
+  await fixture.commit(packet);
+  const {saleCancellationService} = require('../../functions/src/services/sale-cancellation-service');
+  const cancellation = saleCancellationService(db);
+  const request = {auth:{uid:fixture.uid},data:{
+    businessId:fixture.businessId, spaceId:fixture.spaceId, workspaceGeneration:0, saleId:sale.id,
+  }};
+  const preview = await cancellation.preview(request);
+  assert.equal(preview.amountCents,1301);
+  const confirmation = {...request,data:{...request.data,
+    operationId:preview.operationId, fingerprint:preview.fingerprint,
+    reason:'Cancelamento fictício QA', confirmed:true, refundHandling:'external_refund_confirmed',
+  }};
+  await cancellation.confirm(confirmation);
+  assert.equal((await cancellation.confirm(confirmation)).replayed,true);
+  const saved=await fixture.read('sales',sale.id);
+  assert.equal(saved.status,'cancelado');
+  assertDiscounted(saved);
+  assert.equal((await fixture.read('products',primaryProduct)).estoqueAtual,initialStock);
+  assert.equal((await fixture.read('products',secondaryProduct)).estoqueAtual,initialStock);
+  assert.equal(await fixture.count('stockMovements'),4);
+});
+
+test('Fiado usa o líquido para saldo e recibo sem repetir o débito', async () => {
+  const fixture = await setup();
+  const { sale, packet } = discounted(fixture, 'fiado');
+  await fixture.commit(packet);
+  assert.equal((await fixture.commit(structuredClone(packet))).replayed, true);
+  const saved = await fixture.read('sales', sale.id);
+  assertDiscounted(saved);
+  assert.equal(saved.creditOriginalAmount, 13.01);
+  assert.equal(saved.creditRemainingAmount, 13.01);
+  assert.equal((await fixture.read('clients', customerId)).saldo, -25.01);
+  assert.equal((await fixture.read('clients', customerId)).financialVersion, 13);
+  assert.equal(await fixture.count('balanceEvents'), 1);
+  assert.equal(await fixture.count('processedOperations'), 1);
+  assert.equal(await fixture.count('stockMovements'), 2);
+  const receipt = await operationalCommitService(db).receipt({
+    auth: { uid: fixture.uid },
+    data: { businessId: fixture.businessId, spaceId: fixture.spaceId, saleId: sale.id, operationId: sale.operationId },
+  });
+  assert.equal(receipt.confirmed, true);
+});
+
+test('desconto ou subtotal incoerente é rejeitado sem efeitos comerciais', async () => {
+  const fixture = await setup();
+  const { packet } = discounted(fixture, 'fiado');
+  const stock = await fixture.read('products', primaryProduct);
+  const client = await fixture.read('clients', customerId);
+  for (const change of [
+    sale => { sale.itens[0].descontoItem.value += 1; },
+    sale => { sale.itens[0].subtotalFinal += 0.01; },
+    sale => { sale.itens[0].descontoGeralCents += 1; },
+    sale => { delete sale.monetaryPolicy; },
+  ]) {
+    const invalid = structuredClone(packet);
+    const sale = invalid.payload.writes.find(write => write.entityType === 'sales').data;
+    change(sale);
+    await assert.rejects(fixture.commit(invalid), { code: 'invalid-argument' });
+    assert.deepEqual(await fixture.read('products', primaryProduct), stock);
+    assert.deepEqual(await fixture.read('clients', customerId), client);
+    for (const collection of ['sales', 'stockMovements', 'balanceEvents', 'processedOperations']) {
+      assert.equal(await fixture.count(collection), 0);
+    }
+  }
+});
+
+test('pacote legado sem metadados confirma os valores originais', async () => {
+  const fixture = await setup();
+  const { sale, packet } = draft(fixture, {
+    itens: [{ produtoId: primaryProduct, quantidade: 2, precoOriginal: 3.25, precoFinalUnitario: 3.25 }],
+  });
+  const old = packet.payload.writes.find(write => write.entityType === 'sales').data;
+  delete old.monetaryPolicy;
+  assert.equal(old.discountBreakdown, undefined);
+  await fixture.commit(packet);
+  assert.equal((await fixture.commit(structuredClone(packet))).replayed, true);
+  const saved = await fixture.read('sales', sale.id);
+  assert.equal(saved.valorFinal, 6.5);
+  assert.equal(saved.discountBreakdown, undefined);
+  assert.equal((await fixture.read('products', primaryProduct)).estoqueAtual, initialStock - 2);
+  assert.equal(await fixture.count('processedOperations'), 1);
+});

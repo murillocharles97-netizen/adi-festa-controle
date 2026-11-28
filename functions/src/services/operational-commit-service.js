@@ -444,6 +444,11 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
    }
    credit=(original||sale).formaPagamento==='fiado';
    if(!Array.isArray(sale.itens)||!sale.itens.length||sale.itens.length>100)fail('Itens inválidos.','invalid-argument');
+   const lineDiscounts=sale.monetaryPolicy===SaleMoney.DISCOUNT_POLICY;
+   if(!lineDiscounts && (sale.discountBreakdown!==undefined||sale.itens.some(i=>i.descontoItem!==undefined||i.descontoItemCents!==undefined||i.descontoGeralCents!==undefined)))
+    fail('Política de desconto por produto ausente.','invalid-argument');
+   if(lineDiscounts && (sale.onlineOrderId||sale.ajusteManual!==true||sale.appliedCampaignIds?.length||sale.itens.some(i=>i.campaignDiscounts?.length)))
+    fail('Desconto por produto incompatível com o contexto da venda.','invalid-argument');
    let monetary=null;
    if(sale.monetaryPolicy!==undefined){
     try{monetary=SaleMoney.assertSale(sale);}catch(error){fail(error.message,'invalid-argument');}

@@ -176,7 +176,7 @@ test('checkout displays the stock conflict before confirmation or charging on a 
   let confirmations=0,charges=0;
   const fields={'#finish-sale':button,'#sale-client':{value:w.draft.clienteId},
     '#sale-payment-method':{value:'cartao_presencial'},'#sale-status':{value:'pago'}};
-  Object.assign(c,{document:{querySelector:id=>fields[id]},cart:w.draft.itens,cartCount:()=>1,activeConflict:null,finishing:false,
+  Object.assign(c,{document:{querySelector:id=>fields[id]},cart:w.draft.itens,cartCount:()=>1,activeConflict:null,finishing:false,discountPricing:null,
     traceSale(){},resumeCheckoutSale:async()=>false,restoredDraftKey:'',availableCustomers:()=>c.DB.carregar().clientes,
     setSubmissionState:(state,message)=>feedback.push({state,message}),toast(){},
     confirm:()=>{confirmations++;return true;},TerminalPayments:{getCurrent:()=>null,beginCheckout:()=>{charges++;}}});
@@ -237,7 +237,7 @@ test('checkout finds the existing sale before checking stock and retains its IDs
   const w=localWorkspace({mode:'custom'}),sale=w.register(),[packet]=w.queue(),saved=new Map(),states=[],receipts=[];
   const c=w.c;
   Object.assign(c,{activeAttempt:{saleId:sale.id,operationId:sale.operationId},cart:structuredClone(w.draft.itens),
-    restoredDraftKey:'',restoredDraftPrincipal:'',draftDetails:{},manual:false,discountKind:null,finishing:false,
+    restoredDraftKey:'',restoredDraftPrincipal:'',draftDetails:{},manual:false,discountKind:null,discountPricing:null,finishing:false,
     activeConflict:null,selectedCampaignIds:new Set(),DRAFT_PREFIX:'draft',
     selectedSalesSpaceId:()=>sale.spaceId,products:()=>({getById:c.Produtos.obter}),productAvailableHere:()=>true,
     document:{querySelector:()=>null},sessionStorage:{getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},

@@ -259,6 +259,8 @@
     "js/sale-monetary-analysis-ui.js",
     "js/sale-monetary-recovery-ui.js",
     "js/sale-money.js",
+    "js/sale-item-discount-ui.js",
+    "css/sale-item-discount.css",
     "js/sale-recovery-client.js",
     "js/sale-recovery-ui.js",
     "js/spaces.js",

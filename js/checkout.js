@@ -137,7 +137,7 @@ window.Checkout = (() => {
       (a, x) => ((a[x.dataset.itemQty] = Number(x.value || 0)), a),
       {},
     );
-  function refresh() {
+  function refresh({catalogQuantities = true, currentTotals = totals()} = {}) {
     const st = state(),
       items = Object.values(st).reduce((a, b) => a + b, 0),
       rawTotal = [...document.querySelectorAll(".editable-cart")].reduce(
@@ -148,15 +148,14 @@ window.Checkout = (() => {
         0,
       ),
       total = Number(document.querySelector("#manual-total")?.value || rawTotal);
-    paintCatalogQuantities(document);
+    if (catalogQuantities) paintCatalogQuantities(document);
     const bagLabel = document.querySelector("#pos-bag-label"),
       bagTotal = document.querySelector("#pos-bag-total"),
       cartCount = document.querySelector("#desktop-cart-count"),
       ctaTotal = document.querySelector("#desktop-cta-total"),
       finishTotal = document.querySelector("#desktop-finish-total"),
       cartBadge = document.querySelector("[data-desktop-cart-badge]"),
-      discountPreview = document.querySelector("#desktop-discount-preview"),
-      currentTotals = totals();
+      discountPreview = document.querySelector("#desktop-discount-preview");
     if (bagLabel)
       bagLabel.textContent = items
         ? `${items} ${items === 1 ? "item" : "itens"} · ${dinheiro(total)}`
@@ -169,7 +168,7 @@ window.Checkout = (() => {
     if (finishTotal)
       finishTotal.textContent = `• ${dinheiro(currentTotals.final)}`;
     if (discountPreview)
-      discountPreview.textContent = dinheiro(currentTotals.discount);
+      discountPreview.textContent = dinheiro(currentTotals.generalDiscount ?? currentTotals.discount);
     selectedClient();
   }
   function selectedClient() {
@@ -772,6 +771,7 @@ window.Checkout = (() => {
   }
   let cart = [],
     discountKind = null,
+    discountPricing = null,
     manual = false,
     finishing = false,
     activeAttempt = null,
@@ -818,6 +818,7 @@ window.Checkout = (() => {
         spaceId: selectedSalesSpaceId(),
         cart,
         discountKind,
+        ...(discountPricing ? {discountPricing} : {}),
         manual,
         selectedCampaignIds: [...selectedCampaignIds],
         paymentAttemptId: activeAttempt?.saleId || null,
@@ -830,6 +831,7 @@ window.Checkout = (() => {
     }
   }
   function clearDraft() {
+    discountPricing = null;
     const key = draftKey(), keys = new Set([key, restoredDraftKey].filter(Boolean));
     for (const candidate of keys) try { sessionStorage.removeItem(candidate); } catch {}
     restoredDraftKey = key;
@@ -839,6 +841,7 @@ window.Checkout = (() => {
     if (!restoredDraftKey || restoredDraftKey === draftKey() && restoredDraftPrincipal === draftPrincipal()) return;
     // The prior cart was already persisted under its original key. Never move it or the sync queue.
     cart = [];
+    discountPricing = null;
     discountKind = null;
     manual = false;
     activeAttempt = null;
@@ -859,7 +862,11 @@ window.Checkout = (() => {
       const saved = JSON.parse(sessionStorage.getItem(key) || "null");
       if (!saved || saved.spaceId !== selectedSalesSpaceId() || saved.businessId !== DB.getBusinessId?.() ||
         saved.principal && saved.principal !== restoredDraftPrincipal || !Array.isArray(saved.cart)) return;
-      cart = saved.cart.filter((item) => {
+      discountPricing = saved.discountPricing || null;
+      // A discounted draft keeps its original lines even if the current
+      // catalog no longer has one of them. Removing a line here could also
+      // invalidate the customer's general discount without a review.
+      cart = discountPricing ? saved.cart : saved.cart.filter((item) => {
         const product = products().getById(item?.produtoId || item?.productId);
         return product && productAvailableHere(product) && Number(item.quantidade) > 0;
       });
@@ -886,8 +893,9 @@ window.Checkout = (() => {
     if (note) note.value = draftDetails.note || "";
     const beneficiary = document.querySelector('#sale-beneficiary');
     if (beneficiary) { beneficiary.value = draftDetails.beneficiaryName || ''; beneficiary.closest('details').open = Boolean(beneficiary.value); }
-    if (discountValue) discountValue.value = draftDetails.discountValue || "0";
-    if (discountPercent) discountPercent.value = draftDetails.discountPercent || "0";
+    const general = discountPricing?.general;
+    if (discountValue) discountValue.value = discountPricing ? (general?.type==="amount" ? general.value/100 : 0) : draftDetails.discountValue || "0";
+    if (discountPercent) discountPercent.value = discountPricing ? (general?.type==="percent" ? general.value/100 : 0) : draftDetails.discountPercent || "0";
     window.CheckoutPaymentMethod = payment?.value || "pix";
   }
   function hasSavedSaleAttempt() {
@@ -1007,21 +1015,112 @@ window.Checkout = (() => {
     }finally{finishing=false;}
     return true;
   }
-  const totals = (items = cart) => {
-    const original = items.reduce(
+  function quoteCart(items = cart, pricing = discountPricing) {
+    return pricing && items.length ? window.SaleMoney.allocateDiscounts(items, pricing.general) : null;
+  }
+  const totals = (items = cart, quote = quoteCart(items)) => {
+    const original = quote ? quote.discountBreakdown.baseCents / 100 : items.reduce(
         (s, i) => s + i.quantidade * i.precoOriginal,
         0,
       ),
-      final = items.length ? (window.SaleMoney ? window.SaleMoney.summarize(items).totalCents / 100 : items.reduce((s,i)=>s+i.quantidade*i.precoFinalUnitario,0)) : 0,
+      final = quote ? quote.totalCents / 100 : items.length ? (window.SaleMoney ? window.SaleMoney.summarize(items).totalCents / 100 : items.reduce((s,i)=>s+i.quantidade*i.precoFinalUnitario,0)) : 0,
       cost = items.reduce((s, i) => s + i.quantidade * i.custoUnitario, 0);
     return {
       original,
       final,
       cost,
-      discount: original - final,
+      discount: quote ? (quote.discountBreakdown.itemCents + quote.discountBreakdown.generalCents) / 100 : original - final,
+      generalDiscount: quote ? quote.discountBreakdown.generalCents / 100 : undefined,
       profit: final - cost,
     };
   };
+  function moneyInput(value) {
+    const text = String(value || "0").trim();
+    if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(text))
+      throw Error("Informe um valor positivo com até duas casas decimais.");
+    const [whole, fraction = ""] = text.split(".");
+    const cents = Number(whole || 0) * 100 + Number(fraction.padEnd(2, "0"));
+    if (!Number.isSafeInteger(cents)) throw Error("Valor fora do limite.");
+    return cents;
+  }
+  function legacyGeneralIntent() {
+    if (discountKind === "valor") return {type:"amount",value:moneyInput(document.querySelector("#discount-value")?.value)};
+    if (discountKind === "percentual") return {type:"percent",value:moneyInput(document.querySelector("#discount-percent")?.value)};
+    if (discountKind === "valor_final_manual") return {type:"total",value:moneyInput(totals().final.toFixed(2))};
+    return null;
+  }
+  function canEditItemDiscount() {
+    return Boolean(window.SaleMoney?.allocateDiscounts) && !window.PriorSales?.active?.() &&
+      window.TeamAccess?.has?.("sales.create") !== false;
+  }
+  function itemDiscountChange(key, spec) {
+    if (!canEditItemDiscount() || finishing || activeAttempt?.locked || hasSavedSaleAttempt())
+      throw Error("Conclua a conferência da venda atual antes de alterar o desconto.");
+    const index = cart.findIndex(item => cartKey(item) === key);
+    if (index < 0) throw Error("O item não está mais na sacolinha.");
+    const pricing = discountPricing || {general:legacyGeneralIntent()};
+    const items = cart.map((item, i) => {
+      if (discountPricing && i !== index) return item;
+      const next = {...item,precoBaseUnitario:item.precoBaseUnitario ?? (discountKind === "item" ? item.precoFinalUnitario : item.precoOriginal)};
+      if (i === index) {
+        if (spec) next.descontoItem = spec;
+        else delete next.descontoItem;
+      }
+      return next;
+    });
+    return {items,pricing,quote:quoteCart(items,pricing),index};
+  }
+  function applyItemDiscount(key, spec) {
+    const {items,pricing,quote} = itemDiscountChange(key,spec);
+    cart = items;
+    discountPricing = pricing;
+    selectedCampaignIds.clear();
+    invalidateAttempt();
+    renderDiscountChanges(quote);
+  }
+  function changeGeneralDiscount(type, field, otherField) {
+    try {
+      if (finishing || activeAttempt?.locked || hasSavedSaleAttempt())
+        throw Error("Conclua a conferência da venda atual antes de alterar o desconto.");
+      const pricing = {general:{type,value:moneyInput(field.value)}};
+      const quote = quoteCart(cart,pricing);
+      if (!quote) return;
+      discountPricing = pricing;
+      discountKind = {amount:"valor",percent:"percentual",total:"valor_final_manual"}[type];
+      if (otherField) otherField.value = "0";
+      invalidateAttempt();
+      renderDiscountChanges(quote);
+    } catch (error) {
+      toast(error.message,true);
+      applyDraftDetails();
+      document.querySelector("#manual-total").value = totals().final.toFixed(2);
+    }
+  }
+  function replaceCart(items) {
+    if (discountPricing && finishing) return false;
+    try { quoteCart(items); }
+    catch (error) { toast(error.message,true); return false; }
+    cart = items;
+    return true;
+  }
+  function discountSnapshot(quote) {
+    if (!quote) return {};
+    if (quote.totalCents===0) throw Error('O total da venda após os descontos precisa ser maior que zero.');
+    const {discountBreakdown} = quote;
+    return {
+      monetaryPolicy:quote.policy,discountBreakdown,
+      subtotalOriginal:discountBreakdown.baseCents/100,
+      descontoTotal:(discountBreakdown.itemCents+discountBreakdown.generalCents)/100,
+      valorFinal:quote.totalCents/100,valorTotal:quote.totalCents/100,
+      ajusteManual:true,appliedCampaignIds:[],
+      itens:cart.map((item,index)=>{
+        const line=quote.lines[index];
+        return {...item,precoBaseUnitario:item.precoBaseUnitario??item.precoOriginal,
+          precoFinalUnitario:line.unit4/10000,subtotalOriginal:line.baseCents/100,subtotalFinal:line.totalCents/100,
+          descontoItemCents:line.itemDiscountCents,descontoGeralCents:line.generalDiscountCents};
+      }),
+    };
+  }
   const cartCount = () => cart.reduce((sum, item) => sum + Number(item.quantidade || 0), 0);
   function updateBeneficiaryField() {
     let field = document.querySelector('.service-beneficiary-field');
@@ -1038,34 +1137,90 @@ window.Checkout = (() => {
   function drawCart() {
     const host = document.querySelector("#cart");
     if (!host) return;
+    if (!cart.length) discountPricing = null;
     updateBeneficiaryField();
+    const quote = quoteCart();
     const clientId = document.querySelector("#sale-client")?.value || null;
-    const displayItems = !window.PriorSales?.active?.() && !manual && clientId
+    const displayItems = !quote && !window.PriorSales?.active?.() && !manual && clientId
       ? (window.Campanhas?.aplicarBeneficios?.(cart, clientId, {
           selectedCampaignIds: [...selectedCampaignIds],
           status: document.querySelector("#sale-status")?.value || "pago",
         }) || cart)
       : cart;
-    for(const item of cart)if(item.serviceCostSnapshot&&item.serviceExecution){const snapshot=item.serviceCostSnapshot;item.serviceCostSnapshot=FlexibleService.estimate(snapshot.configuration,item.serviceExecution,item.precoFinalUnitario,snapshot.additionalCosts);item.custoUnitario=item.serviceCostSnapshot.estimatedCost;}
-    const t = totals(displayItems);
+    updateServiceCosts(quote);
+    const allowDiscount = canEditItemDiscount();
     host.innerHTML = window.DesktopSales?.isDesktop?.()
-      ? window.DesktopSales.cartHTML(cart)
+      ? window.DesktopSales.cartHTML(cart,quote,allowDiscount)
       : cart.length
         ? cart
-          .map((i) => {
+          .map((i,index) => {
             const key = cartKey(i), product = products().getById(i.produtoId), variant = i.variantId ? window.ProductVariations?.get?.(i.variantId) : null,
               image = window.ProductImages?.markup?.(product, { variant, className: "sale-cart-photo" }) || `<span class="sale-cart-photo placeholder">${initials(i.nome)}</span>`;
-            return `<div class="cart-item editable-cart ${i.serviceExecution?"service-cart-item":""}">${image}<div><b>${escapar(i.nome)}</b>${window.FlexibleServiceUI?.summary(i)||""}<br><small>Original: ${dinheiro(i.precoOriginal)} · Custo: ${dinheiro(i.custoUnitario)}</small></div><label>Qtd.<input data-item-qty="${escapar(key)}" type="number" min="1" step="1" value="${i.quantidade}"></label><label>Preço final<input data-item-price="${escapar(key)}" type="number" inputmode="decimal" min="0" step=".0001" value="${Number(i.precoFinalUnitario.toFixed(4))}"></label><button class="icon-btn" data-remove="${escapar(key)}" aria-label="Remover ${escapar(i.nome)}"><i data-lucide="trash-2"></i></button></div>`;
+            return `<div class="cart-item editable-cart ${i.serviceExecution?"service-cart-item":""}" data-cart-line="${escapar(key)}">${image}<div><b>${escapar(i.nome)}</b>${window.FlexibleServiceUI?.summary(i)||""}<br><small>Original: ${dinheiro(i.precoOriginal)} · Custo: ${dinheiro(i.custoUnitario)}</small>${window.SaleItemDiscountUI?.markup(i,key,quote?.lines[index],allowDiscount)||""}</div><label>Qtd.<input data-item-qty="${escapar(key)}" type="number" min="1" step="1" value="${i.quantidade}"></label><label>Preço final<input data-item-price="${escapar(key)}" type="number" inputmode="decimal" min="0" step=".0001" value="${Number((i.precoBaseUnitario??i.precoFinalUnitario).toFixed(4))}"></label><button class="icon-btn" data-remove="${escapar(key)}" aria-label="Remover ${escapar(i.nome)}"><i data-lucide="trash-2"></i></button></div>`;
           })
           .join("")
         : '<div class="empty">Adicione produtos</div>';
+    window.SaleItemDiscountUI?.bind(host,{
+      read:key=>{
+        const index = cart.findIndex(item=>cartKey(item)===key);
+        return index<0 ? null : {item:cart[index],line:quoteCart()?.lines[index],allowEdit:canEditItemDiscount()};
+      },
+      preview:(key,spec)=>{
+        const next = itemDiscountChange(key,spec);
+        return next.quote.lines[next.index];
+      },
+      apply:applyItemDiscount,
+    });
+    renderCartTotals(totals(displayItems,quote),quote,clientId);
+    window.lucide?.createIcons();
+  }
+  function updateServiceCosts(quote) {
+    cart.forEach((item,index)=>{
+      if(!item.serviceCostSnapshot||!item.serviceExecution)return;
+      const snapshot=item.serviceCostSnapshot,charge=quote ? quote.lines[index].unit4/10000 : item.precoFinalUnitario;
+      item.serviceCostSnapshot=FlexibleService.estimate(snapshot.configuration,item.serviceExecution,charge,snapshot.additionalCosts);
+      item.custoUnitario=item.serviceCostSnapshot.estimatedCost;
+    });
+  }
+  function renderDiscountChanges(quote) {
+    updateServiceCosts(quote);
+    const indexed = new Map(cart.map((item,index)=>[cartKey(item),{item,line:quote.lines[index]}]));
+    for (const row of document.querySelectorAll("#cart [data-cart-line]")) {
+      const {item,line} = indexed.get(row.dataset.cartLine) || {};
+      if (!item) continue;
+      const summary = row.querySelector("[data-item-discount-values]");
+      const markup = window.SaleItemDiscountUI?.summary(item,line);
+      if (summary && summary.innerHTML !== markup) summary.innerHTML = markup;
+      const trigger = row.querySelector("[data-item-discount-toggle]");
+      if (trigger) {
+        const label = `${item.descontoItem ? "Editar" : "Adicionar"} desconto de ${item.nome || "produto"}`;
+        if (trigger.getAttribute("aria-label") !== label) {
+          trigger.setAttribute("aria-label",label);
+          trigger.title = label;
+        }
+        trigger.toggleAttribute("data-item-discount-active",Boolean(item.descontoItem));
+      }
+      const lineTotal = row.querySelector("[data-sale-item-total]");
+      const price = dinheiro(line.totalCents / 100);
+      if (lineTotal && lineTotal.textContent !== price) lineTotal.textContent = price;
+    }
+    renderCartTotals(totals(cart,quote),quote,document.querySelector("#sale-client")?.value || null,false);
+    const mobileTotal = document.querySelector(".mobile-sale-page #finish-sale strong");
+    if (mobileTotal) mobileTotal.textContent = dinheiro(quote.totalCents/100);
+  }
+  function renderCartTotals(t,quote,clientId,catalogQuantities=true) {
+    const split = quote?.discountBreakdown;
+    const discountRows = split ? [
+      [split.itemCents,"Descontos por produto"],
+      [split.generalCents,"Desconto geral"],
+    ].filter(([value])=>value).map(([value,label])=>`<div class="summary-row discount"><span>${label}</span><b>${dinheiro(value/100)}</b></div>`).join("") :
+      `<div class="summary-row discount"><span>Desconto total</span><b>${dinheiro(t.discount)}</b></div>`;
     document.querySelector("#sale-totals").innerHTML =
-      `<div class="summary-row"><span>Subtotal original</span><b>${dinheiro(t.original)}</b></div><div class="summary-row discount"><span>Desconto total</span><b>${dinheiro(t.discount)}</b></div><div class="summary-row total-row"><span>Valor final</span><b>${dinheiro(t.final)}</b></div><div class="summary-row private-value"><span>Custo total</span><b>${dinheiro(t.cost)}</b></div><div class="summary-row private-value"><span>Lucro estimado</span><b>${dinheiro(t.profit)}</b></div>`;
+      `<div class="summary-row"><span>Subtotal original</span><b>${dinheiro(t.original)}</b></div>${discountRows}<div class="summary-row total-row"><span>Valor final</span><b>${dinheiro(t.final)}</b></div><div class="summary-row private-value"><span>Custo total</span><b>${dinheiro(t.cost)}</b></div><div class="summary-row private-value"><span>Lucro estimado</span><b>${dinheiro(t.profit)}</b></div>`;
     document.querySelector("#manual-total").value = t.final.toFixed(2);
     drawCampaignBenefits();
-    refresh();
+    refresh({catalogQuantities,currentTotals:quote?t:totals()});
     saveDraft();
-    window.lucide?.createIcons();
     if(!window.PriorSales?.active?.())void window.ExchangeCreditCheckout?.mount?.({
       clientId, spaceId: selectedSalesSpaceId(), totalCents: Math.round(t.final * 100),
       onChange: () => { invalidateAttempt(); saveDraft(); },
@@ -1087,7 +1242,7 @@ window.Checkout = (() => {
   }
 
   function drawCampaignBenefits() {
-    if(window.PriorSales?.active?.()){const node=document.querySelector('#campaign-benefits');if(node)node.innerHTML='';return;}
+    if(discountPricing||window.PriorSales?.active?.()){const node=document.querySelector('#campaign-benefits');if(node)node.innerHTML='';return;}
     const totalsHost = document.querySelector("#sale-totals");
     if (!totalsHost) return;
     let host = document.querySelector("#campaign-benefits");
@@ -1142,7 +1297,10 @@ window.Checkout = (() => {
     const key = cartKey(item),
       current = cart.find((entry) => cartKey(entry) === key),
       before = current ? Number(current.quantidade || 0) : 0;
-    if (current) current.quantidade += Number(item.quantidade || 1);
+    if (discountPricing) {
+      const next = current ? cart.map(line=>line===current?{...line,quantidade:before+Number(item.quantidade||1)}:line) : [...cart,item];
+      if (!replaceCart(next)) return false;
+    } else if (current) current.quantidade += Number(item.quantidade || 1);
     else cart.push(item);
     invalidateAttempt();
     drawCart();
@@ -1332,6 +1490,16 @@ window.Checkout = (() => {
     document.querySelector("#cart").onchange = (e) => {
       const q = e.target.closest("[data-item-qty]"),
         price = e.target.closest("[data-item-price]");
+      if (!q && !price) return;
+      if (discountPricing) {
+        const key = q ? q.dataset.itemQty : price.dataset.itemPrice;
+        const next = cart.map(item => cartKey(item) !== key ? item : q
+          ? {...item,quantidade:item.serviceExecution?1:Math.max(1,Number(q.value)||1)}
+          : {...item,precoBaseUnitario:Number(Math.max(0,Number(price.value)||0).toFixed(4))});
+        if (replaceCart(next)) invalidateAttempt();
+        drawCart();
+        return;
+      }
       if (q) {
         const i = cart.find((x) => cartKey(x) === q.dataset.itemQty);
         i.quantidade = i.serviceExecution?1:Math.max(1, Number(q.value) || 1);
@@ -1355,21 +1523,22 @@ window.Checkout = (() => {
         );
         if (item) {
           if(item.serviceExecution&&Number(step.dataset.cartStep)>0){toast("Adicione outra execução pelo catálogo.");return;}
-          item.quantidade += Number(step.dataset.cartStep || 0);
-          if (item.quantidade <= 0)
-            cart = cart.filter((entry) => entry !== item);
+          const quantity = item.quantidade + Number(step.dataset.cartStep || 0);
+          if (!replaceCart(quantity <= 0 ? cart.filter(entry=>entry!==item) :
+            cart.map(entry=>entry===item?{...item,quantidade:quantity}:entry))) return;
           invalidateAttempt();
           drawCart();
         }
         return;
       }
       if (b) {
-        cart = cart.filter((i) => cartKey(i) !== b.dataset.remove);
+        if (!replaceCart(cart.filter((i) => cartKey(i) !== b.dataset.remove))) return;
         invalidateAttempt();
         drawCart();
       }
     };
     document.querySelector("#discount-value").onchange = (e) => {
+      if(discountPricing) return changeGeneralDiscount("amount",e.target,document.querySelector("#discount-percent"));
       distribute(totals().original - Math.max(0, Number(e.target.value) || 0));
       discountKind = "valor";
       manual = false;
@@ -1379,6 +1548,7 @@ window.Checkout = (() => {
       drawCart();
     };
     document.querySelector("#discount-percent").onchange = (e) => {
+      if(discountPricing) return changeGeneralDiscount("percent",e.target,document.querySelector("#discount-value"));
       const n = Math.min(100, Math.max(0, Number(e.target.value) || 0));
       distribute(totals().original * (1 - n / 100));
       discountKind = "percentual";
@@ -1389,6 +1559,7 @@ window.Checkout = (() => {
       drawCart();
     };
     document.querySelector("#manual-total").onchange = (e) => {
+      if(discountPricing) return changeGeneralDiscount("total",e.target);
       distribute(e.target.value);
       discountKind = "valor_final_manual";
       manual = true;
@@ -1406,6 +1577,7 @@ window.Checkout = (() => {
       }
       if (finishing) return setSubmissionState("processing", "A venda já está sendo processada.");
       if(window.PriorSales?.active?.()){
+        if(discountPricing) return toast('Conclua a venda atual antes de registrar uma venda anterior.',true);
         if(!cart.length&&!window.PriorSales.locked())return toast('Adicione ao menos um produto.',true);
         const priorScope=window.TeamAccess?.captureSession?.();finishing=true;setSubmissionState('processing','Preparando a revisão online…');
         if(document.querySelector('#sale-payment-method')?.value==='crediario')return validationError('Crediário está disponível apenas para novas vendas nesta versão.');
@@ -1439,6 +1611,10 @@ window.Checkout = (() => {
       } catch (error) {
         return validationError(error.message || "Selecione o espaço desta venda.");
       }
+      if(discountPricing && cart.some(item=>{
+        const product=products().getById(item.produtoId);
+        return !product || product.ativo===false || !productAvailableHere(product,spaceId);
+      })) return validationError("Um produto da sacolinha deixou de estar disponível neste espaço. Revise os itens e os descontos antes de concluir.");
       let serviceBeneficiaryName;
       try { const name = document.querySelector('#sale-beneficiary')?.value || ''; serviceBeneficiaryName = name ? window.FlexibleService.beneficiaryName(name) : ''; }
       catch (error) { return validationError(error.message); }
@@ -1463,7 +1639,7 @@ window.Checkout = (() => {
           DB.getWorkspaceGeneration?.(), selectedSalesSpaceId(),
           document.querySelector('#sale-client')?.value || null,
           document.querySelector('#sale-payment-method')?.value || window.CheckoutPaymentMethod || 'pix',
-          document.querySelector('#sale-status')?.value, cart,
+          document.querySelector('#sale-status')?.value, cart, discountPricing,
           document.querySelector('#sale-beneficiary')?.value || '',
         ]);
         const origin = customerCheckOrigin();
@@ -1496,7 +1672,7 @@ window.Checkout = (() => {
       } catch (error) { return validationError(error.message); }
       if(paymentMethod==='fiado'&&clienteId&&!activeAttempt?.locked&&window.FiadoConditions?.canView()){
         const advisoryScope=window.SpaceContext?.viewScope?.();
-        const advisoryFields=()=>JSON.stringify([DB.getBusinessId(),selectedSalesSpaceId(),cart,
+        const advisoryFields=()=>JSON.stringify([DB.getBusinessId(),selectedSalesSpaceId(),cart,discountPricing,
           document.querySelector('#sale-client')?.value,document.querySelector('#manual-total')?.value,
           document.querySelector('#sale-payment-method')?.value]);
         const expected=advisoryFields();
@@ -1511,7 +1687,7 @@ window.Checkout = (() => {
       }
       traceSale("[SALE] validation passed", { businessId, spaceId, clientId: clienteId, paymentMethod });
       const spaceScope = window.SpaceContext?.viewScope?.();
-      const fingerprint = JSON.stringify({ businessId, spaceId, clienteId, serviceBeneficiaryName, paymentMethod, status, installmentTerms:paymentMethod==='crediario'?window.InstallmentCredit.read():null, note: document.querySelector("#sale-note").value, cart, manual, discountKind, campaigns: [...selectedCampaignIds] }),
+      const fingerprint = JSON.stringify({ businessId, spaceId, clienteId, serviceBeneficiaryName, paymentMethod, status, installmentTerms:paymentMethod==='crediario'?window.InstallmentCredit.read():null, note: document.querySelector("#sale-note").value, cart, manual, discountKind, ...(discountPricing?{discountPricing}:{}), campaigns: [...selectedCampaignIds] }),
         attempt = activeAttempt?.fingerprint === fingerprint || activeAttempt?.restored ? { ...activeAttempt, fingerprint, operationId: activeAttempt.operationId || crypto.randomUUID() } : { fingerprint, operationId: crypto.randomUUID(), saleId: crypto.randomUUID() },
         proceed = async () => {
           if (spaceScope !== window.SpaceContext?.viewScope?.() || spaceId !== selectedSalesSpaceId())
@@ -1533,6 +1709,9 @@ window.Checkout = (() => {
           } catch (error) {
             return validationError(error.message);
           }
+          let pricing;
+          try { pricing = discountSnapshot(quoteCart()); }
+          catch(error) { return validationError(error.message); }
           activeAttempt = attempt;
           saveDraft();
           finishing = true;
@@ -1553,11 +1732,15 @@ window.Checkout = (() => {
             ajusteManual: manual,
             descontoTipo: discountKind,
             appliedCampaignIds: [...selectedCampaignIds],
+            ...pricing,
           };
           traceSale("[SALE] operation created", { operationId: attempt.operationId, saleId: attempt.saleId });
           const usingExchangeCredit = Number(window.ExchangeCreditCheckout?.selectedCents?.() || 0) > 0;
           if (usingExchangeCredit && (status === 'fiado' || paymentMethod === 'cartao_presencial')) {
             finishing = false; return validationError('Crédito de troca exige venda à vista, sem pagamento integrado nesta V1.');
+          }
+          if (usingExchangeCredit && pricing.monetaryPolicy) {
+            finishing = false; return validationError('Crédito de troca usa o fluxo sem ajustes de desconto por produto.');
           }
           if (paymentMethod === "cartao_presencial") {
             try {
@@ -1805,6 +1988,7 @@ window.Checkout = (() => {
     cart = structuredClone(draft.itens);
     manual = Boolean(draft.ajusteManual);
     discountKind = draft.descontoTipo || null;
+    discountPricing = draft.discountBreakdown ? {general:draft.discountBreakdown.general} : null;
     selectedCampaignIds = new Set(draft.appliedCampaignIds || []);
     activeAttempt = { saleId: intent.saleId || draft.id, operationId: intent.finalizationOperationId, restored: true };
     draftDetails = { ...draftDetails, clientId: draft.clienteId || "", paymentMethod: "cartao_presencial", note: draft.observacao || "", beneficiaryName: draft.serviceBeneficiaryName || '' };

@@ -159,3 +159,4 @@ ARQUIVOS.push('./js/client-actions.js?v=24213-conta');
 
 ARQUIVOS.push('./js/cobrancas.js?v=24214-perf');
 ARQUIVOS.push('./css/style.css?v=24215-perf','./js/client-filter-rules.js?v=24215-perf','./js/router.js?v=24215-perf','./js/runtime-diagnostics.js?v=24215-perf');
+ARQUIVOS.push("./js/sale-item-discount-ui.js","./css/sale-item-discount.css");

@@ -1,0 +1,143 @@
+.sale-item-discount-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 0.25rem;
+}
+
+.sale-item-discount-trigger {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.875rem;
+  height: 1.875rem;
+  padding: 0;
+  border: 1px solid var(--vf-line, #dbe5e7);
+  border-radius: 0.625rem;
+  background: var(--vf-surface-2, #f5f9f9);
+  color: var(--vf-text-2, #3f5d66);
+  cursor: pointer;
+}
+
+.sale-item-discount-trigger:is([data-item-discount-active], [aria-expanded="true"]) {
+  border-color: var(--vf-brand-deep, #0b9c8f);
+  background: var(--vf-brand-soft, #e2f6f3);
+  color: var(--vf-accent-text, #08786f);
+}
+
+.sale-item-discount-trigger :is(i, svg) {
+  width: 1rem;
+  height: 1rem;
+}
+
+.sale-item-discount-values {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem;
+  min-width: 0;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--vf-text, #15323b);
+}
+
+.sale-item-discount-values:empty { display: none; }
+.sale-item-discount-values > s { color: var(--vf-text-3, #546f77); }
+.sale-item-discount-saving { color: var(--vf-accent-text, #08786f); }
+
+.editable-cart > .sale-item-discount-editor {
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0.625rem;
+  border: 1px solid var(--vf-line, #dbe5e7);
+  border-radius: 0.75rem;
+  background: var(--vf-surface-2, #f5f9f9);
+  color: var(--vf-text, #15323b);
+}
+
+.sale-item-discount-editor legend {
+  max-width: 100%;
+  padding-inline: 0.25rem;
+  color: var(--vf-text-2, #3f5d66);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.sale-item-discount-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.sale-item-discount-fields :is(input, select),
+.sale-item-discount-actions button {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--vf-line-strong, #c3d3d6);
+  border-radius: 0.625rem;
+  background: var(--vf-surface, #ffffff);
+  color: var(--vf-text, #15323b);
+}
+
+.sale-item-discount-fields input {
+  width: 100%;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sale-item-discount-fields select {
+  width: 100%;
+  font-size: 0.8125rem;
+}
+
+.sale-item-discount-fields input[aria-invalid="true"] {
+  border-color: var(--vf-neg, #a73042);
+}
+
+.sale-item-discount-preview,
+.sale-item-discount-error {
+  margin: 0.5rem 0;
+  font-size: 0.8125rem;
+}
+
+.sale-item-discount-preview { color: var(--vf-text-2, #3f5d66); }
+.sale-item-discount-error { color: var(--vf-neg-text, #a73042); }
+.sale-item-discount-editor p:empty { display: none; }
+
+.sale-item-discount-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-block-start: 0.5rem;
+}
+
+.sale-item-discount-actions button {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sale-item-discount-actions .sale-item-discount-apply {
+  border-color: var(--vf-brand, #16cdbb);
+  background: var(--vf-brand, #16cdbb);
+  color: #10342e;
+}
+
+.sale-item-discount-trigger:focus-visible,
+.sale-item-discount-editor :is(button, input, select):focus-visible {
+  outline: 2px solid var(--vf-brand-deep, #0b9c8f);
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .sale-item-discount-trigger {
+    width: 44px;
+    height: 44px;
+  }
+}

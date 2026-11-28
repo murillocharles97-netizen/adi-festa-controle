@@ -10,6 +10,7 @@ const {assertTransition}=require('./payment-state-machine');
 const {assertWritable}=require('../services/workspace-reset-policy');
 const {workspaceWriteFence}=require('../services/workspace-write-fence');
 const {computeAccess}=require('../services/subscription-service');
+const SaleMoney=require('../shared/sale-money');
 function requireTerminalPlan(value){const access=computeAccess(value.business?.subscription||{});if(!access.canMutate||(!access.unlimited&&!access.features.paymentTerminalIntegration))throw new HttpsError('failed-precondition','Integração com maquininhas está no plano Pro.',{code:'subscription_feature_required',feature:'paymentTerminalIntegration',requiredPlan:'premium'});}
 const isMock=provider=>['mock','simulator'].includes(provider);
 const allowedSpace=(context,id)=>!context.member||context.member.role==='owner'||context.member.spaceAccess==='all'||context.member.allowedSpaceIds?.includes(id);
@@ -43,6 +44,17 @@ function normalizeSaleDraft(input={}){
   if(RESERVED_SPACE_IDS.has(financialSpaceId)||!/^[A-Za-z0-9_-]{3,120}$/.test(financialSpaceId))throw new HttpsError('invalid-argument','Espaço financeiro legado inválido.');
   if(financialSpaceId!==spaceId)throw new HttpsError('invalid-argument','O espaço financeiro legado deve corresponder ao espaço da venda.');
   if(!items.length||items.length>100)throw new HttpsError('invalid-argument','A venda precisa ter entre 1 e 100 itens.');
+  const individual=input.monetaryPolicy===SaleMoney.DISCOUNT_POLICY;
+  if(!individual&&(input.discountBreakdown!==undefined||items.some(item=>item.descontoItem!==undefined||
+    item.descontoItemCents!==undefined||item.descontoGeralCents!==undefined)))
+    throw new HttpsError('invalid-argument','Política de desconto por produto ausente.');
+  let quote;
+  if(individual){
+    if(input.ajusteManual!==true||input.appliedCampaignIds?.length||items.some(item=>item.campaignDiscounts?.length))
+      throw new HttpsError('invalid-argument','Revise os descontos antes de cobrar.');
+    try{quote=SaleMoney.assertSale({...input,itens:items});}
+    catch(error){throw new HttpsError('invalid-argument',error.message);}
+  }
   const normalizedItems=items.map((item,index)=>{
     const productId=text(item.produtoId||item.productId,100),quantity=Number(item.quantidade??item.quantity),unitPrice=Number(item.precoFinalUnitario??item.precoUnitario??item.unitPriceSnapshot);
     if(!productId||!Number.isFinite(quantity)||quantity<=0||quantity>10000||!Number.isFinite(unitPrice)||unitPrice<0)throw new HttpsError('invalid-argument',`Item ${index+1} da venda é inválido.`);
@@ -57,6 +69,16 @@ function normalizeSaleDraft(input={}){
       quantity,
       precoOriginal:Number(item.precoOriginal??item.precoUnitario??unitPrice),
       precoFinalUnitario:unitPrice,
+      ...(individual?{
+        precoBaseUnitario:item.precoBaseUnitario??item.precoOriginal,
+        ...(item.descontoItem?{descontoItem:{...item.descontoItem}}:{}),
+        descontoItemCents:quote.lines[index].itemDiscountCents,
+        descontoGeralCents:quote.lines[index].generalDiscountCents,
+        subtotalOriginal:quote.lines[index].baseCents/100,
+        subtotalFinal:quote.lines[index].totalCents/100,
+        ...(item.serviceExecution?{serviceExecution:item.serviceExecution}:{}),
+        ...(item.serviceCostSnapshot?{serviceCostSnapshot:item.serviceCostSnapshot}:{}),
+      }:{}),
       custoUnitario:Number(item.custoUnitario||0),
       itemKind:text(item.itemKind,30)==='service'?'service':'product',
       productType:text(item.productType,30)||'simple',
@@ -71,6 +93,12 @@ function normalizeSaleDraft(input={}){
     clienteId:text(input.clienteId||input.clientId,100)||null,
     observacao:text(input.observacao,500),
     itens:normalizedItems,
+    ...(individual?{
+      monetaryPolicy:quote.policy,discountBreakdown:quote.discountBreakdown,
+      subtotalOriginal:quote.discountBreakdown.baseCents/100,
+      descontoTotal:(quote.discountBreakdown.baseCents-quote.totalCents)/100,
+      valorFinal:quote.totalCents/100,valorTotal:quote.totalCents/100,
+    }:{}),
     ajusteManual:input.ajusteManual===true,
     descontoTipo:text(input.descontoTipo,40)||null,
     appliedCampaignIds:Array.isArray(input.appliedCampaignIds)?[...new Set(input.appliedCampaignIds.map(value=>text(value,100)).filter(Boolean))].slice(0,30):[],
@@ -239,7 +267,8 @@ function terminalPaymentService(db,{permissionService,registry=new ProviderRegis
     if(terminal.data.status!=='connected')throw new HttpsError('failed-precondition','A maquininha selecionada não está conectada.');
     if(!terminalAllows(terminal.data,saleDraft.spaceId))throw new HttpsError('permission-denied','Terminal não autorizado para este espaço.');
     if(isMock(terminal.data.provider)&&!simulatorAllowed(value))throw new HttpsError('permission-denied','Simulador indisponível neste ambiente.');
-    const cartAmount=Math.round(saleDraft.itens.reduce((sum,item)=>sum+item.quantidade*item.precoFinalUnitario,0)*100);
+    const cartAmount=saleDraft.monetaryPolicy===SaleMoney.DISCOUNT_POLICY?Math.round(saleDraft.valorFinal*100):
+      Math.round(saleDraft.itens.reduce((sum,item)=>sum+item.quantidade*item.precoFinalUnitario,0)*100);
     if(cartAmount!==Number(input.amountCents))throw new HttpsError('failed-precondition','Total da cobrança não corresponde aos itens do carrinho.');
     const productIds=[...new Set(saleDraft.itens.map(item=>item.produtoId))];
     if(productIds.some(id=>!/^[\w-]{1,100}$/.test(id)))throw new HttpsError('invalid-argument','Produto inválido.');

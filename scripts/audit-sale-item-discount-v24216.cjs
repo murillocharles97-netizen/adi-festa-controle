@@ -1,0 +1,215 @@
+'use strict';
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {routeFixture} = require('./audit-performance-runtime-c643cc5.cjs');
+const {assetServer, listen, launch, setup, out} = require('./performance-lab-helpers.cjs');
+
+const urlPath = '/tests/sale-item-discount-shop.html';
+const fixture = routeFixture.replace('data.campanhas = [];', `
+  for (const [id, nome, preco, custo] of [
+    ["qa-item-a", "Caneca azul", 50, 20],
+    ["qa-item-b", "Estojo de lona", 35, 12],
+  ]) {
+    if (id === 'qa-item-b' && sessionStorage.getItem('qa-hide-product')) continue;
+    data.produtos.push({id, nome, preco, custo, estoque: 20, estoqueAtual: 20, ativo: true});
+  }
+  data.campanhas = [];
+`);
+const server = assetServer(file => file === urlPath ? fixture : null);
+
+async function setInput(page, selector, value, event = 'change') {
+  await page.$eval(selector, (node, {value,event}) => {
+    node.value = value;
+    node.dispatchEvent(new Event(event,{bubbles:true}));
+  }, {value,event});
+}
+const row = id => `#cart [data-cart-line="${id}"]`;
+const editor = '[data-item-discount-editor]';
+const total = page => page.$eval('#manual-total', node => Number(node.value));
+
+async function discount(page, id, type, value) {
+  await page.locator(row(id)+' [data-item-discount-toggle]').click();
+  await page.waitForSelector(editor,{visible:true});
+  await page.select(editor+' select',type);
+  await setInput(page,editor+' input',value,'input');
+  await page.click('[data-item-discount-apply]');
+  await page.waitForSelector(editor,{hidden:true});
+}
+async function navigate(page, route) {
+  await page.evaluate(route=>Router.ir(route),route);
+  await page.waitForSelector(`#app[data-route="${route}"]`);
+}
+async function openCart(page) {
+  await page.waitForFunction(()=>typeof document.querySelector('#open-sale-summary')?.onclick==='function');
+  await page.$eval('#open-sale-summary',node=>node.click());
+  await page.waitForSelector(row('qa-item-a'),{visible:true,timeout:6000}).catch(async error=>{
+    const state=await page.evaluate(()=>({
+      desktop:DesktopSales.isDesktop(), width:innerWidth,
+      rows:[...document.querySelectorAll('#cart [data-cart-line]')].map(node=>node.dataset.cartLine),
+      cartHidden:document.querySelector('#pos-summary')?.hidden,
+    }));
+    throw Error(JSON.stringify(state),{cause:error});
+  });
+}
+
+async function scenario(context, base, {mobile,theme}) {
+  const page = await context.newPage(), errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('dialog',dialog=>dialog.accept().catch(()=>{}));
+  await setup(page,{mobile,theme,allowed:[base]});
+  await page.evaluateOnNewDocument(theme=>localStorage.setItem('veconi-theme',theme),theme);
+  await page.goto(base+urlPath+'?visual=inicio&volume=small',{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.body.dataset.visualReady==='inicio');
+  await navigate(page,'vender');
+  assert.ok(await page.evaluate(()=>Checkout.selectCatalogProduct('qa-item-a')));
+  assert.ok(await page.evaluate(()=>Checkout.selectCatalogProduct('qa-item-a')));
+  assert.ok(await page.evaluate(()=>Checkout.selectCatalogProduct('qa-item-b')));
+  await openCart(page);
+  assert.equal(await total(page),135);
+  const generalBeforeItem = mobile ? 0 : 5;
+  if (generalBeforeItem) {
+    await setInput(page,'#discount-value',String(generalBeforeItem));
+    assert.equal(await total(page),130);
+  }
+  await page.$eval(row('qa-item-b'),element=>{window.__qaOriginalRow=element;});
+  await discount(page,'qa-item-a','percent','10');
+  assert.equal(await total(page),125-generalBeforeItem);
+  assert.ok(await page.$eval(row('qa-item-b'),element=>window.__qaOriginalRow===element));
+  await discount(page,'qa-item-b','amount','5,00');
+  assert.equal(await total(page),120-generalBeforeItem);
+  await page.click(row('qa-item-b')+' [data-item-discount-toggle]');
+  await page.click('[data-item-discount-remove]');
+  assert.equal(await total(page),125-generalBeforeItem);
+  await setInput(page,'#discount-value','5');
+  assert.equal(await total(page),120);
+  await setInput(page,row('qa-item-a')+' [data-item-qty]','3');
+  assert.equal(await total(page),165);
+  await setInput(page,row('qa-item-a')+' [data-item-qty]','2');
+  assert.equal(await total(page),120);
+  if(!mobile) {
+    await setInput(page,row('qa-item-a')+' [data-item-price]','60');
+    assert.equal(await total(page),138);
+    await setInput(page,row('qa-item-a')+' [data-item-price]','50');
+    assert.equal(await total(page),120);
+  }
+
+  // Retained totals and form state on an ordinary failed validation.
+  await page.click(row('qa-item-a')+' [data-item-discount-toggle]');
+  await page.select(editor+' select','amount');
+  await setInput(page,editor+' input','50,01','input');
+  await page.click('[data-item-discount-apply]');
+  assert.match(await page.$eval('[data-item-discount-error]',node=>node.textContent),/supera o preço/);
+  assert.equal(await total(page),120);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(editor,{hidden:true});
+
+  // Capture a real checkout, with the inline editor in context.
+  await page.click(row('qa-item-a')+' [data-item-discount-toggle]');
+  assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
+  const overflows = await page.$eval(editor,node=>node.scrollWidth>node.clientWidth+1);
+  assert.equal(overflows,false);
+  const viewport=page.viewport();
+  for(const width of mobile ? [360,412] : [768]) {
+    await page.setViewport({...viewport,width});
+    await page.waitForFunction(width=>innerWidth===width,{},width);
+    const layout=await page.$eval(editor,node=>({
+      fits:node.scrollWidth<=node.clientWidth+1,
+      target:node.querySelector('[data-item-discount-apply]').getBoundingClientRect().height,
+    }));
+    assert.equal(layout.fits,true);
+    assert.ok(layout.target>=44);
+  }
+  await page.setViewport(viewport);
+  await page.waitForSelector('#toasts .toast',{hidden:true});
+  const screenshot = path.join(out,`v24216-${mobile?'mobile':'desktop'}-${theme}.png`);
+  await page.screenshot({path:screenshot});
+  await page.keyboard.press('Escape');
+
+  if (mobile && theme==='light') {
+    await page.evaluate(()=>sessionStorage.setItem('qa-hide-product','1'));
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>document.body.dataset.visualReady==='inicio');
+    await navigate(page,'vender');
+    await openCart(page);
+    assert.equal(await total(page),120);
+    assert.ok(await page.$(row('qa-item-b')));
+    const existingSales=await page.evaluate(()=>DB.carregar().vendas.length);
+    await page.$eval('#finish-sale',node=>node.click());
+    await page.waitForFunction(()=>document.querySelector('#sale-submit-feedback')?.textContent.includes('deixou de estar disponível'));
+    assert.equal(await page.evaluate(()=>DB.carregar().vendas.length),existingSales);
+    await page.evaluate(()=>sessionStorage.removeItem('qa-hide-product'));
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>document.body.dataset.visualReady==='inicio');
+    await navigate(page,'vender');
+  }
+
+  await page.setOfflineMode(true);
+  await navigate(page,'inicio');
+  await navigate(page,'vender');
+  await openCart(page);
+  assert.equal(await total(page),120);
+  assert.ok(await page.$(row('qa-item-a')+' [data-item-discount-active]'));
+  if(!mobile) {
+    const needsContinue=await page.$eval('#desktop-checkout-fields',node=>node.hidden);
+    if(needsContinue) await page.$eval('#desktop-continue-sale',node=>node.click());
+  }
+  const payment = mobile ? (theme==='dark' ? 'dinheiro' : 'pix') : 'cartao';
+  if(mobile) await page.$eval(`[data-payment="${payment}"]`,node=>node.click());
+  else await page.select('#sale-payment-method',payment);
+  await page.waitForSelector('#finish-sale',{visible:true,timeout:5000});
+  await page.$eval('#finish-sale',node=>node.click());
+  await page.waitForSelector('.sale-receipt-paper',{visible:true,timeout:8000}).catch(async error=>{
+    const state=await page.evaluate(()=>({
+      feedback:document.querySelector('#sale-submit-feedback')?.textContent,
+      toast:document.querySelector('#toast')?.textContent,
+      finish:document.querySelector('#finish-sale')?.outerHTML,
+      sales:DB.carregar().vendas.length,
+    }));
+    throw Error(JSON.stringify(state),{cause:error});
+  });
+  const closed = await page.evaluate(async()=>{
+    const data=DB.carregar(),sale=data.vendas.at(-1);
+    const receipt=document.querySelector('.sale-receipt-paper').innerText;
+    const canvasText=[], fillText=CanvasRenderingContext2D.prototype.fillText;
+    let blob;
+    CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+      canvasText.push(String(text));
+      return fillText.call(this,text,...args);
+    };
+    try { blob=await Recibos.generateSaleReceiptBlob({sale,business:{name:'Loja QA'}}); }
+    finally { CanvasRenderingContext2D.prototype.fillText=fillText; }
+    return {total:sale.valorFinal,discount:sale.descontoTotal,subtotal:sale.subtotalOriginal,payment:sale.formaPagamento,
+      itemCents:sale.itens[0].descontoItemCents,price:data.produtos.find(p=>p.id==='qa-item-a').preco,
+      stock:data.produtos.find(p=>p.id==='qa-item-a').estoqueAtual,receipt,
+      image:blob?.type,canvasText:canvasText.join('\n'),
+      whatsapp:Recibos.buildSaleShareMessage({business:{name:'Loja QA'},sale})};
+  });
+  assert.equal(closed.total,120);
+  assert.equal(closed.payment,payment);
+  assert.equal(closed.discount,15);
+  assert.equal(closed.subtotal,135);
+  assert.equal(closed.itemCents,1000);
+  assert.equal(closed.price,50);
+  assert.equal(closed.stock,18);
+  assert.equal(closed.image,'image/png');
+  for(const shown of [closed.receipt,closed.whatsapp,closed.canvasText]){
+    assert.match(shown,/Desconto do item/);
+    assert.match(shown,/Desconto geral/);
+    assert.match(shown,/Economia total/);
+    assert.match(shown,/120,00/);
+  }
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({theme,mobile,payment,total:closed.total,stock:closed.stock,screenshot}));
+}
+
+(async()=>{
+  const base=await listen(server),browser=await launch();
+  try{
+    for(const mobile of [true,false])for(const theme of ['light','dark']){
+      const filter=process.env.DISCOUNT_QA_PROFILE;
+      if(filter && filter!==`${mobile?'mobile':'desktop'}-${theme}`)continue;
+      const context=await browser.createBrowserContext();
+      try{await scenario(context,base,{mobile,theme});}finally{await context.close();}
+    }
+  }finally{await browser.close();server.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});
