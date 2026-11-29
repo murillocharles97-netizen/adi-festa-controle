@@ -106,7 +106,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (url.origin !== location.origin) return;
   if (isRetiredStaticFile(url)) {
-    event.respondWith(Promise.resolve(new Response( {status: 404, headers: {'Cache-Control': 'no-store'}})));
+    event.respondWith(Promise.resolve(new Response('', {status: 404, headers: {'Cache-Control': 'no-store'}})));
     return;
   }
   if (event.request.method !== 'GET') return;
