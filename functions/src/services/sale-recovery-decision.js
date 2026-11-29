@@ -8,6 +8,7 @@ const {stockKey}=require('./online-stock-reservation');
 const {computeAccess}=require('./subscription-service');
 const {belongsToWorkspace}=require('./workspace-reset-policy');
 const {paidClientPlan}=require('./sale-recovery-customer');
+const {DISCOUNT_POLICY}=require('../shared/sale-money');
 const fail=message=>{throw new HttpsError('failed-precondition',message);};
 const number=value=>typeof value==='number'&&Number.isFinite(value);
 const key=i=>`${i.productId||i.produtoId}:${i.variantId||''}`;
@@ -18,6 +19,8 @@ const operational=value=>Object.fromEntries(Object.entries(value).filter(([k])=>
 // below is executable. Unknown auxiliary effects must stay held for review.
 function recoveryPlan(v){
   const {sale,packet,items,saleId,operationId}=v,writes=packet.payload.writes;
+  if(sale.monetaryPolicy===DISCOUNT_POLICY||sale.discountBreakdown!==undefined)
+    fail('Venda com desconto por produto exige conferência pelo fluxo compatível. O original foi preservado.');
   if(packet.payload.eventKind!=='sale'||sale.status!=='pago'||!['dinheiro','pix','cartao','pago'].includes(sale.formaPagamento)||sale.onlineOrderId||sale.catalogOrderId||sale.paymentIntentId||sale.paymentMetadata||sale.deletedAt||sale.active===false||sale.reversedAt)
     fail('Esta modalidade exige revisão técnica específica. Nenhum efeito foi aplicado.');
   if((sale.appliedCampaignIds||[]).length)fail('Venda com campanha precisa de revisão específica; seus efeitos não serão ignorados.');

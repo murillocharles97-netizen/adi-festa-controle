@@ -74,8 +74,10 @@ async function main(){
   const base=await listen(server),browser=await launch();
   try{
     const page=await browser.newPage(),prompts=[];
+    page.on('pageerror',error=>console.error(error.message));
     page.on('dialog',dialog=>{prompts.push(dialog.message());void dialog.accept();});
     await page.goto(base,{waitUntil:'domcontentloaded'});
+    assert.equal(await page.evaluate(()=>window.qa),'242.15');
     await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller),{timeout:45000});
     assert.equal((await page.evaluate(version)).appVersion,'242.15');
     await page.evaluate(async()=>{

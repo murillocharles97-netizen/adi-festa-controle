@@ -51,6 +51,12 @@ test('a free line is allowed while a zero-total discounted sale cannot be posted
   assert.throws(()=>assertSale(saleOf([item(50,1,percent(10000))])),/maior que zero/);
 });
 
+test('legacy manual recovery cannot rewrite a discounted sale as a traditional sale',()=>{
+  const {recoveryPlan}=require('../functions/src/services/sale-recovery-decision');
+  const sale=saleOf([item(50,2,percent(1000))],amount(500));
+  assert.throws(()=>recoveryPlan({sale,packet:{payload:{writes:[]}}}),/original foi preservado/i);
+});
+
 test('different per-unit and percentage discounts recompute on quantity, base price and removal',()=>{
   const items=[Object.freeze(item(20,2,amount(325))),Object.freeze(item(35,1,percent(700)))];
   assert.deepEqual(allocateDiscounts(items).lines.map(line=>line.itemDiscountCents),[650,245]);

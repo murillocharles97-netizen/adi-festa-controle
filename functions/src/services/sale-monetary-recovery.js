@@ -19,6 +19,8 @@ function monetaryRecovery({db,FieldValue,context,space,loadVerified,enabled=fals
   return{...decision,resolvedAt:decision.resolvedAt.toDate?.().toISOString()||decision.resolvedAt,commercialReceiptConfirmed:true};
  }
  async function prepare(tx,c,v){
+  if(v.sale.monetaryPolicy===Money.DISCOUNT_POLICY||v.sale.discountBreakdown!==undefined)
+   fail('Venda com desconto por produto exige conferência pelo fluxo compatível. O original foi preservado.');
   const s=await space(tx,c,v.spaceId),r=root(c),money=Money.canonicalItems(v.sale.itens);
   if(money.totalCents!==Math.round(v.total*100)||money.totalCents!==v.target.reportedAmountCents||v.sale.formaPagamento==='fiado'||v.sale.clienteId||v.sale.clientId||v.sale.customerId)fail('Esta venda exige outra política ou alteração do valor. Nenhum valor será corrigido silenciosamente.');
   // Full business scan, capped and fail-closed: no timestamp/operator blind spot.
