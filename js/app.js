@@ -80,6 +80,12 @@
   }
   async function requestSafeSaleUndo(saleId = "") {
     const latest = Vendas.ultima?.();
+    if (latest?.monetaryPolicy === window.SaleMoney?.DISCOUNT_POLICY && latest?.monetaryPolicy &&
+        (!saleId || String(latest.id) === String(saleId))) {
+      try { await window.SaleCancellation.open(latest.id); }
+      catch(error) { toast(error.message,true); }
+      return;
+    }
     if (!latest || (saleId && String(latest.id) !== String(saleId))) {
       toast("Somente a venda mais recente pode ser desfeita com segurança", true);
       return;

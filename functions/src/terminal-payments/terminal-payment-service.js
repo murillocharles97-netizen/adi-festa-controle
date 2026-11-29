@@ -11,6 +11,7 @@ const {assertWritable}=require('../services/workspace-reset-policy');
 const {workspaceWriteFence}=require('../services/workspace-write-fence');
 const {computeAccess}=require('../services/subscription-service');
 const SaleMoney=require('../shared/sale-money');
+const ItemDiscountRollout=require('../services/item-discount-rollout');
 function requireTerminalPlan(value){const access=computeAccess(value.business?.subscription||{});if(!access.canMutate||(!access.unlimited&&!access.features.paymentTerminalIntegration))throw new HttpsError('failed-precondition','Integração com maquininhas está no plano Pro.',{code:'subscription_feature_required',feature:'paymentTerminalIntegration',requiredPlan:'premium'});}
 const isMock=provider=>['mock','simulator'].includes(provider);
 const allowedSpace=(context,id)=>!context.member||context.member.role==='owner'||context.member.spaceAccess==='all'||context.member.allowedSpaceIds?.includes(id);
@@ -52,7 +53,7 @@ function normalizeSaleDraft(input={}){
   if(individual){
     if(input.ajusteManual!==true||input.appliedCampaignIds?.length||items.some(item=>item.campaignDiscounts?.length))
       throw new HttpsError('invalid-argument','Revise os descontos antes de cobrar.');
-    try{quote=SaleMoney.assertSale({...input,itens:items});}
+    try{quote=SaleMoney.assertSale({...input,itens:items},{requireReceiptUnit:true});}
     catch(error){throw new HttpsError('invalid-argument',error.message);}
   }
   const normalizedItems=items.map((item,index)=>{
@@ -286,6 +287,8 @@ function terminalPaymentService(db,{permissionService,registry=new ProviderRegis
         return{reused:true,data:existing};
       }
       if(sale.exists)throw new HttpsError('failed-precondition','Este checkout já possui uma venda concluída. Não cobre novamente.');
+      if(saleDraft.monetaryPolicy===SaleMoney.DISCOUNT_POLICY&&!ItemDiscountRollout.enabledFor(value.businessId,value.workspaceGeneration))
+        throw new HttpsError('failed-precondition','A criação de vendas com desconto por produto está pausada.');
       if(previous?.exists&&previous.data().active===true)throw new HttpsError('failed-precondition','Existe um pagamento em andamento. Verifique o resultado antes de iniciar outra cobrança.');
       transaction.set(lockRef,{intentId,businessId:value.businessId,actorUid:value.uid,updatedAt:FieldValue.serverTimestamp()});
       transaction.create(ref,{...base,createdAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()});
@@ -373,6 +376,8 @@ function terminalPaymentService(db,{permissionService,registry=new ProviderRegis
       const current=await transaction.get(found.ref),data=current.data()||{};
       if(data.status!=='approved')throw new HttpsError('failed-precondition','A venda só pode ser finalizada após a aprovação.');
       if(data.finalizationStatus==='completed')return{claimed:false,completed:true,intent:publicIntent(found.ref.id,data)};
+      if(data.saleDraft?.monetaryPolicy===SaleMoney.DISCOUNT_POLICY&&request.data?.itemDiscountReceiptVersion!==2)
+        throw new HttpsError('failed-precondition','Atualize o aplicativo para finalizar esta venda. O pagamento aprovado foi preservado. Não cobre novamente.');
       const leaseActive=timestampMillis(data.finalizationLeaseUntil)>now(),sameClaim=data.finalizationClaimTokenHash===sha(claimToken);
       if(leaseActive&&!sameClaim)return{claimed:false,completed:false,busy:true,intent:publicIntent(found.ref.id,data)};
       transaction.set(found.ref,{finalizationStatus:'claimed',finalizationClaimTokenHash:sha(claimToken),finalizationClaimedByUid:value.uid,finalizationLeaseUntil:Timestamp.fromMillis(now()+60000),updatedAt:FieldValue.serverTimestamp()},{merge:true});return{claimed:true,completed:false,intent:publicIntent(found.ref.id,{...data,finalizationStatus:'claimed'})};
@@ -388,6 +393,7 @@ function terminalPaymentService(db,{permissionService,registry=new ProviderRegis
       if(data.status!=='approved'||data.finalizationClaimTokenHash!==sha(claimToken))throw new HttpsError('failed-precondition','A finalização perdeu validade.');
       const saleSnapshot=await transaction.get(db.doc(`${businessPath(value.businessId)}/sales/${saleId}`)),sale=saleSnapshot.data();
       if(!sale||sale.paymentIntentId!==found.ref.id||sale.operationId!==data.finalizationOperationId||sale.spaceId!==data.spaceId||sale.actorUid!==data.createdByUid||Math.round(Number(sale.valorFinal)*100)!==data.amountCents)throw new HttpsError('failed-precondition','Pagamento aprovado aguardando conclusão da venda na nuvem. Não cobre novamente.');
+      if(!ItemDiscountRollout.matchesTerminalDraft(sale,data.saleDraft))throw new HttpsError('failed-precondition','O desconto não corresponde à cobrança aprovada. Não cobre novamente.');
       transaction.set(found.ref,{saleStatus:'paid',active:false,finalizationStatus:'completed',finalizedSaleId:saleId,finalizedAt:FieldValue.serverTimestamp(),finalizationLeaseUntil:FieldValue.delete(),updatedAt:FieldValue.serverTimestamp()},{merge:true});
       persistTransitionEvent(transaction,found.ref,'sale_finalized',actor,'sales');
       transaction.set(receivableRef,{id:found.ref.id,businessId:value.businessId,paymentIntentId:found.ref.id,saleId,actorUid:data.createdByUid,spaceId:data.spaceId,isTest:isMock(data.provider),grossAmountCents:data.amountCents,currency:data.currency||'BRL',provider:data.provider,terminalId:data.terminalId,terminalNickname:data.terminalNickname,status:'pending_settlement',feeStatus:'unknown',feeAmountCents:null,netAmountCents:null,expectedSettlement:null,settledAt:null,createdByUid:data.createdByUid,createdAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()},{merge:false});return{...data,finalizationStatus:'completed',finalizedSaleId:saleId};

@@ -17,7 +17,7 @@ function saleOf(items,general){
     valorFinal:allocation.totalCents/100,valorTotal:allocation.totalCents/100,
     itens:items.map((input,index)=>{
       const line=allocation.lines[index];
-      return {...input,produtoId:'produto-'+index,precoFinalUnitario:line.unit4/10000,
+      return {...input,produtoId:'produto-'+index,precoFinalUnitario:line.receiptUnit,
         subtotalOriginal:line.baseCents/100,subtotalFinal:line.totalCents/100,
         descontoItemCents:line.itemDiscountCents,descontoGeralCents:line.generalDiscountCents};
     })};
@@ -105,11 +105,18 @@ test('stored discounted sale is checked against its frozen per-line prices and e
   assert.equal(assertSale({monetaryPolicy:POLICY,valorFinal:10,itens:[{quantidade:2,precoFinalUnitario:5}]}).totalCents,1000);
 });
 
-test('partial exchange uses exact cents even when the old unit multiplication differs by a cent',()=>{
+test('old readers and partial exchanges preserve the same cents for large quantities',()=>{
   const sale={...saleOf([item(0.50,201,amount(1))],amount(1)),status:'pago',formaPagamento:'pix',
     spaceId:'espaço-qa',clienteId:'cliente-qa'};
-  assert.equal(summarize(sale.itens).totalCents,9849);
-  assert.equal(assertSale(sale).totalCents,9848);
+  const quote=assertSale(sale,{requireReceiptUnit:true});
+  const display=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+  assert.equal(quote.totalCents,9848);
+  assert.equal(display.format(sale.itens[0].quantidade*sale.itens[0].precoFinalUnitario),display.format(98.48));
+  const previous=structuredClone(sale);
+  previous.itens[0].precoFinalUnitario=quote.lines[0].unit4/10000;
+  assert.equal(summarize(previous.itens).totalCents,9849);
+  assert.equal(assertSale(previous).totalCents,9848);
+  assert.throws(()=>assertSale(previous,{requireReceiptUnit:true}),/não correspondem/);
   const catalog=[{productId:'item-qa',name:'Reposição fictícia',price:0.30}];
   const input={reason:'Troca de teste',paymentMethod:'pix',replacements:[{productId:'item-qa',quantity:1}]};
   const first=planExchange(sale,{...input,returns:[{line:0,quantity:100,restock:true}]},{},catalog);

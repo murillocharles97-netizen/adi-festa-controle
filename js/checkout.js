@@ -810,8 +810,10 @@ window.Checkout = (() => {
     const key = draftKey();
     if (!key || restoredDraftKey && (key !== restoredDraftKey || restoredDraftPrincipal !== draftPrincipal())) return;
     try {
-      if (!cart.length&&!activeAttempt?.locked&&!hasSavedSaleAttempt()) return sessionStorage.removeItem(key);
-      sessionStorage.setItem(key, JSON.stringify({
+      const storageKey = discountPricing ? key + ":discount-v2" : key;
+      const upgradeDraft = discountPricing && sessionStorage.getItem(storageKey) === null;
+      if (!cart.length&&!activeAttempt?.locked&&!hasSavedSaleAttempt()) return sessionStorage.removeItem(storageKey);
+      sessionStorage.setItem(storageKey, JSON.stringify({
         version: 1,
         principal: draftPrincipal(),
         businessId: String(DB.getBusinessId?.() || ""),
@@ -826,14 +828,19 @@ window.Checkout = (() => {
         details: captureDraftDetails(),
         savedAt: new Date().toISOString(),
       }));
+      // Older clients recognize only the ordinary draft key.
+      if (upgradeDraft) sessionStorage.removeItem(key);
     } catch (error) {
       traceSale("[CART] draft persistence unavailable", { code: error?.name || "unknown" });
     }
   }
   function clearDraft() {
+    const suffix = discountPricing ? ":discount-v2" : "";
     discountPricing = null;
     const key = draftKey(), keys = new Set([key, restoredDraftKey].filter(Boolean));
-    for (const candidate of keys) try { sessionStorage.removeItem(candidate); } catch {}
+    for (const candidate of keys) try {
+      sessionStorage.removeItem(candidate + suffix);
+    } catch {}
     restoredDraftKey = key;
     restoredDraftPrincipal = draftPrincipal();
   }
@@ -858,8 +865,10 @@ window.Checkout = (() => {
     if (!key || restoredDraftKey === key || cart.length) return;
     restoredDraftKey = key;
     restoredDraftPrincipal = draftPrincipal();
+    let storageKey = key;
     try {
-      const saved = JSON.parse(sessionStorage.getItem(key) || "null");
+      if (sessionStorage.getItem(key + ":discount-v2") != null) storageKey = key + ":discount-v2";
+      const saved = JSON.parse(sessionStorage.getItem(storageKey) || "null");
       if (!saved || saved.spaceId !== selectedSalesSpaceId() || saved.businessId !== DB.getBusinessId?.() ||
         saved.principal && saved.principal !== restoredDraftPrincipal || !Array.isArray(saved.cart)) return;
       discountPricing = saved.discountPricing || null;
@@ -877,7 +886,7 @@ window.Checkout = (() => {
       if (saved.paymentAttemptId) activeAttempt = { saleId: saved.paymentAttemptId, operationId: saved.operationId || null, restored: true };
       if (cart.length) traceSale("[CART] draft restored", { items: cart.reduce((sum, item) => sum + Number(item.quantidade || 0), 0) });
     } catch (error) {
-      try { sessionStorage.removeItem(key); } catch {}
+      if (storageKey === key) try { sessionStorage.removeItem(key); } catch {}
       traceSale("[CART] invalid draft discarded", { code: error?.name || "unknown" });
     }
   }
@@ -1050,8 +1059,35 @@ window.Checkout = (() => {
     return null;
   }
   function canEditItemDiscount() {
-    return Boolean(window.SaleMoney?.allocateDiscounts) && !window.PriorSales?.active?.() &&
+    return itemDiscountCreationAllowed() &&
+      Boolean(window.SaleMoney?.allocateDiscounts) && !window.PriorSales?.active?.() &&
       window.TeamAccess?.has?.("sales.create") !== false;
+  }
+  const discountRolloutContext = () => JSON.stringify([DB.getBusinessId?.(),draftPrincipal()]);
+  let discountRolloutApproval = "", discountRolloutCheck = 0;
+  const itemDiscountCreationAllowed = () => window.AdiFestaBuild?.itemDiscountCreationEnabled===true &&
+    discountRolloutApproval===discountRolloutContext();
+  async function refreshItemDiscountAvailability(host) {
+    if(!host||window.AdiFestaBuild?.itemDiscountCreationEnabled!==true||navigator.onLine===false||
+      typeof window.FirebaseCallable!=="function"||!window.FirebaseSession?.user?.uid) return;
+    const context=discountRolloutContext(), businessId=DB.getBusinessId?.(), workspaceGeneration=DB.getWorkspaceGeneration?.()??0;
+    if(!businessId) return;
+    const check=++discountRolloutCheck;
+    const wasAllowed=itemDiscountCreationAllowed();
+    try {
+      const reply=await window.FirebaseCallable("commitOperationalSync",{
+        kind:"sync_protocol",businessId,workspaceGeneration,syncProtocolVersion:1,
+        clientRelease:Number(window.AdiFestaBuild.release),
+      });
+      if(check!==discountRolloutCheck||context!==discountRolloutContext()||!host.isConnected) return;
+      const proof=reply?.data??reply;
+      discountRolloutApproval=proof?.itemDiscountCreationEnabled===true&&
+        proof.businessId===businessId&&proof.workspaceGeneration===workspaceGeneration?context:"";
+      if(cart.length&&wasAllowed!==itemDiscountCreationAllowed()) drawCart();
+    } catch {
+      // A read failure cannot enable a new workspace. Keep an already confirmed
+      // session usable offline while the writer continues to validate the scope.
+    }
   }
   function itemDiscountChange(key, spec) {
     if (!canEditItemDiscount() || finishing || activeAttempt?.locked || hasSavedSaleAttempt())
@@ -1116,7 +1152,7 @@ window.Checkout = (() => {
       itens:cart.map((item,index)=>{
         const line=quote.lines[index];
         return {...item,precoBaseUnitario:item.precoBaseUnitario??item.precoOriginal,
-          precoFinalUnitario:line.unit4/10000,subtotalOriginal:line.baseCents/100,subtotalFinal:line.totalCents/100,
+          precoFinalUnitario:line.receiptUnit,subtotalOriginal:line.baseCents/100,subtotalFinal:line.totalCents/100,
           descontoItemCents:line.itemDiscountCents,descontoGeralCents:line.generalDiscountCents};
       }),
     };
@@ -1177,7 +1213,7 @@ window.Checkout = (() => {
   function updateServiceCosts(quote) {
     cart.forEach((item,index)=>{
       if(!item.serviceCostSnapshot||!item.serviceExecution)return;
-      const snapshot=item.serviceCostSnapshot,charge=quote ? quote.lines[index].unit4/10000 : item.precoFinalUnitario;
+      const snapshot=item.serviceCostSnapshot,charge=quote ? quote.lines[index].receiptUnit : item.precoFinalUnitario;
       item.serviceCostSnapshot=FlexibleService.estimate(snapshot.configuration,item.serviceExecution,charge,snapshot.additionalCosts);
       item.custoUnitario=item.serviceCostSnapshot.estimatedCost;
     });
@@ -1603,6 +1639,8 @@ window.Checkout = (() => {
         return validationError("Existe um pagamento em andamento. Confirme o resultado antes de concluir outra venda.");
       }
       if(await resumeCheckoutSale()) return;
+      if(discountPricing && !itemDiscountCreationAllowed())
+        return validationError("A criação de vendas com desconto por produto está pausada. O rascunho foi preservado.");
       if (!cart.length) return validationError("Adicione ao menos um produto.");
       let spaceId;
       try {
@@ -1828,6 +1866,7 @@ window.Checkout = (() => {
     updateBeneficiaryField();
     applyDraftDetails();
     drawCart();
+    void refreshItemDiscountAvailability(document.querySelector("#cart"));
     restoreCatalogView();
     if (pendingClient) {
       const select = document.querySelector("#sale-client");
@@ -1866,6 +1905,8 @@ window.Checkout = (() => {
     return true;
   }
   function resetSession() {
+    discountRolloutApproval = "";
+    discountRolloutCheck++;
     catalog = null;
     savedCatalogView = null;
     clearDraft();
@@ -2045,6 +2086,7 @@ window.Checkout = (() => {
   addEventListener("firebase-session-cleared", resetSession);
   addEventListener("installment-preview-changed", selectedClient);
   addEventListener("online", selectedClient);
+  addEventListener("online", () => void refreshItemDiscountAvailability(document.querySelector("#cart")));
   addEventListener("terminal-payment-retry-ready", () => {
     finishing = false;
     setSubmissionState("error", "A cobrança não foi concluída. Revise os dados e tente novamente.");

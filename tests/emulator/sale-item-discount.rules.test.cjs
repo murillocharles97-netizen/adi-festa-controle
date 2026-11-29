@@ -33,6 +33,7 @@ test.after(async () => deleteApp(app));
 async function setup({emptyAccount = false} = {}) {
   const businessId = 'qa-discount-' + randomUUID();
   const spaceId = businessId + '-space', uid = businessId + '-owner';
+  process.env.VECONI_ITEM_DISCOUNT_SCOPE=businessId+':0';
   const root = db.doc('businesses/' + businessId);
   const frontend = harness({ businessId, spaceId, uid });
   const data = frontend.data();
@@ -103,7 +104,7 @@ function discounted(fixture, status = 'pago', extra = {}) {
       return {
         ...item,
         precoOriginal: item.precoBaseUnitario,
-        precoFinalUnitario: line.unit4 / 10000,
+        precoFinalUnitario: line.receiptUnit,
         subtotalOriginal: line.baseCents / 100,
         subtotalFinal: line.totalCents / 100,
         descontoItemCents: line.itemDiscountCents,
@@ -213,6 +214,80 @@ test('cancelamento confirma o líquido original, preserva desconto e repõe o es
   assert.equal((await fixture.read('products',primaryProduct)).estoqueAtual,initialStock);
   assert.equal((await fixture.read('products',secondaryProduct)).estoqueAtual,initialStock);
   assert.equal(await fixture.count('stockMovements'),4);
+});
+
+test('rollout bloqueia novos descontos fora da empresa e geração e preserva o recibo original',async()=>{
+  const fixture=await setup(),{businessId,uid}=fixture,svc=operationalCommitService(db);
+  const capabilities={auth:{uid},data:{kind:'sync_protocol',businessId,workspaceGeneration:0}};
+  const {packet}=discounted(fixture);
+  process.env.VECONI_ITEM_DISCOUNT_SCOPE=businessId+':1';
+  assert.equal((await svc.commit(capabilities)).itemDiscountCreationEnabled,false);
+  await assert.rejects(fixture.commit(packet,svc),/está pausada/);
+  assert.equal(await fixture.count('sales'),0);
+  process.env.VECONI_ITEM_DISCOUNT_SCOPE=businessId+':0';
+  assert.equal((await svc.commit(capabilities)).itemDiscountCreationEnabled,true);
+  await fixture.commit(packet,svc);
+  delete process.env.VECONI_ITEM_DISCOUNT_SCOPE;
+  assert.equal((await fixture.commit(packet,svc)).replayed,true);
+  assert.equal(await fixture.count('sales'),1);
+});
+
+test('maquininha simulada cobra o líquido, bloqueia finalizador antigo e conclui uma vez',async()=>{
+  const fixture=await setup(),{businessId,spaceId,uid}=fixture;
+  const {terminalPaymentService}=require('../../functions/src/terminal-payments/terminal-payment-service');
+  const {ProviderRegistry}=require('../../functions/src/terminal-payments/provider-registry');
+  const {SimulatorProvider,SIMULATOR_CAPABILITIES}=require('../../functions/src/terminal-payments/providers/simulator-provider');
+  const {permissionService}=require('../../functions/src/services/permission-service');
+  const provider=new SimulatorProvider(),charges=[];
+  const create=provider.createPayment.bind(provider);
+  provider.createPayment=options=>{charges.push(options.intent.amountCents);return create(options);};
+  await db.doc('businesses/'+businessId).update({'paymentFeatures.integratedPaymentsV1':true,'paymentFeatures.mock':true});
+  await db.doc('businesses/'+businessId+'/paymentTerminals/qa-terminal').set({
+    businessId, provider:'simulator', status:'connected', nickname:'Terminal fictício QA',
+    capabilities:{...SIMULATOR_CAPABILITIES}, allowedSpaceIds:[spaceId],
+  });
+  const terminal=terminalPaymentService(db,{permissionService,registry:new ProviderRegistry([provider])});
+  const call=(name,data)=>terminal[name]({auth:{uid},data:{businessId,workspaceGeneration:0,...data}});
+  const before=structuredClone(fixture.frontend.data()),{sale:format}=discounted(fixture);
+  fixture.frontend.replace(before);
+  const createRequest={idempotencyKey:randomUUID(),terminalId:'qa-terminal',saleDraft:format,amountCents:1301,paymentMethod:'credit'};
+  await assert.rejects(call('createPayment',{...createRequest,amountCents:1408}),/Total da cobrança/);
+  assert.deepEqual(charges,[]);
+  const {intent}=await call('createPayment',createRequest);
+  assert.equal(intent.amountCents,1301);
+  assert.equal((await call('createPayment',createRequest)).reused,true);
+  assert.deepEqual(charges,[1301]);
+  const approved=await call('dispatchPayment',{intentId:intent.id,simulatorScenario:'approved'});
+  assert.equal(approved.intent.status,'approved');
+  const request={intentId:intent.id,claimToken:randomUUID()};
+  await assert.rejects(call('claimFinalization',request),/Atualize o aplicativo/);
+  await call('claimFinalization',{...request,itemDiscountReceiptVersion:2});
+  const current=await call('getPaymentStatus',{intentId:intent.id});
+  const {saleDraft}=current.intent;
+  const {sale,packet}=draft(fixture,{
+    ...saleDraft,id:intent.saleId,operationId:intent.finalizationOperationId,
+    formaPagamento:'cartao_presencial',paymentIntentId:intent.id,terminalId:intent.terminalId,
+  });
+  const incompatible=structuredClone(packet),write=incompatible.payload.writes.find(w=>w.entityType==='sales');
+  write.data.monetaryPolicy=Money.POLICY;
+  delete write.data.discountBreakdown;
+  for(const item of write.data.itens){
+    delete item.descontoItem;
+    delete item.descontoItemCents;
+    delete item.descontoGeralCents;
+    item.precoFinalUnitario=Number(item.precoFinalUnitario.toFixed(4));
+  }
+  await assert.rejects(fixture.commit(incompatible),/não corresponde ao desconto da cobrança aprovada/);
+  delete process.env.VECONI_ITEM_DISCOUNT_SCOPE;
+  await fixture.commit(packet);
+  assert.equal((await fixture.commit(packet)).replayed,true);
+  await call('acknowledgeFinalization',{...request,saleId:sale.id});
+  await call('acknowledgeFinalization',{...request,saleId:sale.id});
+  assertDiscounted(await fixture.read('sales',sale.id));
+  assert.equal(await fixture.count('sales'),1);
+  assert.equal(await fixture.count('paymentReceivables'),1);
+  assert.equal((await fixture.read('paymentReceivables',intent.id)).grossAmountCents,1301);
+  assert.deepEqual(charges,[1301]);
 });
 
 test('Fiado usa o líquido para saldo e recibo sem repetir o débito', async () => {

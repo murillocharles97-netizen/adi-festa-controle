@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
 const {routeFixture} = require('./audit-performance-runtime-c643cc5.cjs');
 const {assetServer, listen, launch, setup, out} = require('./performance-lab-helpers.cjs');
 
@@ -13,9 +14,17 @@ const fixture = routeFixture.replace('data.campanhas = [];', `
     if (id === 'qa-item-b' && sessionStorage.getItem('qa-hide-product')) continue;
     data.produtos.push({id, nome, preco, custo, estoque: 20, estoqueAtual: 20, ativo: true});
   }
+  window.FirebaseCallable = async (name, data) => {
+    if (name === 'commitOperationalSync' && data.kind === 'sync_protocol') return {data:{
+      businessId:data.businessId, workspaceGeneration:data.workspaceGeneration, itemDiscountCreationEnabled:true,
+    }};
+    throw Error('Rede bloqueada no laboratório');
+  };
   data.campanhas = [];
 `);
-const server = assetServer(file => file === urlPath ? fixture : null);
+const enabledBuild=fs.readFileSync(path.join(__dirname,'../js/build-info.js'),'utf8')
+  .replace('itemDiscountCreationEnabled: false','itemDiscountCreationEnabled: true');
+const server = assetServer(file => file === urlPath ? fixture : file === '/js/build-info.js' ? enabledBuild : null);
 
 async function setInput(page, selector, value, event = 'change') {
   await page.$eval(selector, (node, {value,event}) => {
@@ -32,8 +41,11 @@ async function discount(page, id, type, value) {
   await page.waitForSelector(editor,{visible:true});
   await page.select(editor+' select',type);
   await setInput(page,editor+' input',value,'input');
-  await page.click('[data-item-discount-apply]');
+  const duration=await page.$eval('[data-item-discount-apply]',node=>{
+    const started=performance.now();node.click();return performance.now()-started;
+  });
   await page.waitForSelector(editor,{hidden:true});
+  return duration;
 }
 async function navigate(page, route) {
   await page.evaluate(route=>Router.ir(route),route);
@@ -72,7 +84,7 @@ async function scenario(context, base, {mobile,theme}) {
     assert.equal(await total(page),130);
   }
   await page.$eval(row('qa-item-b'),element=>{window.__qaOriginalRow=element;});
-  await discount(page,'qa-item-a','percent','10');
+  const applyMs=await discount(page,'qa-item-a','percent','10');
   assert.equal(await total(page),125-generalBeforeItem);
   assert.ok(await page.$eval(row('qa-item-b'),element=>window.__qaOriginalRow===element));
   await discount(page,'qa-item-b','amount','5,00');
@@ -121,7 +133,13 @@ async function scenario(context, base, {mobile,theme}) {
   }
   await page.setViewport(viewport);
   await page.waitForSelector('#toasts .toast',{hidden:true});
-  const screenshot = path.join(out,`v24216-${mobile?'mobile':'desktop'}-${theme}.png`);
+  const profile = `${mobile?'mobile':'desktop'}-${theme}`;
+  const screenshot = path.join(out,`v24216-editor-${profile}.png`);
+  // Keep the final applied totals visible while also showing the alternate editor mode.
+  if (theme==='light') {
+    await page.select(editor+' select','amount');
+    await setInput(page,editor+' input','5,00','input');
+  }
   await page.screenshot({path:screenshot});
   await page.keyboard.press('Escape');
 
@@ -167,6 +185,9 @@ async function scenario(context, base, {mobile,theme}) {
     }));
     throw Error(JSON.stringify(state),{cause:error});
   });
+  const receiptScreenshot=path.join(out,`v24216-recibo-${profile}.png`);
+  await page.locator('.sale-receipt-paper').wait();
+  await page.screenshot({path:receiptScreenshot});
   const closed = await page.evaluate(async()=>{
     const data=DB.carregar(),sale=data.vendas.at(-1);
     const receipt=document.querySelector('.sale-receipt-paper').innerText;
@@ -199,7 +220,7 @@ async function scenario(context, base, {mobile,theme}) {
     assert.match(shown,/120,00/);
   }
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({theme,mobile,payment,total:closed.total,stock:closed.stock,screenshot}));
+  console.log(JSON.stringify({theme,mobile,payment,applyMs,total:closed.total,stock:closed.stock,screenshot,receiptScreenshot}));
 }
 
 (async()=>{

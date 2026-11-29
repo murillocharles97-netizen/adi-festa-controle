@@ -128,7 +128,7 @@ window.Vendas = (() => {
       d.monetaryPolicy === window.SaleMoney.DISCOUNT_POLICY;
     if ((d.discountBreakdown !== undefined || d.itens?.some(item => item.descontoItem !== undefined)) && !individual)
       throw Error('Atualize o aplicativo para salvar o desconto por produto. O carrinho foi preservado.');
-    const discountQuote = individual ? window.SaleMoney.assertSale(d) : null;
+    const discountQuote = individual ? window.SaleMoney.assertSale(d,{requireReceiptUnit:true}) : null;
     if (individual && (d.onlineOrderId || !d.ajusteManual || d.appliedCampaignIds?.length))
       throw Error('Revise os descontos antes de registrar a venda.');
     let criada;
@@ -469,6 +469,8 @@ window.Vendas = (() => {
   const desfazerUltima = (options = {}) => {
     if (window.TeamAccess && !window.TeamAccess.has("sales.cancel")) throw window.VeconiPermissionPolicy?.denied("sales.cancel")||Error("Você não tem permissão para cancelar vendas.");
     if (ultima()?.source === 'exchange_credit_checkout') throw Error('Esta venda usou crédito de troca. Cancele pelo fluxo online que restaura o crédito, uma única vez.');
+    if (ultima()?.monetaryPolicy&&ultima().monetaryPolicy===window.SaleMoney?.DISCOUNT_POLICY)
+      throw Error('Use o cancelamento do Histórico para esta venda com desconto por produto.');
     let removida;
     const operationId = Utils.uuid();
     DB.alterar((db) => {

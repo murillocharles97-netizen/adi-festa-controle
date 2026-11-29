@@ -13,6 +13,7 @@ const {manageCustomerDirectory,validateCustomerDirectoryWrites,updateSharedCusto
 const {operationalId}=require('../shared/operational-id');
 const Policy=require('../shared/permission-policy');
 const SaleMoney=require('../shared/sale-money');
+const ItemDiscountRollout=require('./item-discount-rollout');
 const {validateFlexibleServices}=require('./flexible-service-validation');
 const INSTALLMENT_CREATION_ENABLED = true; // Compatible rollback pauses only new plans.
 const HISTORY_ACTIVATION_ENABLED = true; // Containment retains already activated accounts and receipts.
@@ -143,7 +144,7 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
    const clean={};for(const id of ids){const v=typeof brands[id]==='string'?brands[id].trim().replace(/\s+/g,' '):'';if(!v||v.length>80)fail('Marca inválida (texto de até 80 caracteres).','invalid-argument');clean[id]=v;}
    return commit(request,{brandRecovery:{brands:clean}});
   }
-  if(request.data?.kind==='sync_protocol')return db.runTransaction(async tx=>{const d=request.data,c=await context(tx,request,{businessId:d.businessId,userId:request.auth?.uid,workspaceGeneration:d.workspaceGeneration??0},{readOnly:true});return{businessId:c.bid,workspaceGeneration:gen(c.business),protocolVersion:1,fiadoHistoryWriteVersion:1,fiadoReceiptRouteVersion:1,fiadoScopedReceiptVersion:1,fiadoReceiptProofVersion:RECEIPT_PROOF_VERSION,paymentRecoveryVersion:1,historyActivationEnabled:HISTORY_ACTIVATION_ENABLED,newInstallmentsEnabled:INSTALLMENT_CREATION_ENABLED};});
+  if(request.data?.kind==='sync_protocol')return db.runTransaction(async tx=>{const d=request.data,c=await context(tx,request,{businessId:d.businessId,userId:request.auth?.uid,workspaceGeneration:d.workspaceGeneration??0},{readOnly:true});return{businessId:c.bid,workspaceGeneration:gen(c.business),protocolVersion:1,fiadoHistoryWriteVersion:1,fiadoReceiptRouteVersion:1,fiadoScopedReceiptVersion:1,fiadoReceiptProofVersion:RECEIPT_PROOF_VERSION,paymentRecoveryVersion:1,historyActivationEnabled:HISTORY_ACTIVATION_ENABLED,newInstallmentsEnabled:INSTALLMENT_CREATION_ENABLED,itemDiscountCreationEnabled:c.has('sales.create')&&c.access.canMutate&&ItemDiscountRollout.enabledFor(c.bid,gen(c.business))};});
   const item=JSON.parse(JSON.stringify(request.data?.item||{}));
   if(Buffer.byteLength(JSON.stringify(item))>750*1024)fail('Operação excede o limite seguro.','invalid-argument');
   operationalId(item.operationId,'Operação');
@@ -422,6 +423,7 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
    const [review,summary,resolution]=await Promise.all([tx.get(ref(c.bid,'saleRecoveryReviews',primary.entityId)),tx.get(ref(c.bid,'saleExchangeSummaries',primary.entityId)),tx.get(ref(c.bid,'balanceAdjustments','legacy_reconciliation:'+primary.entityId))]);
    if(review.exists||summary.exists||resolution.data()?.resolutionStatus==='resolved_by_reconciliation'||sale.source==='exchange_credit_checkout'||Number(sale.exchangeCreditUsedCents||0)>0)fail('Venda com revisão/troca/crédito exige fluxo dedicado.','failed-precondition');
    if(cancels.length){
+    if(original?.monetaryPolicy===SaleMoney.DISCOUNT_POLICY)fail('Use o cancelamento do Histórico para esta venda com desconto por produto.','failed-precondition');
     if(!original||original.active===false||original.deletedAt||original.cancelledAt||original.cancellationMode==='canonical_transaction')fail('Venda já cancelada.','failed-precondition');
     // Exact allowlist: cancel permission is never an edit permission.
     if(changed(primary.data,original,Object.keys(primary.data)).some(k=>!envelope.includes(k)&&!['deletedAt','active','status','desfeita','cancelledAt','cancelOperationId','financialReversedAt','financialReversalEventId'].includes(k)))fail('Cancelamento não pode reescrever a venda.');
@@ -445,13 +447,15 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
    credit=(original||sale).formaPagamento==='fiado';
    if(!Array.isArray(sale.itens)||!sale.itens.length||sale.itens.length>100)fail('Itens inválidos.','invalid-argument');
    const lineDiscounts=sale.monetaryPolicy===SaleMoney.DISCOUNT_POLICY;
+   if(lineDiscounts&&!sale.paymentIntentId&&!ItemDiscountRollout.enabledFor(c.bid,gen(c.business)))
+    fail('A criação de vendas com desconto por produto está pausada. Preserve o original para conferência.','failed-precondition');
    if(!lineDiscounts && (sale.discountBreakdown!==undefined||sale.itens.some(i=>i.descontoItem!==undefined||i.descontoItemCents!==undefined||i.descontoGeralCents!==undefined)))
     fail('Política de desconto por produto ausente.','invalid-argument');
    if(lineDiscounts && (sale.onlineOrderId||sale.ajusteManual!==true||sale.appliedCampaignIds?.length||sale.itens.some(i=>i.campaignDiscounts?.length)))
     fail('Desconto por produto incompatível com o contexto da venda.','invalid-argument');
    let monetary=null;
    if(sale.monetaryPolicy!==undefined){
-    try{monetary=SaleMoney.assertSale(sale);}catch(error){fail(error.message,'invalid-argument');}
+    try{monetary=SaleMoney.assertSale(sale,{requireReceiptUnit:lineDiscounts});}catch(error){fail(error.message,'invalid-argument');}
    }
    for(const i of sale.itens){
     const productId=validId(i.produtoId||i.productId,'Produto'),variantId=i.variantId?validId(i.variantId,'Variação'):null,q=i.quantidade??i.quantity;
@@ -469,7 +473,11 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
     const signature=items=>items.map(i=>[i.produtoId||i.productId,i.variantId||null,Number(i.quantidade??i.quantity),cents(i.precoFinalUnitario??i.precoUnitario??i.unitPrice)]).sort((a,b)=>canonical(a).localeCompare(canonical(b)));
     if(!order||order.finalizationActorUid!==c.uid||order.finalizationOperationId!==item.operationId||order.saleId!==primary.entityId||order.spaceId!==spaceId||order.finalizationStatus!=='pending'||cents(order.total??order.valorFinal)!==total||order.saleStatus!==sale.status||order.paymentMethod!==sale.formaPagamento||(order.clientId||null)!==(sale.clienteId||sale.customerId||null)||canonical(signature(order.items))!==canonical(signature(sale.itens)))fail('Pedido online não autorizado ou itens/modalidade diferentes da conclusão canônica.');
    }
-   if(sale.paymentIntentId){const intent=await old('paymentIntents',sale.paymentIntentId);if(!intent||intent.status!=='approved'||intent.createdByUid!==c.uid||intent.spaceId!==spaceId||intent.saleId!==primary.entityId||intent.finalizationOperationId!==item.operationId||intent.amountCents!==total)fail('Pagamento integrado não confirmado.');}
+   if(sale.paymentIntentId){
+    const intent=await old('paymentIntents',sale.paymentIntentId);
+    if(!intent||intent.status!=='approved'||intent.createdByUid!==c.uid||intent.spaceId!==spaceId||intent.saleId!==primary.entityId||intent.finalizationOperationId!==item.operationId||intent.amountCents!==total)fail('Pagamento integrado não confirmado.');
+    if(!ItemDiscountRollout.matchesTerminalDraft(sale,intent.saleDraft))fail('A venda não corresponde ao desconto da cobrança aprovada. Não cobre novamente.','failed-precondition');
+   }
    const cid=sale.clienteId||sale.customerId;
    if(cid){const client=await old('clients',cid);if(!client)fail('Cliente não confirmado.');expectedClient.set(cid,{balance:(credit?(cancels.length?1:-1)*total:0)/100,amount:(cancels.length?-1:1)*total/100,count:cancels.length?-1:1});}
    else if(credit)fail('Fiado exige cliente.');

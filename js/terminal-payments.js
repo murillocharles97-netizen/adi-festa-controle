@@ -249,7 +249,7 @@
     finalizing.add(intent.id);showApproved(intent);
     const token=claimToken(intent);
     try{
-      const claim=await call('claimTerminalPaymentFinalization',{intentId:intent.id,claimToken:token});
+      const claim=await call('claimTerminalPaymentFinalization',{intentId:intent.id,claimToken:token,itemDiscountReceiptVersion:2});
       if(claim.completed){const sale=await window.SyncFirebase.readIntegratedSale(claim.intent);await forgetAttempt();stopWatching();current=null;if(sale)window.Checkout.completeTerminalPayment(sale);else close();return;}
       if(!claim.claimed){showFinalizationBusy(intent);return;}
       if(typeof window.Checkout?.finalizeTerminalPayment!=='function')throw new Error('O checkout ainda não está pronto para finalizar esta venda.');

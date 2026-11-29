@@ -88,11 +88,14 @@
     for(const line of lines){
       line.totalCents-=line.generalDiscountCents;
       if(line.totalCents!==line.baseCents)line.unit4=safe(round(BigInt(line.totalCents)*RAW_PER_CENT,BigInt(line.quantity6)));
+      // V242.15 prints quantity × unit. The quotient keeps this within
+      // the canonical cent even when four unit decimals would lose cents.
+      line.receiptUnit=line.totalCents/100/(line.quantity6/Number(QUANTITY_SCALE));
     }
     return {policy:DISCOUNT_POLICY,totalCents:eligibleCents-generalCents,lines,
       discountBreakdown:{general:normalizedGeneral,baseCents:base.totalCents,itemCents,generalCents}};
   }
-  function assertDiscountSale(sale){
+  function assertDiscountSale(sale,{requireReceiptUnit=false}={}){
     const declared=sale.discountBreakdown;
     const mismatch=()=>{throw Error('Valores ou descontos da venda não correspondem aos itens.');};
     if(!declared||Array.isArray(declared)||Object.keys(declared).length!==4||
@@ -106,7 +109,7 @@
       safe(scaled(sale.descontoTotal,2))!==expected.itemCents+expected.generalCents)mismatch();
     for(const line of result.lines){
       const item=sale.itens[line.index];
-      if(safe(scaled(item.precoFinalUnitario,4))!==line.unit4||
+      if((item.precoFinalUnitario!==line.receiptUnit&&(requireReceiptUnit||item.precoFinalUnitario!==line.unit4/10000))||
         safe(scaled(item.subtotalOriginal,2))!==line.baseCents||
         safe(scaled(item.subtotalFinal,2))!==line.totalCents||
         (item.descontoItemCents===undefined?0:item.descontoItemCents)!==line.itemDiscountCents||
@@ -114,8 +117,8 @@
     }
     return result;
   }
-  function assertSale(sale){
-    if(sale.monetaryPolicy===DISCOUNT_POLICY)return assertDiscountSale(sale);
+  function assertSale(sale,options){
+    if(sale.monetaryPolicy===DISCOUNT_POLICY)return assertDiscountSale(sale,options);
     if(sale.monetaryPolicy!==POLICY)throw Error('Política monetária desconhecida.');
     const result=summarize(sale.itens),declared=safe(scaled(sale.valorFinal??sale.valorTotal,2));
     if(result.totalCents!==declared)throw Error('Total não corresponde aos itens.');

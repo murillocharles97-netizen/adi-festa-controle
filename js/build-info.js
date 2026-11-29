@@ -27,6 +27,7 @@
     appVersion: APP_VERSION,
     release: "242", // = APP_VERSION major; literal kept for existing release checks
     installmentCreationPaused: false,
+    itemDiscountCreationEnabled: false,
     hotfix: "conta-por-espaco-v24213",
     billingCheckoutPaused: false,
     priorSalesPaused: false,
