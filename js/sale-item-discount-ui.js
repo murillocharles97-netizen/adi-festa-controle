@@ -11,22 +11,26 @@
   const bindings = new WeakMap();
   let editorSequence = 0;
 
-  function summary(item, line) {
-    if (!item?.descontoItem || !(line?.itemDiscountCents > 0)) return "";
+  const itemNet = line => (line.baseCents ?? line.totalCents) - (line.itemDiscountCents ?? 0);
+
+  function summary(item, line, showPrice = false) {
+    if (!line) return "";
+    const liquid = money(itemNet(line));
+    if (!item?.descontoItem || line.itemDiscountCents <= 0) return showPrice ? `<strong>${liquid}</strong>` : "";
     return `<s aria-label="Original: ${money(line.baseCents)}">${money(line.baseCents)}</s>`
       + `<span class="sale-item-discount-saving" aria-label="Desconto do item: ${money(line.itemDiscountCents)}">−${money(line.itemDiscountCents)}</span>`
-      + `<strong aria-label="Líquido: ${money(line.totalCents)}">${money(line.totalCents)}</strong>`;
+      + (showPrice ? `<strong aria-label="Após desconto do item: ${liquid}">${liquid}</strong>` : "");
   }
 
   const triggerLabel = item => `${item.descontoItem ? "Editar" : "Adicionar"} desconto de ${item.nome || "produto"}`;
   const inputLabel = type => type === "amount" ? "Desconto em reais por unidade" : "Desconto em porcentagem";
 
-  function markup(item, key, line, allowEdit) {
+  function markup(item, key, line, allowEdit, showPrice = false) {
     const label = escape(triggerLabel(item));
     const trigger = allowEdit
       ? `<button type="button" class="sale-item-discount-trigger" data-item-discount-toggle="${escape(key)}" aria-expanded="false" aria-label="${label}" title="${label}"${item.descontoItem ? " data-item-discount-active" : ""}><i data-lucide="tag" aria-hidden="true"></i></button>`
       : "";
-    return `<span class="sale-item-discount-slot">${trigger}<span class="sale-item-discount-values" data-item-discount-values>${summary(item, line)}</span></span>`;
+    return `<span class="sale-item-discount-slot">${trigger}<span class="sale-item-discount-values" data-item-discount-values${showPrice ? ' data-show-item-price' : ''}>${summary(item, line, showPrice)}</span></span>`;
   }
 
   function parseDiscount(type, input) {
@@ -67,7 +71,7 @@
       error.textContent = message;
       if (message) input.setAttribute("aria-invalid", "true");
       else input.removeAttribute("aria-invalid");
-      preview.textContent = line ? `Original ${money(line.baseCents)} · Líquido ${money(line.totalCents)}` : "";
+      preview.textContent = line ? `Original ${money(line.baseCents ?? line.totalCents)} · Após desconto do item ${money(itemNet(line))}` : "";
     }
 
     function currentSpec() {

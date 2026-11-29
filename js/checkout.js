@@ -1183,23 +1183,29 @@ window.Checkout = (() => {
           status: document.querySelector("#sale-status")?.value || "pago",
         }) || cart)
       : cart;
+    const generalOnly = !quote && ["valor","percentual","valor_final_manual"].includes(discountKind);
+    const displayAllocation = quote || (cart.length
+      ? window.SaleMoney?.summarize(generalOnly
+        ? cart.map(item=>({...item,precoFinalUnitario:item.precoOriginal}))
+        : displayItems)
+      : null);
     updateServiceCosts(quote);
     const allowDiscount = canEditItemDiscount();
     host.innerHTML = window.DesktopSales?.isDesktop?.()
-      ? window.DesktopSales.cartHTML(cart,quote,allowDiscount)
+      ? window.DesktopSales.cartHTML(cart,quote,allowDiscount,displayAllocation)
       : cart.length
         ? cart
           .map((i,index) => {
             const key = cartKey(i), product = products().getById(i.produtoId), variant = i.variantId ? window.ProductVariations?.get?.(i.variantId) : null,
               image = window.ProductImages?.markup?.(product, { variant, className: "sale-cart-photo" }) || `<span class="sale-cart-photo placeholder">${initials(i.nome)}</span>`;
-            return `<div class="cart-item editable-cart ${i.serviceExecution?"service-cart-item":""}" data-cart-line="${escapar(key)}">${image}<div><b>${escapar(i.nome)}</b>${window.FlexibleServiceUI?.summary(i)||""}<br><small>Original: ${dinheiro(i.precoOriginal)} · Custo: ${dinheiro(i.custoUnitario)}</small>${window.SaleItemDiscountUI?.markup(i,key,quote?.lines[index],allowDiscount)||""}</div><label>Qtd.<input data-item-qty="${escapar(key)}" type="number" min="1" step="1" value="${i.quantidade}"></label><label>Preço final<input data-item-price="${escapar(key)}" type="number" inputmode="decimal" min="0" step=".0001" value="${Number((i.precoBaseUnitario??i.precoFinalUnitario).toFixed(4))}"></label><button class="icon-btn" data-remove="${escapar(key)}" aria-label="Remover ${escapar(i.nome)}"><i data-lucide="trash-2"></i></button></div>`;
+            return `<div class="cart-item editable-cart ${i.serviceExecution?"service-cart-item":""}" data-cart-line="${escapar(key)}">${image}<div><b>${escapar(i.nome)}</b>${window.FlexibleServiceUI?.summary(i)||""}<br><small>Original: ${dinheiro(i.precoOriginal)} · Custo: ${dinheiro(i.custoUnitario)}</small>${window.SaleItemDiscountUI?.markup(i,key,displayAllocation?.lines[index],allowDiscount,true)||""}</div><label>Qtd.<input data-item-qty="${escapar(key)}" type="number" min="1" step="1" value="${i.quantidade}"></label><label>Preço final<input data-item-price="${escapar(key)}" type="number" inputmode="decimal" min="0" step=".0001" value="${Number((i.precoBaseUnitario??i.precoFinalUnitario).toFixed(4))}"></label><button class="icon-btn" data-remove="${escapar(key)}" aria-label="Remover ${escapar(i.nome)}"><i data-lucide="trash-2"></i></button></div>`;
           })
           .join("")
         : '<div class="empty">Adicione produtos</div>';
     window.SaleItemDiscountUI?.bind(host,{
       read:key=>{
         const index = cart.findIndex(item=>cartKey(item)===key);
-        return index<0 ? null : {item:cart[index],line:quoteCart()?.lines[index],allowEdit:canEditItemDiscount()};
+        return index<0 ? null : {item:cart[index],line:quoteCart()?.lines[index]??displayAllocation?.lines[index],allowEdit:canEditItemDiscount()};
       },
       preview:(key,spec)=>{
         const next = itemDiscountChange(key,spec);
@@ -1225,7 +1231,7 @@ window.Checkout = (() => {
       const {item,line} = indexed.get(row.dataset.cartLine) || {};
       if (!item) continue;
       const summary = row.querySelector("[data-item-discount-values]");
-      const markup = window.SaleItemDiscountUI?.summary(item,line);
+      const markup = window.SaleItemDiscountUI?.summary(item,line,summary?.hasAttribute("data-show-item-price"));
       if (summary && summary.innerHTML !== markup) summary.innerHTML = markup;
       const trigger = row.querySelector("[data-item-discount-toggle]");
       if (trigger) {
@@ -1237,7 +1243,7 @@ window.Checkout = (() => {
         trigger.toggleAttribute("data-item-discount-active",Boolean(item.descontoItem));
       }
       const lineTotal = row.querySelector("[data-sale-item-total]");
-      const price = dinheiro(line.totalCents / 100);
+      const price = dinheiro((line.baseCents-line.itemDiscountCents) / 100);
       if (lineTotal && lineTotal.textContent !== price) lineTotal.textContent = price;
     }
     renderCartTotals(totals(cart,quote),quote,document.querySelector("#sale-client")?.value || null,false);
@@ -1246,10 +1252,9 @@ window.Checkout = (() => {
   }
   function renderCartTotals(t,quote,clientId,catalogQuantities=true) {
     const split = quote?.discountBreakdown;
-    const discountRows = split ? [
-      [split.itemCents,"Descontos por produto"],
-      [split.generalCents,"Desconto geral"],
-    ].filter(([value])=>value).map(([value,label])=>`<div class="summary-row discount"><span>${label}</span><b>${dinheiro(value/100)}</b></div>`).join("") :
+    const discountRows = split ?
+      (split.itemCents ? `<div class="summary-row discount"><span>Descontos por produto</span><b>${dinheiro(split.itemCents/100)}</b></div><div class="summary-row"><span>Subtotal após descontos por produto</span><b>${dinheiro((split.baseCents-split.itemCents)/100)}</b></div>` : "") +
+      (split.generalCents ? `<div class="summary-row discount"><span>Desconto geral</span><b>${dinheiro(split.generalCents/100)}</b></div>` : "") :
       `<div class="summary-row discount"><span>Desconto total</span><b>${dinheiro(t.discount)}</b></div>`;
     document.querySelector("#sale-totals").innerHTML =
       `<div class="summary-row"><span>Subtotal original</span><b>${dinheiro(t.original)}</b></div>${discountRows}<div class="summary-row total-row"><span>Valor final</span><b>${dinheiro(t.final)}</b></div><div class="summary-row private-value"><span>Custo total</span><b>${dinheiro(t.cost)}</b></div><div class="summary-row private-value"><span>Lucro estimado</span><b>${dinheiro(t.profit)}</b></div>`;
@@ -1660,6 +1665,8 @@ window.Checkout = (() => {
         clienteId = document.querySelector("#sale-client").value || null,
         paymentMethod = document.querySelector("#sale-payment-method")?.value || window.CheckoutPaymentMethod || "pix",
         status = ["fiado","crediario"].includes(paymentMethod) ? "fiado" : document.querySelector("#sale-status").value;
+      if(discountPricing && paymentMethod==="cartao_presencial" && window.AdiFestaBuild?.itemDiscountTerminalEnabled!==true)
+        return validationError("Desconto por produto ainda não está disponível para a maquininha integrada. O carrinho foi preservado.");
       if (!businessId) return validationError("Não foi possível identificar a empresa desta venda. Entre novamente e tente de novo.");
       if (clienteId && !availableCustomers().some(client => client.id === clienteId))
         return validationError('Vincule o cliente ao espaço desta venda antes de selecioná-lo. O carrinho foi preservado.');

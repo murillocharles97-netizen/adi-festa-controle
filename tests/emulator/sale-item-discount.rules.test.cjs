@@ -252,11 +252,14 @@ test('maquininha simulada cobra o líquido, bloqueia finalizador antigo e conclu
   fixture.frontend.replace(before);
   const createRequest={idempotencyKey:randomUUID(),terminalId:'qa-terminal',saleDraft:format,amountCents:1301,paymentMethod:'credit'};
   await assert.rejects(call('createPayment',{...createRequest,amountCents:1408}),/Total da cobrança/);
+  await assert.rejects(call('createPayment',createRequest),/não está disponível para pagamento na maquininha/);
+  process.env.VECONI_ITEM_DISCOUNT_TERMINAL_SCOPE=businessId+':0';
   assert.deepEqual(charges,[]);
   const {intent}=await call('createPayment',createRequest);
   assert.equal(intent.amountCents,1301);
   assert.equal((await call('createPayment',createRequest)).reused,true);
   assert.deepEqual(charges,[1301]);
+  delete process.env.VECONI_ITEM_DISCOUNT_TERMINAL_SCOPE;
   const approved=await call('dispatchPayment',{intentId:intent.id,simulatorScenario:'approved'});
   assert.equal(approved.intent.status,'approved');
   const request={intentId:intent.id,claimToken:randomUUID()};

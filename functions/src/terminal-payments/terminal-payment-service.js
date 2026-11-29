@@ -287,8 +287,8 @@ function terminalPaymentService(db,{permissionService,registry=new ProviderRegis
         return{reused:true,data:existing};
       }
       if(sale.exists)throw new HttpsError('failed-precondition','Este checkout já possui uma venda concluída. Não cobre novamente.');
-      if(saleDraft.monetaryPolicy===SaleMoney.DISCOUNT_POLICY&&!ItemDiscountRollout.enabledFor(value.businessId,value.workspaceGeneration))
-        throw new HttpsError('failed-precondition','A criação de vendas com desconto por produto está pausada.');
+      if(saleDraft.monetaryPolicy===SaleMoney.DISCOUNT_POLICY&&!ItemDiscountRollout.enabledForTerminal(value.businessId,value.workspaceGeneration))
+        throw new HttpsError('failed-precondition','Desconto por produto ainda não está disponível para pagamento na maquininha integrada.');
       if(previous?.exists&&previous.data().active===true)throw new HttpsError('failed-precondition','Existe um pagamento em andamento. Verifique o resultado antes de iniciar outra cobrança.');
       transaction.set(lockRef,{intentId,businessId:value.businessId,actorUid:value.uid,updatedAt:FieldValue.serverTimestamp()});
       transaction.create(ref,{...base,createdAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()});

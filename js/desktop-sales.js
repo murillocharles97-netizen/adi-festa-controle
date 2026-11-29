@@ -148,10 +148,10 @@
   const recentHTML = products => products.length ? `<section class="desktop-recent-products"><header><h3>Últimos vendidos</h3></header><div>${products.map(recentCard).join("")}</div></section>` : "";
 
 
-  function cartHTML(cart,quote,allowDiscount=false) {
+  function cartHTML(cart,quote,allowDiscount=false,displayAllocation) {
     if (!cart.length)
       return `<div class="desktop-sale-empty desktop-cart-empty">${icon("shopping-bag")}<span><b>Seu carrinho está vazio</b><small>Selecione produtos à esquerda.</small></span></div>`;
-    const allocation=quote || window.SaleMoney?.summarize(cart);
+    const allocation=displayAllocation || quote || window.SaleMoney?.summarize(cart);
     return cart
       .map((item,index) => {
         const key = itemKey(item),
@@ -159,7 +159,9 @@
           variant = item.variantId
             ? window.ProductVariations?.get?.(item.variantId)
             : null,
-          total = allocation ? allocation.lines[index].totalCents/100 : number(item.quantidade) * number(item.precoFinalUnitario),
+          line = allocation?.lines[index],
+          total = quote ? (line.baseCents-line.itemDiscountCents)/100 :
+            line ? line.totalCents/100 : number(item.quantidade) * number(item.precoFinalUnitario),
           variation =
             item.variationName ||
             item.variacaoNome ||

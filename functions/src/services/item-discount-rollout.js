@@ -6,6 +6,11 @@ function enabledFor(businessId,generation){
   return Boolean(businessId)&&process.env.VECONI_ITEM_DISCOUNT_SCOPE===`${businessId}:${generation}`;
 }
 
+function enabledForTerminal(businessId,generation){
+  return enabledFor(businessId,generation)&&
+    process.env.VECONI_ITEM_DISCOUNT_TERMINAL_SCOPE===`${businessId}:${generation}`;
+}
+
 function matchesTerminalDraft(sale,draft){
   if(sale?.monetaryPolicy!==SaleMoney.DISCOUNT_POLICY&&draft?.monetaryPolicy!==SaleMoney.DISCOUNT_POLICY)return true;
   if(sale?.monetaryPolicy!==draft?.monetaryPolicy)return false;
@@ -19,4 +24,4 @@ function matchesTerminalDraft(sale,draft){
   catch{return false;}
 }
 
-module.exports={enabledFor,matchesTerminalDraft};
+module.exports={enabledFor,enabledForTerminal,matchesTerminalDraft};

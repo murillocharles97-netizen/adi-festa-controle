@@ -80,6 +80,10 @@ async function scenario(context, base, {mobile,theme}) {
   assert.ok(await page.evaluate(()=>Checkout.selectCatalogProduct('qa-item-b')));
   await openCart(page);
   assert.equal(await total(page),135);
+  const itemPrice=mobile ? '[data-item-discount-values] strong' : '[data-sale-item-total]';
+  const linePrice=id=>page.$eval(row(id)+' '+itemPrice,node=>node.textContent);
+  assert.match(await linePrice('qa-item-a'),/100,00/);
+  assert.match(await linePrice('qa-item-b'),/35,00/);
   const generalBeforeItem = mobile ? 0 : 5;
   if (generalBeforeItem) {
     await setInput(page,'#discount-value',String(generalBeforeItem));
@@ -96,6 +100,9 @@ async function scenario(context, base, {mobile,theme}) {
   assert.equal(await total(page),125-generalBeforeItem);
   await setInput(page,'#discount-value','5');
   assert.equal(await total(page),120);
+  assert.match(await linePrice('qa-item-a'),/90,00/);
+  assert.match(await linePrice('qa-item-b'),/35,00/);
+  assert.match(await page.$eval('#sale-totals',node=>node.textContent),/Subtotal após descontos por produto\s*R\$\s*125,00\s*Desconto geral\s*R\$\s*5,00/);
   await setInput(page,row('qa-item-a')+' [data-item-qty]','3');
   assert.equal(await total(page),165);
   await setInput(page,row('qa-item-a')+' [data-item-qty]','2');
@@ -120,6 +127,7 @@ async function scenario(context, base, {mobile,theme}) {
   // Capture a real checkout, with the inline editor in context.
   await page.click(row('qa-item-a')+' [data-item-discount-toggle]');
   assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
+  assert.match(await page.$eval('[data-item-discount-preview]',node=>node.textContent),/Original R\$\s*100,00 · Após desconto do item R\$\s*90,00/);
   const overflows = await page.$eval(editor,node=>node.scrollWidth>node.clientWidth+1);
   assert.equal(overflows,false);
   const viewport=page.viewport();
@@ -194,6 +202,7 @@ async function scenario(context, base, {mobile,theme}) {
   const closed = await page.evaluate(async()=>{
     const data=DB.carregar(),sale=data.vendas.at(-1);
     const receipt=document.querySelector('.sale-receipt-paper').innerText;
+    const snapshot=JSON.stringify(sale);
     const canvasText=[], fillText=CanvasRenderingContext2D.prototype.fillText;
     let blob;
     CanvasRenderingContext2D.prototype.fillText=function(text,...args){
@@ -206,7 +215,9 @@ async function scenario(context, base, {mobile,theme}) {
       itemCents:sale.itens[0].descontoItemCents,price:data.produtos.find(p=>p.id==='qa-item-a').preco,
       stock:data.produtos.find(p=>p.id==='qa-item-a').estoqueAtual,receipt,
       image:blob?.type,canvasText:canvasText.join('\n'),
-      whatsapp:Recibos.buildSaleShareMessage({business:{name:'Loja QA'},sale})};
+      rateio:sale.itens.map(item=>item.subtotalFinal),valid:SaleMoney.assertSale(sale).totalCents,
+      whatsapp:Recibos.buildSaleShareMessage({business:{name:'Loja QA'},sale}),
+      unchanged:snapshot===JSON.stringify(sale)};
   });
   assert.equal(closed.total,120);
   assert.equal(closed.payment,payment);
@@ -216,10 +227,17 @@ async function scenario(context, base, {mobile,theme}) {
   assert.equal(closed.price,50);
   assert.equal(closed.stock,18);
   assert.equal(closed.image,'image/png');
+  assert.deepEqual(closed.rateio,[86.4,33.6]);
+  assert.equal(closed.valid,12000);
+  assert.equal(closed.unchanged,true);
   for(const shown of [closed.receipt,closed.whatsapp,closed.canvasText]){
-    assert.match(shown,/Desconto do item/);
-    assert.match(shown,/Desconto geral/);
-    assert.match(shown,/Economia total/);
+    assert.match(shown,/Desconto do item:\s*-R\$\s*10,00/);
+    assert.match(shown,/Subtotal após descontos por produto:?\s*R\$\s*125,00/);
+    assert.match(shown,/Desconto geral:?\s*-R\$\s*5,00/);
+    assert.match(shown,/Economia total:\s*R\$\s*15,00/);
+    assert.match(shown,/90,00/);
+    assert.match(shown,/35,00/);
+    assert.doesNotMatch(shown,/86,40|33,60/);
     assert.match(shown,/120,00/);
   }
   if(mobile&&theme==='light'){
@@ -231,12 +249,13 @@ async function scenario(context, base, {mobile,theme}) {
         status:'pago',formaPagamento:'pix',data:new Date().toISOString(),
         subtotalOriginal:line.baseCents/100,descontoTotal:(line.baseCents-line.totalCents)/100,valorFinal:quote.totalCents/100,
         itens:[{...source,precoFinalUnitario:line.receiptUnit,precoOriginal:source.precoBaseUnitario,
-          subtotalFinal:line.totalCents/100,descontoItemCents:line.itemDiscountCents,descontoGeralCents:line.generalDiscountCents}]};
+          subtotalOriginal:line.baseCents/100,subtotalFinal:line.totalCents/100,descontoItemCents:line.itemDiscountCents,descontoGeralCents:line.generalDiscountCents}]};
     });
     for(const script of [null,legacyReceipt]){
       if(script) await page.addScriptTag({content:script});
       await page.evaluate(sale=>Recibos.mostrar(sale,null),olderSale);
-      assert.match(await page.$eval('.sale-receipt-item strong',node=>node.textContent),/98,48/);
+      assert.match(await page.$eval('.sale-receipt-item strong',node=>node.textContent),script?/98,48/:/98,49/);
+      assert.match(await page.$eval('.sale-receipt-paper .total strong',node=>node.textContent),/98,48/);
     }
   }
   assert.deepEqual(errors,[]);

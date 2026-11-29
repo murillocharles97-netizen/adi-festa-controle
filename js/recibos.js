@@ -41,16 +41,20 @@ window.Modais=(()=>{
   const itemDiscountSale=sale=>sale?.monetaryPolicy==='line-discounts-cent-v2';
   const precise=sale=>sale?.monetaryPolicy==='unit4-total-cent-v1'||itemDiscountSale(sale);
   const unitLabel=(sale,item)=>precise(sale)?(itemDiscountSale(sale)?Number(item.precoBaseUnitario??item.precoOriginal??unitPrice(item)):unitPrice(item)).toLocaleString('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:2,maximumFractionDigits:4}):dinheiro(unitPrice(item));
-  const lineValue=(sale,item)=>precise(sale)&&Number.isFinite(item.subtotalFinal)?item.subtotalFinal:Number(item.quantidade||0)*unitPrice(item);
+  const lineValue=(sale,item)=>itemDiscountSale(sale)&&Number.isFinite(item.subtotalOriginal)
+    ? (Math.round(item.subtotalOriginal*100)-Number(item.descontoItemCents||0))/100
+    : precise(sale)&&Number.isFinite(item.subtotalFinal)?item.subtotalFinal:Number(item.quantidade||0)*unitPrice(item);
   const lineDiscountLabel=(sale,item)=>itemDiscountSale(sale)&&Number(item.descontoItemCents)>0? `Desconto do item: -${dinheiro(item.descontoItemCents/100)}` : '';
   function discountLines(sale){
     if(!itemDiscountSale(sale))return Number(sale.descontoTotal)>0?[['Desconto',sale.descontoTotal]]:[];
-    const {generalCents=0,itemCents=0}=sale.discountBreakdown||{};
-    return [
-      ...(generalCents>0?[['Desconto geral',generalCents/100]]:[]),
-      ...(itemCents+generalCents>0?[['Economia total',(itemCents+generalCents)/100]]:[]),
-    ];
+    const {generalCents=0}=sale.discountBreakdown||{};
+    return generalCents>0?[['Desconto geral',generalCents/100]]:[];
   }
+  const receiptSubtotal=sale=>itemDiscountSale(sale)&&sale.discountBreakdown
+    ? ['Subtotal após descontos por produto',(sale.discountBreakdown.baseCents-sale.discountBreakdown.itemCents)/100]
+    : ['Subtotal',sale.subtotalOriginal??value(sale)];
+  const savings=sale=>itemDiscountSale(sale)&&Number(sale.descontoTotal)>0
+    ? `Economia total: ${dinheiro(sale.descontoTotal)}` : '';
   const debt=balance=>Math.abs(Math.min(0,Number(balance||0)));
   const isMobile=()=>matchMedia('(max-width:767px)').matches;
   const paymentLabels={pix:'Pix',dinheiro:'Dinheiro',cartao:'Cartão',cartao_presencial:'Cartão presencial',credito:'Cartão de crédito',debito:'Cartão de débito',entrega:'Pago na entrega',pago:'Pago',fiado:'Fiado'};
@@ -117,10 +121,13 @@ window.Modais=(()=>{
         const discount=lineDiscountLabel(sale,item);
         lines.push(`${item.quantidade} × ${item.nome} · Original por unidade: ${unitLabel(sale,item)}`);
         if(discount)lines.push(discount);
-        lines.push(`Líquido do item: ${dinheiro(lineValue(sale,item))}`);
+        lines.push(`Após desconto do item: ${dinheiro(lineValue(sale,item))}`);
       }
-      for(const [label,amount] of discountLines(sale))lines.push(`${label}: ${dinheiro(amount)}`);
+      const [subtotalLabel,subtotal]=receiptSubtotal(sale);
+      lines.push(`${subtotalLabel}: ${dinheiro(subtotal)}`);
+      for(const [label,amount] of discountLines(sale))lines.push(`${label}: -${dinheiro(amount)}`);
       lines.push(`Total da venda: ${amount}`);
+      if(savings(sale)) lines.push(savings(sale));
     }
     const campaignLines=(sale.campaignReceiptSummary||[]).map(item=>`🎁 ${item.campaignName}: ${item.text}${item.rewardUnlocked?` · ${item.rewardUnlocked} recompensa disponível`:''}`);
     if(sale.serviceBeneficiaryName&&sale.status!=='fiado')lines.push('','Cliente atendido:',sale.serviceBeneficiaryName,'Responsável pelo pagamento:',customerName||'Venda avulsa');
@@ -167,9 +174,11 @@ window.Modais=(()=>{
       if(discount){context.textAlign='left';context.font='12px Arial';context.fillStyle='#697586';context.fillText(discount,25,y-14);y+=19}
       if(item.productType==='recurring'&&item.subscriptionExpiresAt){context.textAlign='left';context.font='12px Arial';context.fillStyle='#087d64';context.fillText(`${item.subscriptionAction==='renewal'?'Renovado':'Ativo'} até ${new Date(item.subscriptionExpiresAt).toLocaleDateString('pt-BR')} · ${durationLabel(item)}`,25,y);y+=26}
     });
-    context.setLineDash([]);context.textAlign='left';context.font='14px Arial';context.fillStyle='#344052';context.fillText(`Subtotal: ${dinheiro(sale.subtotalOriginal??value(sale))}`,25,y);
-    for(const [label,amount] of discountLines(sale)){y+=25;context.fillStyle='#bd303b';context.fillText(`${label}: ${label==='Economia total'?'':'-'}${dinheiro(amount)}`,25,y)}
+    const [subtotalLabel,subtotal]=receiptSubtotal(sale);
+    context.setLineDash([]);context.textAlign='left';context.font='14px Arial';context.fillStyle='#344052';context.fillText(`${subtotalLabel}: ${dinheiro(subtotal)}`,25,y);
+    for(const [label,amount] of discountLines(sale)){y+=25;context.fillStyle='#bd303b';context.fillText(`${label}: -${dinheiro(amount)}`,25,y)}
     y+=36;context.fillStyle='#344052';context.font='bold 19px Arial';context.fillText('VALOR FINAL',25,y);context.textAlign='right';context.fillText(dinheiro(value(sale)),width-25,y);
+    if(savings(sale)){y+=25;context.textAlign='left';context.font='13px Arial';context.fillText(savings(sale),25,y);}
     y+=38;context.textAlign='center';context.fillStyle=sale.status==='fiado'?'#a86600':'#087d64';context.font='bold 15px Arial';context.fillText(`FORMA DE PAGAMENTO: ${paymentLabel(sale).toUpperCase()}`,width/2,y);
     if(sale.source==='exchange_credit_checkout'){y+=30;context.textAlign='left';context.fillStyle='#344052';context.font='14px Arial';context.fillText(`Crédito de troca: ${dinheiro(Number(sale.exchangeCreditUsedCents||0)/100)}`,35,y);y+=25;context.fillText(`Complemento recebido: ${dinheiro(Number(sale.cashReceivedCents||0)/100)}`,35,y)}
     if(sale.status==='fiado'){y+=36;context.textAlign='left';context.fillStyle='#344052';context.font='14px Arial';if(saleOnlyDebt(sale,customer)){context.fillText(`Valor fiado desta venda: ${dinheiro(value(sale))}`,35,y);y+=25;context.fillText(`Recebido no momento da venda: ${dinheiro(0)}`,35,y);y+=28;context.fillText('Comprovante referente somente a esta venda.',35,y);}else{context.fillText(`Saldo anterior: ${dinheiro(debt(sale.saldoAnterior))}`,35,y);y+=25;context.fillText(`Valor fiado nesta venda: ${dinheiro(value(sale))}`,35,y);y+=28;context.font='bold 16px Arial';context.fillText(`${sale.installmentPlan?"Total contratado em aberto (inclui futuras)":"Total em aberto agora"}: ${dinheiro(debt(sale.saldoAtual))}`,35,y)}}
@@ -199,11 +208,12 @@ window.Modais=(()=>{
     return(sale.itens||[]).map(item=>`<div class="receipt-line sale-receipt-item"><span><b>${escapar(item.nome)}</b><small>${Number(item.quantidade||0)} × ${unitLabel(sale,item)}</small>${lineDiscountLabel(sale,item)?'<small>'+lineDiscountLabel(sale,item)+'</small>':''}${window.FlexibleServiceUI?.summary(item)||""}${item.productType==='recurring'&&item.subscriptionExpiresAt?`<small class="receipt-renewal-validity"><b>${item.subscriptionAction==='renewal'?'Renovado':'Ativo'} até ${new Date(item.subscriptionExpiresAt).toLocaleDateString('pt-BR')}</b> · ${durationLabel(item)}</small>`:''}</span><strong>${dinheiro(lineValue(sale,item))}</strong></div>`).join('');
   }
   function receiptMarkup(sale,customer,business){
-    const discount=discountLines(sale).map(([label,amount])=>`<div class="receipt-line"><span>${label}</span><strong>${label==='Economia total'?'':'-'}${dinheiro(amount)}</strong></div>`).join('');
+    const discount=discountLines(sale).map(([label,amount])=>`<div class="receipt-line"><span>${label}</span><strong>-${dinheiro(amount)}</strong></div>`).join('');
+    const [subtotalLabel,subtotal]=receiptSubtotal(sale);
     const financed=sale.status==='fiado'?(saleOnlyDebt(sale,customer)?`<div class="receipt-debt"><div><span>Valor fiado desta venda</span><strong>${dinheiro(value(sale))}</strong></div><div><span>Recebido no momento da venda</span><strong>${dinheiro(0)}</strong></div><small>Comprovante referente somente a esta venda.</small></div>`:`<div class="receipt-debt"><div><span>Saldo anterior</span><strong>${dinheiro(debt(sale.saldoAnterior))}</strong></div><div><span>Valor fiado nesta venda</span><strong>${dinheiro(value(sale))}</strong></div><div><span>${sale.installmentPlan?"Total contratado em aberto (inclui futuras)":"Total em aberto agora"}</span><strong>${dinheiro(debt(sale.saldoAtual))}</strong></div></div>`):'';
     const paid=sale.status!=='fiado'?`<div class="sale-payment-confirmed"><i data-lucide="badge-check"></i><span><b>${paymentLabel(sale)}</b><small>Pagamento confirmado</small>${Number(sale.valorRecebido)>0?`<small>Recebido: ${dinheiro(sale.valorRecebido)}</small>`:''}${Number(sale.troco)>0?`<small>Troco: ${dinheiro(sale.troco)}</small>`:''}</span></div>${terminalPaymentMarkup(sale)}`:'';
     const campaigns=(sale.campaignReceiptSummary||[]).length?`<div class="sale-receipt-campaigns"><b>Benefícios da compra</b>${sale.campaignReceiptSummary.map(item=>`<span><i data-lucide="gift"></i><span><strong>${escapar(item.campaignName)}</strong><small>${escapar(item.text)}${item.rewardUnlocked?` · ${Number(item.rewardUnlocked)} recompensa disponível`:''}</small></span></span>`).join('')}</div>`:'';
-    return`<section class="receipt-paper sale-receipt-paper"><header>${business.branded?window.SpaceBranding.heading(business):'<h2>'+escapar(business.receiptName||business.name)+'</h2>'}<span>${sale.serviceBeneficiaryName?'Responsável pelo pagamento: ':''}${escapar(customer?.nome||sale.clienteNome||'Venda avulsa')}</span>${sale.serviceBeneficiaryName?'<span>Cliente atendido: '+escapar(sale.serviceBeneficiaryName)+'</span>':''}</header><div class="sale-receipt-items">${itemsMarkup(sale)}</div><div class="receipt-line"><span>Subtotal</span><strong>${dinheiro(sale.subtotalOriginal??value(sale))}</strong></div>${discount}<div class="receipt-line total"><span>Valor final</span><strong>${dinheiro(value(sale))}</strong></div>${paid}${financed}${window.InstallmentCredit?.summary(sale)||''}${window.InstallmentCredit?.button(sale.clienteId)||''}${campaigns}${sale.observacao?`<div class="sale-receipt-note"><b>Observação</b><span>${escapar(sale.observacao)}</span></div>`:''}</section>`;
+    return`<section class="receipt-paper sale-receipt-paper"><header>${business.branded?window.SpaceBranding.heading(business):'<h2>'+escapar(business.receiptName||business.name)+'</h2>'}<span>${sale.serviceBeneficiaryName?'Responsável pelo pagamento: ':''}${escapar(customer?.nome||sale.clienteNome||'Venda avulsa')}</span>${sale.serviceBeneficiaryName?'<span>Cliente atendido: '+escapar(sale.serviceBeneficiaryName)+'</span>':''}</header><div class="sale-receipt-items">${itemsMarkup(sale)}</div><div class="receipt-line"><span>${subtotalLabel}</span><strong>${dinheiro(subtotal)}</strong></div>${discount}<div class="receipt-line total"><span>Valor final</span><strong>${dinheiro(value(sale))}</strong></div>${savings(sale)?`<div class="receipt-line"><small>${savings(sale)}</small></div>`:''}${paid}${financed}${window.InstallmentCredit?.summary(sale)||''}${window.InstallmentCredit?.button(sale.clienteId)||''}${campaigns}${sale.observacao?`<div class="sale-receipt-note"><b>Observação</b><span>${escapar(sale.observacao)}</span></div>`:''}</section>`;
   }
   function closeCompletion(goHome=true){
     document.removeEventListener('keydown',active?.escapeHandler);const trigger=active?.trigger;active=null;Modais.fechar();
