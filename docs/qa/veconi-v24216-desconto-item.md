@@ -34,6 +34,12 @@ Desenvolvimento local em `codex/v24216-desconto-item`, baseado na V242.15 (`ef1e
    A maquininha integrada para vendas com desconto por produto permanece fora do piloto. O backend exige também `VECONI_ITEM_DISCOUNT_TERMINAL_SCOPE` e o frontend exige `itemDiscountTerminalEnabled: true`. Manter ambos desligados até a homologação física. As vendas normais na maquininha seguem o fluxo atual.
 4. Em rollback, pausar o editor com uma nova versão e cache. Manter leitores V2, Functions compatíveis e escopo do gravador para escoar os originais pendentes. Após confirmar os recibos e a inexistência de pendências V2, retirar o escopo do gravador. Preservar IndexedDB, filas, recibos e vendas gravadas.
 
+### Etapa de ativação
+
+- A candidata V242.16.1 usa o cache `veconi-v242161-desconto-piloto-v1`. O frontend disponibiliza o editor quando o servidor autoriza a sessão. Somente `commitOperationalSync` recebe o escopo da empresa e geração do piloto. O escopo fica na configuração da Function, fora do repositório.
+- O Android homologado e os demais aparelhos que registram vendas ou emitem recibos no piloto devem usar V242.16 ou posterior. O servidor protege gravações e retentativas de versões antigas, mas o cadastro atual não lista os leitores instalados por aparelho. Aparelhos ainda sem conferência devem permanecer fora da operação do piloto.
+- Manter `itemDiscountTerminalEnabled: false` e `VECONI_ITEM_DISCOUNT_TERMINAL_SCOPE` ausente. A homologação física da maquininha é uma etapa separada.
+
 ## Homologação da maquininha no Android
 
 O simulador confirma o contrato de cobrança e a finalização local. O adaptador Cielo deste repositório retorna `provider-not-configured`. A validação física depende de um provedor homologável e de terminal em ambiente de teste.
