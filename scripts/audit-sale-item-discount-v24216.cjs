@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
+const {execFileSync} = require('node:child_process');
 const {routeFixture} = require('./audit-performance-runtime-c643cc5.cjs');
 const {assetServer, listen, launch, setup, out} = require('./performance-lab-helpers.cjs');
 
@@ -25,6 +26,7 @@ const fixture = routeFixture.replace('data.campanhas = [];', `
 const enabledBuild=fs.readFileSync(path.join(__dirname,'../js/build-info.js'),'utf8')
   .replace('itemDiscountCreationEnabled: false','itemDiscountCreationEnabled: true');
 const server = assetServer(file => file === urlPath ? fixture : file === '/js/build-info.js' ? enabledBuild : null);
+const legacyReceipt=execFileSync('git',['show','ef1e746:js/recibos.js'],{encoding:'utf8'});
 
 async function setInput(page, selector, value, event = 'change') {
   await page.$eval(selector, (node, {value,event}) => {
@@ -187,6 +189,7 @@ async function scenario(context, base, {mobile,theme}) {
   });
   const receiptScreenshot=path.join(out,`v24216-recibo-${profile}.png`);
   await page.locator('.sale-receipt-paper').wait();
+  await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,350)));
   await page.screenshot({path:receiptScreenshot});
   const closed = await page.evaluate(async()=>{
     const data=DB.carregar(),sale=data.vendas.at(-1);
@@ -218,6 +221,23 @@ async function scenario(context, base, {mobile,theme}) {
     assert.match(shown,/Desconto geral/);
     assert.match(shown,/Economia total/);
     assert.match(shown,/120,00/);
+  }
+  if(mobile&&theme==='light'){
+    const olderSale=await page.evaluate(()=>{
+      const source={produtoId:'qa-item-a',nome:'Caneca QA',precoBaseUnitario:0.5,quantidade:201,descontoItem:{type:'amount',value:1}};
+      const quote=SaleMoney.allocateDiscounts([source],{type:'amount',value:1});
+      const line=quote.lines[0];
+      return {id:'qa-compat-receipt',monetaryPolicy:quote.policy,discountBreakdown:quote.discountBreakdown,
+        status:'pago',formaPagamento:'pix',data:new Date().toISOString(),
+        subtotalOriginal:line.baseCents/100,descontoTotal:(line.baseCents-line.totalCents)/100,valorFinal:quote.totalCents/100,
+        itens:[{...source,precoFinalUnitario:line.receiptUnit,precoOriginal:source.precoBaseUnitario,
+          subtotalFinal:line.totalCents/100,descontoItemCents:line.itemDiscountCents,descontoGeralCents:line.generalDiscountCents}]};
+    });
+    for(const script of [null,legacyReceipt]){
+      if(script) await page.addScriptTag({content:script});
+      await page.evaluate(sale=>Recibos.mostrar(sale,null),olderSale);
+      assert.match(await page.$eval('.sale-receipt-item strong',node=>node.textContent),/98,48/);
+    }
   }
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({theme,mobile,payment,applyMs,total:closed.total,stock:closed.stock,screenshot,receiptScreenshot}));

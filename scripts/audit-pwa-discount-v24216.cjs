@@ -29,7 +29,7 @@ function shell(root){
   }).join('');
   return '<!doctype html><meta charset="utf-8"><title>VECONI QA isolada</title>'+tags+`<script>
     window.qa = (async () => {
-      const options={uid:'qa-operator',permissionSignature:'qa-role',workspaceGeneration:2};
+      const options={uid:'qa-operator',permissionSignature:'qa-role',workspaceGeneration:0};
       await DB.useBusiness('qa-business',options);
       await PwaUpdate.register();
       return AdiFestaBuild.appVersion;
@@ -54,7 +54,7 @@ const server=http.createServer((request,response)=>{
 const snapshot=page=>page.evaluate(async()=>{
   const appVersion=await window.qa;
   const session=await DB.localRecords.read('qa-isolated-session');
-  const queue=DB.businessCache.keyValue.getItem('adiFesta:qa-business:qa-operator:qa-role:generation:2:syncQueue');
+  const queue=DB.businessCache.keyValue.getItem('adiFesta:qa-business:qa-operator:qa-role:syncQueue');
   return {
     appVersion, creationEnabled:AdiFestaBuild.itemDiscountCreationEnabled===true,
     product:DB.carregar().produtos.find(p=>p.id==='qa-product')?.estoqueAtual,
@@ -83,7 +83,7 @@ async function main(){
     await page.evaluate(async()=>{
       await window.qa;
       DB.alterar(data=>data.produtos.push({id:'qa-product',nome:'Estojo QA',estoqueAtual:17,preco:50}));
-      const key='adiFesta:qa-business:qa-operator:qa-role:generation:2:syncQueue';
+      const key='adiFesta:qa-business:qa-operator:qa-role:syncQueue';
       const packet={operationId:'qa-preserved-op',status:'pending',payloadVersion:4,syncProtocolVersion:1,
         payload:{eventKind:'sale',writes:[{entityType:'sales',entityId:'qa-sale',data:{valorFinal:50}}]}};
       DB.businessCache.keyValue.setItem(key,JSON.stringify([packet]));
