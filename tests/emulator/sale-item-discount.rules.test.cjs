@@ -232,6 +232,48 @@ test('rollout bloqueia novos descontos fora da empresa e geração e preserva o 
   assert.equal(await fixture.count('sales'),1);
 });
 
+test('liberação central exige frota confirmada e escoa a fila original após pausa', async () => {
+  const {deviceManagementService}=require('../../functions/src/services/device-management-service');
+  const master=await setup(), selected=await setup(), other=await setup();
+  delete process.env.VECONI_ITEM_DISCOUNT_SCOPE;
+  const flag='VECONI_ITEM_DISCOUNT_CENTRAL_ENABLED', priorFlag=process.env[flag];
+  process.env[flag]='true';
+  try {
+    const devices=deviceManagementService(db,{assertPlatformOwner:context=>{
+      if(context.uid!==master.uid)throw Error('Somente administrador de teste');
+    }});
+    const writer=operationalCommitService(db);
+    const proof=(fixture,version='242.17.1')=>writer.commit({auth:{uid:fixture.uid},data:{
+      kind:'sync_protocol',businessId:fixture.businessId,workspaceGeneration:0,appVersion:version,
+      deviceCapabilities:{item_discount:true},
+    }});
+    const change=(uid, fields={})=>devices.admin({auth:{uid},data:{
+      action:'item_discount_grant',businessId:selected.businessId,workspaceGeneration:0,
+      expectedRevision:0,transition:'enable',compatibilityConfirmed:true,...fields,
+    }});
+    assert.equal((await proof(selected)).itemDiscountAvailabilityReason,'server_scope_required');
+    await assert.rejects(change(selected.uid),{code:'permission-denied'});
+    await assert.rejects(change(master.uid,{compatibilityConfirmed:false}),{code:'failed-precondition'});
+    await assert.rejects(change(master.uid,{workspaceGeneration:1}),{code:'failed-precondition'});
+    assert.deepEqual(await change(master.uid),{status:'enabled',revision:1});
+    assert.equal((await proof(selected)).itemDiscountCreationEnabled,true);
+    assert.equal((await proof(selected,'242.16.2')).itemDiscountCreationEnabled,false);
+    assert.equal((await proof(other)).itemDiscountCreationEnabled,false);
+    const {packet}=discounted(selected);
+    const queued=JSON.parse(JSON.stringify(packet));
+    assert.deepEqual(await change(master.uid,{expectedRevision:1,transition:'pause'}),{status:'paused',revision:2});
+    await assert.rejects(change(master.uid),{code:'aborted'});
+    assert.equal((await proof(selected)).itemDiscountAvailabilityReason,'feature_disabled');
+    await selected.commit(queued,writer);
+    assert.equal((await selected.commit(queued,writer)).replayed,true);
+    assert.equal(await selected.count('sales'),1);
+    assert.equal(await selected.count('stockMovements'),2);
+    assert.equal(await other.count('sales'),0);
+  } finally {
+    if(priorFlag===undefined)delete process.env[flag];else process.env[flag]=priorFlag;
+  }
+});
+
 test('maquininha simulada cobra o líquido, bloqueia finalizador antigo e conclui uma vez',async()=>{
   const fixture=await setup(),{businessId,spaceId,uid}=fixture;
   const {terminalPaymentService}=require('../../functions/src/terminal-payments/terminal-payment-service');

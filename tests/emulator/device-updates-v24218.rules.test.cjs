@@ -216,3 +216,71 @@ test('somente o master consulta Todas as empresas e a cobertura', async () => {
   // Assinantes continuam registrando a versão.
   assert.equal((await report(owner)).businessId, owner.businessId);
 });
+
+test('a liberação central e o público de atualização permanecem independentes', async () => {
+  const tenant = await account({ generation: 2, name: 'Vendedor QA' });
+  const pilot = { uid: master, businessId: 'adi-festa', workspaceGeneration: 0 };
+  const scope = { businessId: tenant.businessId, workspaceGeneration: tenant.workspaceGeneration };
+  const change = (transition, expectedRevision) => call(master, 'item_discount_grant', {
+    ...scope, transition, expectedRevision, compatibilityConfirmed: true,
+  });
+  const installations = () => call(master, 'installations', { businessId: tenant.businessId });
+  const summary = async () => (await call(master, 'companies', { summary: true, limit: 50 })).companies
+    .find(company => company.businessId === tenant.businessId).summary;
+  const operation = { minVersion: '242.18', deadlineAt: new Date(now - day).toISOString() };
+
+  process.env.VECONI_ITEM_DISCOUNT_CENTRAL_ENABLED = 'true';
+  try {
+    now += 3 * minute;
+    await savePolicy({
+      updateMode: 'required', updateAudience: 'selected', updateScopes: ['adi-festa:0'],
+      operations: { item_discount: operation },
+    });
+    await report(tenant, { appVersion: '242.18' });
+    assert.equal((await summary()).itemDiscount.readiness, 'ready');
+
+    // A record without a real last contact cannot close the compatibility check.
+    const unchecked = db.collection('businesses/' + tenant.businessId + '/deviceInstallations').doc('f'.repeat(64));
+    await unchecked.set({ ...scope, installationId: randomUUID(), uid: tenant.uid, appVersion: '242.18',
+      capabilities: { item_discount: true } });
+    assert.equal((await summary()).itemDiscount.readiness, 'pending');
+    await unchecked.delete();
+
+    assert.deepEqual(await change('enable', 0), { status: 'enabled', revision: 1 });
+    assert.equal((await summary()).itemDiscount.readiness, 'enabled');
+    const listed = await installations();
+    assert.deepEqual(listed.itemDiscountCompanyGrant, { status: 'enabled', revision: 1 });
+    assert.equal(listed.itemDiscountCentralEnabled, true);
+    assert.equal(listed.installations[0].userName, 'Vendedor QA');
+    assert.equal(listed.installations[0].itemDiscount.allowed, true);
+    assert.equal(listed.referenceSource, 'published');
+
+    const outside = await report(tenant, { appVersion: '242.17.1' });
+    assert.equal(outside.update.mode, 'optional');
+    assert.deepEqual(outside.update.operations, {}, 'a liberação central não amplia o público de atualização');
+    await savePolicy({ updateScopes: ['adi-festa:0', tenant.businessId + ':2'], updateMode: 'automatic' });
+    const inside = await report(tenant, { appVersion: '242.17.1' });
+    assert.equal(inside.update.mode, 'automatic');
+    assert.equal(inside.update.operations.item_discount.status, 'required');
+
+    assert.deepEqual(await change('pause', 1), { status: 'paused', revision: 2 });
+    assert.equal((await summary()).itemDiscount.readiness, 'paused');
+    assert.equal((await installations()).installations[0].itemDiscount.allowed, false);
+    const paused = await report(tenant, { appVersion: '242.17.1' });
+    assert.equal(paused.update.mode, 'automatic', 'a política de atualização é independente da pausa');
+    assert.deepEqual(paused.update.operations, {});
+    assert.equal((await report(pilot)).update.operations.item_discount.status, 'required');
+  } finally {
+    delete process.env.VECONI_ITEM_DISCOUNT_CENTRAL_ENABLED;
+    await savePolicy({ updateMode: 'optional', updateAudience: 'selected', updateScopes: [], operations: {} });
+  }
+});
+
+test('relato fora da empresa ou da geração não inicia uma conferência global da versão', async () => {
+  const tenant = await account({ generation: 3 });
+  const before = siteCalls;
+  now += 3 * minute;
+  await assert.rejects(report(tenant, { businessId: 'adi-festa', appVersion: '999.1' }), { code: 'permission-denied' });
+  await assert.rejects(report(tenant, { workspaceGeneration: 2, appVersion: '999.1' }));
+  assert.equal(siteCalls, before);
+});

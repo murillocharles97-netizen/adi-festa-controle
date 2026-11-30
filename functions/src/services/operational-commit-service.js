@@ -14,6 +14,7 @@ const {operationalId}=require('../shared/operational-id');
 const Policy=require('../shared/permission-policy');
 const SaleMoney=require('../shared/sale-money');
 const ItemDiscountRollout=require('./item-discount-rollout');
+const {readCompanyGrant}=require('./item-discount-company-grants');
 const {deviceDiscountCapability}=require('./device-discount-capability');
 const {validateFlexibleServices}=require('./flexible-service-validation');
 const INSTALLMENT_CREATION_ENABLED = true; // Compatible rollback pauses only new plans.
@@ -457,8 +458,12 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
    credit=(original||sale).formaPagamento==='fiado';
    if(!Array.isArray(sale.itens)||!sale.itens.length||sale.itens.length>100)fail('Itens inválidos.','invalid-argument');
    const lineDiscounts=sale.monetaryPolicy===SaleMoney.DISCOUNT_POLICY;
-   if(lineDiscounts&&!sale.paymentIntentId&&!ItemDiscountRollout.enabledFor(c.bid,gen(c.business)))
-    fail('A criação de vendas com desconto por produto está pausada. Preserve o original para conferência.','failed-precondition');
+   if(lineDiscounts&&!sale.paymentIntentId&&!ItemDiscountRollout.enabledFor(c.bid,gen(c.business))){
+    const grant=await readCompanyGrant(db,c.bid,gen(c.business),tx);
+    // Pausing negotiation preserves the writer for originals already queued.
+    if(!['enabled','paused'].includes(grant.status))
+     fail('A criação de vendas com desconto por produto está pausada. Preserve o original para conferência.','failed-precondition');
+   }
    if(!lineDiscounts && (sale.discountBreakdown!==undefined||sale.itens.some(i=>i.descontoItem!==undefined||i.descontoItemCents!==undefined||i.descontoGeralCents!==undefined)))
     fail('Política de desconto por produto ausente.','invalid-argument');
    if(lineDiscounts && (sale.onlineOrderId||sale.ajusteManual!==true||sale.appliedCampaignIds?.length||sale.itens.some(i=>i.campaignDiscounts?.length)))

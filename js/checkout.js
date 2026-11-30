@@ -1198,7 +1198,12 @@ window.Checkout = (() => {
           const active = document.activeElement;
           const control = oldRow.contains(active) ? active.dataset.cartControl : null;
           oldRow.replaceWith(row);
-          if (control) row.querySelector(`[data-cart-control="${control}"]`)?.focus({ preventScroll: true });
+          if (control) {
+            const replacement = row.querySelector(`[data-cart-control="${control}"]`);
+            const editor = replacement?.closest("details");
+            if (editor && control === "unit-price") editor.open = true;
+            replacement?.focus({ preventScroll: true });
+          }
         }
       }
       if (host.children[index] !== row) host.insertBefore(row, host.children[index] || null);

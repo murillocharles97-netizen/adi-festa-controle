@@ -168,12 +168,16 @@
         (item.productType === "recurring"
           ? item.recurringActivation?.label || "Venda com renovação"
           : item.categoria || "");
+    const unitPrice = Number(number(item.precoBaseUnitario??item.precoFinalUnitario).toFixed(4));
     return { key, html: `<article class="sale-cart-card editable-cart ${item.serviceExecution?"service-cart-item":""}" data-cart-line="${esc(key)}">
       ${productImage(product, "sale-cart-photo", variant)}
       <div class="sale-cart-info"><b class="sale-cart-name" title="${esc(item.nome)}">${esc(item.nome)}</b>
         ${variation ? `<small class="sale-cart-detail" title="${esc(variation)}">${esc(variation)}</small>` : ""}
         ${discount.prices(item, line)}
-        <label class="sale-cart-unit-price"><span>Valor unitário</span><input data-cart-control="unit-price" data-item-price="${esc(key)}" type="number" inputmode="decimal" min="0" step=".0001" value="${Number(number(item.precoBaseUnitario??item.precoFinalUnitario).toFixed(4))}" aria-label="Valor unitário de ${esc(item.nome)}"></label>
+        <details class="sale-cart-unit-price">
+          <summary data-cart-control="edit-unit-price" aria-label="Editar preço unitário de ${esc(item.nome)}">${icon("pencil")} Editar preço unitário</summary>
+          <label><span>Preço unitário manual</span><input data-cart-control="unit-price" data-item-price="${esc(key)}" type="number" inputmode="decimal" min="0" step=".0001" value="${unitPrice}" aria-label="Preço unitário manual de ${esc(item.nome)}"></label>
+        </details>
       </div>
       <div class="sale-cart-controls">${discount.quantity(item,key,false)}${discount.actions(item,key,allowDiscount)}</div>
       ${window.FlexibleServiceUI?.summary(item)||""}
