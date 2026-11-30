@@ -9,6 +9,8 @@ const {
   normalizePolicy, normalizeVersion, evaluateUpdate, classifyDevice, normalizeCapabilities,
 } = require('./device-release-policy');
 const { deviceDiscountCapability } = require('./device-discount-capability');
+const { enabledByConfig, readCompanyGrant, setCompanyGrant } = require('./item-discount-company-grants');
+const discountRollout = require('./item-discount-rollout');
 
 const POLICY_PATH = 'platformVersionPolicy/current';
 const REPORT_INTERVAL_MS = 30 * 60 * 1000;
@@ -173,6 +175,11 @@ function deviceManagementService(db, {
   async function admin(request) {
     const uid = uidFrom(request), data = request.data || {};
     switch (data.action) {
+      case 'item_discount_grant':
+        return db.runTransaction(async tx => {
+          await authorizeAdmin(tx,uid);
+          return setCompanyGrant({db,tx,uid,data,now});
+        });
       case 'policy_get':
         return db.runTransaction(async tx => {
           await authorizeAdmin(tx, uid);
@@ -232,9 +239,12 @@ function deviceManagementService(db, {
         if (!currentCompany.exists || (currentCompany.data()?.workspaceGeneration ?? 0) !== workspaceGeneration)
           throw new HttpsError('aborted', 'A geração da empresa mudou. Atualize os dados.');
         const targetVersion = storedPolicy(policySnapshot).policy.targetVersion;
+        const companyGrant = await readCompanyGrant(db,businessId,workspaceGeneration);
         const instant = Number(now());
         return {
           businessId, workspaceGeneration, nextCursor, targetVersion: targetVersion || null,
+          itemDiscountCentralEnabled: enabledByConfig() && !discountRollout.enabledFor(businessId,workspaceGeneration),
+          itemDiscountCompanyGrant: companyGrant,
           installations: await Promise.all(page.map(async document => {
             const record = document.data();
             const lastSeenAt = timestampMillis(record.lastSeenAt);
@@ -249,7 +259,7 @@ function deviceManagementService(db, {
               status: classifyDevice({ version: record.appVersion, lastSeenAt }, { targetVersion, now: instant }),
               // Server grant for item discount, kept apart from the version the device reports.
               itemDiscount: await discountCapability.decide({ businessId, generation: workspaceGeneration,
-                operationAllowed: true, version: record.appVersion, capabilities: record.capabilities }),
+                operationAllowed: true, version: record.appVersion, capabilities: record.capabilities, companyGrant }),
             };
           })),
         };

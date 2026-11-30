@@ -210,7 +210,7 @@
         <div><dt>Último acesso</dt><dd>${displayDate(row.lastSeenAt)}</dd></div>
         <div class="device-admin-fact-discount"><dt>Desconto por produto</dt><dd>
           <span class="device-admin-pair"><small>Versão</small>${support === true ? "Suporta" : support === false ? "Sem suporte" : "Não informado"}</span>
-          <span class="device-admin-pair"><small>Autorização</small>${grantMarkup(row)}</span></dd></div>
+          <span class="device-admin-pair"><small>Liberação da empresa</small>${grantMarkup(row)}</span></dd></div>
       </dl></li>`;
   }
 
@@ -223,6 +223,18 @@
     const list = select(state, "[data-device-list]");
     list.setAttribute("aria-busy", String(page.busy));
     patchOverview(state);
+    const central = select(state, "[data-device-discount-company]");
+    central.hidden = !page.loaded || !page.itemDiscountCentralEnabled;
+    if (!central.hidden) {
+      const status = page.itemDiscountCompanyGrant?.status;
+      select(state, "[data-device-discount-state]").textContent = status === "enabled"
+        ? "Escopo da empresa liberado."
+        : status === "paused" ? "Novas autorizações pausadas. A fila existente continua elegível para sincronizar."
+          : "Cobertura da empresa ainda não confirmada.";
+      const grantButton = select(state, "[data-device-discount-action]");
+      grantButton.textContent = status === "enabled" ? "Pausar novas autorizações" : "Confirmar aparelhos e liberar";
+      grantButton.disabled = Boolean(page.changingGrant);
+    }
     if (!page.loaded) {
       list.innerHTML = `<div class="device-admin-empty">${icon(state.companyId ? "loader-circle" : "building-2")}<p>${state.companyId ? "Carregando instalações…" : "Selecione uma empresa para consultar suas instalações."}</p></div>`;
     } else {
@@ -253,6 +265,8 @@
       }
       page.generation = result.workspaceGeneration;
       if (Object.hasOwn(result, "targetVersion")) page.targetVersion = result.targetVersion || null;
+      page.itemDiscountCentralEnabled = result.itemDiscountCentralEnabled === true;
+      page.itemDiscountCompanyGrant = result.itemDiscountCompanyGrant;
       page.rows = mergeRows(page.rows, result.installations, row => JSON.stringify([row.installationId, row.uid]));
       page.cursor = result.nextCursor || null;
       page.loaded = true;
@@ -270,8 +284,37 @@
     state.installations = storagePage();
     select(state, "[data-device-company]").value = businessId;
     select(state, "[data-device-list-feedback]").textContent = "";
+    select(state, "[data-device-discount-feedback]").textContent = "";
     patchInstallations(state);
     if (businessId) void loadInstallations(state);
+  }
+
+  async function updateCompanyDiscount(state) {
+    const page = state.installations, businessId = state.companyId, grant = page.itemDiscountCompanyGrant;
+    if (!page.itemDiscountCentralEnabled || !grant || page.changingGrant) return;
+    const enabling = grant.status !== "enabled";
+    const company = state.companies.rows.find(row => row.businessId === businessId);
+    if (!company?.active || company.workspaceGeneration !== page.generation) return;
+    const message = enabling
+      ? `Confirma que todos os aparelhos em uso em ${company.name} foram conferidos, inclusive os que não aparecem nesta lista, e executam V242.17 ou posterior? A confirmação libera o desconto para quem tem permissão de vender.`
+      : `Pausar novas autorizações de desconto em ${company.name}? As operações existentes poderão ser sincronizadas.`;
+    if (!window.confirm(message)) return;
+    const feedback = select(state, "[data-device-discount-feedback]");
+    page.changingGrant = true;
+    patchInstallations(state);
+    try {
+      await request(state, "item_discount_grant", {
+        businessId, workspaceGeneration:page.generation, expectedRevision:grant.revision,
+        transition:enabling ? "enable" : "pause", compatibilityConfirmed:enabling,
+      });
+      if (current(state) && state.installations === page) selectCompany(state,businessId);
+    } catch (error) {
+      if (current(state) && state.installations === page)
+        feedback.textContent = explain(error,"Não foi possível confirmar a alteração. Atualize a empresa e confira o estado.");
+    } finally {
+      page.changingGrant = false;
+      if (current(state) && state.installations === page) patchInstallations(state);
+    }
   }
 
   function patchScopes(state) {
@@ -442,6 +485,11 @@
           <button type="button" class="btn btn-light" data-device-refresh aria-label="Atualizar instalações">${icon("refresh-cw")}<span>Atualizar</span></button>
         </div>
         <p class="device-admin-feedback" data-device-companies-feedback role="status"></p>
+        <section class="device-admin-policy-head" data-device-discount-company hidden aria-label="Liberação de desconto nesta empresa">
+          <div><h3>Desconto por produto</h3><p data-device-discount-state></p></div>
+          <button class="btn btn-light" type="button" data-device-discount-action></button>
+          <p class="device-admin-feedback" data-device-discount-feedback role="status"></p>
+        </section>
         <div class="device-admin-records" data-device-list></div>
         <p class="device-admin-feedback" data-device-list-feedback role="status"></p>
         <button type="button" class="btn btn-light device-admin-more" data-device-more-installations hidden>Mais instalações</button>
@@ -495,6 +543,7 @@
     select(state, "[data-device-scope-company]").onchange = () => patchScopes(state);
     select(state, "[name=itemDiscountMode]").onchange = () => patchScopes(state);
     select(state, "[data-device-more-installations]").onclick = () => void loadInstallations(state);
+    select(state, "[data-device-discount-action]").onclick = () => void updateCompanyDiscount(state);
     select(state, "[data-device-refresh]").onclick = () => { if (state.companyId) selectCompany(state, state.companyId); };
     for (const button of root.querySelectorAll("[data-device-more-companies]")) button.onclick = () => void loadCompanies(state);
     select(state, "[data-device-reload-policy]").onclick = () => void loadPolicy(state);
