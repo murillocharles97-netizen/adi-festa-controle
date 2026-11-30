@@ -28,7 +28,8 @@ test('numeric version comparison keeps releases and patches ordered', () => {
 
 test('policy defaults apply no minimum and strict administrative input rejects invalid settings', () => {
   assert.deepEqual(normalizePolicy(), {
-    targetVersion: null, updateMode: 'optional', operations: {}, itemDiscount: {mode: 'inherit', scopes: []},
+    targetVersion: null, updateMode: 'optional', updateAudience: 'selected', updateScopes: [],
+    operations: {}, itemDiscount: {mode: 'inherit', scopes: []},
   });
   for (const raw of [
     {targetVersion: 'future'}, {updateMode: 'force-reload'},

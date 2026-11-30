@@ -31,6 +31,27 @@
     permission_denied: ["off", "Sem permissão"],
     policy_unavailable: ["warn", "Política indisponível"],
   };
+  // Prontidão do desconto por empresa: evidência para a liberação, nunca a liberação em si.
+  const readinessLabels = {
+    enabled: ["ok", "Liberado"],
+    ready: ["info", "Compatibilidade confirmada"],
+    pending: ["warn", "Compatibilidade pendente"],
+    no_installations: ["off", "Sem instalações registradas"],
+    unconfirmed: ["warn", "Confira as instalações da empresa"],
+  };
+  const ALL = "*";
+  const scopeKinds = {
+    discount: {
+      set: "scopes", box: "[data-device-scopes]", picker: "[data-device-scope-company]", add: "[data-device-add-scope]",
+      list: "[data-device-scope-list]", feedback: "[data-device-scopes-feedback]",
+      visible: form => ["pilot", "selected"].includes(form.elements.itemDiscountMode.value),
+    },
+    update: {
+      set: "updateScopes", box: "[data-device-update-scopes]", picker: "[data-device-update-scope-company]",
+      add: "[data-device-add-update-scope]", list: "[data-device-update-scope-list]", feedback: "[data-device-update-scopes-feedback]",
+      visible: form => form.elements.updateMode.value !== "optional" && form.elements.updateAudience.value === "selected",
+    },
+  };
   const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
   const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -76,11 +97,22 @@
       ? new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : "";
   }
 
-  // A versão de referência vem da política. Sem ela não há como dizer se um aparelho está
-  // atualizado: o painel mostra "Sem referência" e nunca promove o aparelho a seguro.
+  // A referência é a versão fixada na política ou, sem ela, a última versão que o servidor conferiu
+  // no site publicado. Sem nenhuma das duas o painel mostra "Sem referência" e nunca promove o
+  // aparelho a atualizado.
   function referenceVersion(state) {
     if (state.installations.targetVersion !== undefined) return state.installations.targetVersion;
-    return state.policy ? state.policy.targetVersion || null : undefined;
+    return state.reference ? state.reference.version || null : undefined;
+  }
+
+  function referenceSource(state) {
+    return state.installations.referenceSource ?? state.reference?.source ?? null;
+  }
+
+  function newer(left, right) {
+    const a = String(left || "").split(".").map(Number), b = String(right || "").split(".").map(Number);
+    for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+    return false;
   }
 
   function classOf(state, row) {
@@ -98,17 +130,23 @@
     const build = window.AdiFestaBuild?.appVersion || "";
     const updateState = window.PwaUpdate?.getState?.();
     const pending = ["available", "reload_ready"].includes(updateState);
-    select(state, "[data-device-published]").textContent = build || "—";
-    // Only claim the version was checked against the publication when the update check says so.
-    select(state, "[data-device-published-note]").textContent = pending
-      ? "Há uma versão mais nova pronta neste aparelho. Atualize em Configurações."
-      : updateState === "current" ? "Versão em uso neste aparelho, conferida com a publicação."
-        : "Versão em uso neste aparelho.";
-    const reference = referenceVersion(state);
-    const mode = { optional: "opcional", automatic: "automática", required: "obrigatória" }[state.policy?.updateMode] || "";
+    const site = state.published?.version || "";
+    select(state, "[data-device-published]").textContent = site || build || "—";
+    // The server reads the public site; only then the panel calls the version "published".
+    select(state, "[data-device-published-note]").textContent = site
+      ? `${state.published.checkStatus === "failed" ? "Última versão registrada; o site não respondeu na conferência mais recente." : `Conferida no site em ${displayDate(state.published.checkedAt)}.`}${build && newer(site, build) ? ` Este aparelho usa a ${build}: atualize em Configurações.` : ""}`
+      : pending ? "Há uma versão mais nova pronta neste aparelho. Atualize em Configurações."
+        : updateState === "current" ? "Versão em uso neste aparelho, conferida com a publicação."
+          : "Versão em uso neste aparelho.";
+    const reference = referenceVersion(state), source = referenceSource(state);
+    const mode = { automatic: "automática", required: "obrigatória" }[state.policy?.updateMode] || "";
+    const pilots = state.policy?.updateScopes?.length || 0;
+    const reach = !mode ? "" : state.policy.updateAudience === "all" ? `, atualização ${mode} para todas as empresas`
+      : `, atualização ${mode} para ${pilots} ${pilots === 1 ? "empresa" : "empresas"} do piloto`;
     select(state, "[data-device-reference]").innerHTML = reference === undefined ? "Carregando a política…"
-      : reference ? `Referência da política: <b>${esc(reference)}</b>${mode ? `, atualização ${mode}` : ""}.`
-        : "Sem versão de referência. Defina na aba Política para classificar os aparelhos.";
+      : reference && source === "policy" ? `Referência fixada na política: <b>${esc(reference)}</b>${reach}.`
+        : reference ? `Referência automática: <b>${esc(reference)}</b>, acompanha cada publicação${reach}.`
+          : "Sem versão de referência: a versão publicada ainda não foi conferida.";
     const enforced = select(state, "[data-device-enforcement]");
     enforced.hidden = state.policiesEnabled === undefined;
     enforced.dataset.tone = state.policiesEnabled ? "on" : "off";
@@ -130,7 +168,8 @@
       : "Sem instalações carregadas");
     for (const key of Object.keys(classes))
       select(state, `[data-device-count="${key}"]`).textContent = page.loaded ? counts[key] : "—";
-    const company = state.companies.rows.find(row => row.businessId === state.companyId);
+    const company = state.companyId === ALL ? { name: "todas as empresas" }
+      : state.companies.rows.find(row => row.businessId === state.companyId);
     select(state, "[data-device-coverage-note]").textContent = !state.companyId ? "Selecione uma empresa para ver as instalações."
       : !page.loaded ? "Carregando instalações…"
         : `${total} ${total === 1 ? "instalação observada" : "instalações observadas"} em ${company?.name || state.companyId}${page.cursor ? ", cobertura parcial" : ""}. Aparelhos sem registro não aparecem.`;
@@ -138,15 +177,17 @@
 
   function patchCompanies(state) {
     const page = state.companies;
-    for (const key of ["company", "scope-company"]) {
+    for (const key of ["company", "scope-company", "update-scope-company"]) {
       const field = select(state, `[data-device-${key}]`);
       const value = key === "company" ? state.companyId : field.value;
-      const rows = key === "scope-company" ? page.rows.filter(company => company.active) : page.rows;
-      field.innerHTML = '<option value="">Selecione uma empresa</option>' + rows.map(company =>
-        `<option value="${esc(company.businessId)}">${esc(company.name || company.businessId)}${company.active ? "" : " (inativa)"}${key === "scope-company" ? ` · geração ${esc(company.workspaceGeneration)}` : ""}</option>`,
+      const picker = key !== "company";
+      const rows = picker ? page.rows.filter(company => company.active) : page.rows;
+      field.innerHTML = '<option value="">Selecione uma empresa</option>' +
+        (!picker && rows.length ? `<option value="${ALL}">Todas as empresas</option>` : "") + rows.map(company =>
+        `<option value="${esc(company.businessId)}">${esc(company.name || company.businessId)}${company.active ? "" : " (inativa)"}${picker ? ` · geração ${esc(company.workspaceGeneration)}` : ""}</option>`,
       ).join("");
       field.value = value;
-      field.disabled = !rows.length || (key === "scope-company" && state.saving);
+      field.disabled = !rows.length || (picker && state.saving);
     }
     for (const button of state.root.querySelectorAll("[data-device-more-companies]")) {
       button.hidden = !page.cursor && page.loaded;
@@ -195,6 +236,70 @@
     return `<span class="device-admin-chip" data-tone="${allowed ? "ok" : tone}">${icon(allowed ? "badge-check" : "circle-slash")}${label}</span>`;
   }
 
+  function readinessMarkup(summary) {
+    const readiness = summary?.itemDiscount?.readiness;
+    const [tone, label] = Object.hasOwn(readinessLabels, readiness) ? readinessLabels[readiness] : ["off", "Não informada"];
+    const text = readiness === "no_installations" && summary.total ? "Sem instalações ativas" : label;
+    return `<span class="device-admin-chip" data-tone="${tone}">${icon(tone === "ok" || tone === "info" ? "badge-check" : "circle-slash")}${text}</span>`;
+  }
+
+  // Cobertura por empresa (Todas as empresas). Empresa sem instalação ativa nunca conta como atualizada.
+  function companyMarkup(company) {
+    const summary = company.summary || {};
+    const counted = Number.isSafeInteger(summary.total);
+    const active = counted ? `${summary.active} de ${summary.total}${summary.truncated ? "+" : ""}` : "Não informado";
+    return `<li class="device-admin-row device-admin-company" data-company-row data-readiness="${esc(summary.itemDiscount?.readiness || "")}">
+      <div class="device-admin-device"><span class="device-admin-device-icon">${icon("building-2")}</span>
+        <span><strong>${esc(company.name || company.businessId)}</strong><small>${company.active ? "" : "Inativa, "}geração ${esc(company.workspaceGeneration)}</small></span></div>
+      <dl class="device-admin-facts">
+        <div><dt>Instalações ativas</dt><dd>${active}</dd></div>
+        <div><dt>Atualizadas</dt><dd>${counted ? summary.updated : "—"}${counted && summary.outdated ? ` <small class="device-admin-partial">${summary.outdated} desatualizada${summary.outdated === 1 ? "" : "s"}</small>` : ""}</dd></div>
+        <div><dt>Compatíveis com desconto</dt><dd>${counted ? summary.compatible : "—"}</dd></div>
+        <div class="device-admin-fact-discount"><dt>Desconto por produto</dt><dd>${readinessMarkup(summary)}</dd></div>
+      </dl></li>`;
+  }
+
+  function patchCoverage(state) {
+    const box = select(state, "[data-device-coverage]");
+    box.hidden = state.companyId !== ALL;
+    if (box.hidden) return;
+    const page = state.coverage;
+    const list = select(state, "[data-device-coverage-list]");
+    list.setAttribute("aria-busy", String(page.busy));
+    const missing = page.rows.filter(company => company.summary?.itemDiscount?.readiness === "no_installations").length;
+    const ready = page.rows.filter(company => company.summary?.itemDiscount?.readiness === "ready").length;
+    select(state, "[data-device-coverage-summary]").textContent = !page.loaded ? "Carregando empresas…"
+      : `${page.rows.length} ${page.rows.length === 1 ? "empresa" : "empresas"}${page.cursor ? " carregadas" : ""}: ${missing} sem instalações ativas, ${ready} com compatibilidade confirmada para o desconto por produto.`;
+    list.innerHTML = page.loaded && page.rows.length ? `<ul>${page.rows.map(companyMarkup).join("")}</ul>` : "";
+    const more = select(state, "[data-device-more-coverage]");
+    more.hidden = page.loaded && !page.cursor;
+    more.disabled = page.busy;
+    more.textContent = page.busy ? "Carregando…" : page.loaded ? "Mais empresas" : "Carregar empresas";
+    paintIcons();
+  }
+
+  async function loadCoverage(state) {
+    const page = state.coverage;
+    if (page.busy || (page.loaded && !page.cursor)) return;
+    page.busy = true;
+    patchCoverage(state);
+    const feedback = select(state, "[data-device-coverage-feedback]");
+    feedback.textContent = "";
+    try {
+      const result = await request(state, "companies", { limit: PAGE_SIZE, summary: true, ...(page.cursor && { cursor: page.cursor }) });
+      if (!current(state) || state.coverage !== page) return;
+      page.rows = mergeRows(page.rows, result.companies, company => company.businessId);
+      page.cursor = result.nextCursor || null;
+      page.loaded = true;
+    } catch (error) {
+      if (current(state) && state.coverage === page)
+        feedback.textContent = explain(error, "Não foi possível consultar a cobertura das empresas. Tente novamente.");
+    } finally {
+      page.busy = false;
+      if (current(state) && state.coverage === page) patchCoverage(state);
+    }
+  }
+
   function rowMarkup(state, row) {
     const key = classOf(state, row), identifier = String(row.installationId || "").slice(-8);
     const [deviceIcon, deviceName] = Object.hasOwn(deviceTypes, row.deviceType) ? deviceTypes[row.deviceType] : deviceTypes.unknown;
@@ -202,7 +307,9 @@
     const support = row.capabilities?.item_discount;
     return `<li class="device-admin-row" data-device-row data-status="${key}">
       <div class="device-admin-device"><span class="device-admin-device-icon">${icon(deviceIcon)}</span>
-        <span><strong>${deviceName}</strong><small>${identifier ? `Instalação …${esc(identifier)}` : "Identificador desconhecido"}</small></span></div>
+        <span><strong>${deviceName}</strong>${state.companyId === ALL ? `<small class="device-admin-row-company">${esc(row.businessName || row.businessId || "Empresa desconhecida")}</small>` : ""}
+          <small class="device-admin-user">${row.userName ? esc(row.userName) : "Usuário não identificado"}</small>
+          <small>${identifier ? `Instalação …${esc(identifier)}` : "Identificador desconhecido"}</small></span></div>
       <dl class="device-admin-facts">
         <div><dt>Versão em execução</dt><dd><b class="device-admin-version">${esc(row.appVersion || "Não informada")}</b>
           <span class="device-admin-status" data-status="${key}">${classLabel(key)}</span></dd></div>
@@ -227,7 +334,7 @@
       list.innerHTML = `<div class="device-admin-empty">${icon(state.companyId ? "loader-circle" : "building-2")}<p>${state.companyId ? "Carregando instalações…" : "Selecione uma empresa para consultar suas instalações."}</p></div>`;
     } else {
       list.innerHTML = page.rows.length ? `<ul>${page.rows.map(row => rowMarkup(state, row)).join("")}</ul>`
-        : `<div class="device-admin-empty">${icon("smartphone")}<p>Nenhuma instalação registrada nesta empresa. Os aparelhos aparecem aqui depois de abrir a versão 242.17 ou mais nova.</p></div>`;
+        : `<div class="device-admin-empty">${icon("smartphone")}<p>${state.companyId === ALL ? "Nenhuma instalação registrada nas empresas." : "Nenhuma instalação registrada nesta empresa."} Os aparelhos aparecem aqui depois de abrir a versão 242.17 ou mais nova.</p></div>`;
     }
     paintIcons();
   }
@@ -253,7 +360,8 @@
       }
       page.generation = result.workspaceGeneration;
       if (Object.hasOwn(result, "targetVersion")) page.targetVersion = result.targetVersion || null;
-      page.rows = mergeRows(page.rows, result.installations, row => JSON.stringify([row.installationId, row.uid]));
+      if (Object.hasOwn(result, "referenceSource")) page.referenceSource = result.referenceSource || null;
+      page.rows = mergeRows(page.rows, result.installations, row => JSON.stringify([row.businessId, row.installationId, row.uid]));
       page.cursor = result.nextCursor || null;
       page.loaded = true;
     } catch (error) {
@@ -268,31 +376,37 @@
   function selectCompany(state, businessId) {
     state.companyId = businessId;
     state.installations = storagePage();
+    state.coverage = storagePage();
     select(state, "[data-device-company]").value = businessId;
     select(state, "[data-device-list-feedback]").textContent = "";
+    select(state, "[data-device-coverage-feedback]").textContent = "";
     patchInstallations(state);
+    patchCoverage(state);
+    if (businessId === ALL) void loadCoverage(state);
     if (businessId) void loadInstallations(state);
   }
 
   function patchScopes(state) {
     const form = select(state, "form");
-    const container = select(state, "[data-device-scopes]");
-    container.hidden = !["pilot", "selected"].includes(form.elements.itemDiscountMode.value);
-    const picker = select(state, "[data-device-scope-company]");
-    const company = state.companies.rows.find(row => row.businessId === picker.value);
-    select(state, "[data-device-add-scope]").disabled = state.saving || !company?.active ||
-      !Number.isSafeInteger(company.workspaceGeneration) || company.workspaceGeneration < 0 ||
-      state.scopes.has(`${company.businessId}:${company.workspaceGeneration}`);
-    const list = select(state, "[data-device-scope-list]");
-    list.innerHTML = state.scopes.size ? [...state.scopes].map(scope => {
-      const [id, generation] = scope.split(":");
-      const listed = state.companies.rows.find(row => row.businessId === id);
-      const changed = listed && (!listed.active || listed.workspaceGeneration !== Number(generation));
-      const name = listed?.name || id;
-      return `<li><span><strong>${esc(name)}</strong> <small>Geração ${esc(generation)}</small>
-        ${changed ? '<small class="device-admin-partial">Escopo não vigente</small>' : ""}</span>
-        <button type="button" class="btn btn-light" data-device-remove-scope="${esc(scope)}" aria-label="Remover ${esc(name)} da geração ${esc(generation)}"${state.saving ? " disabled" : ""}>Remover</button></li>`;
-    }).join("") : '<li class="device-admin-scope-empty">Nenhum escopo selecionado.</li>';
+    select(state, "[data-device-audience]").hidden = form.elements.updateMode.value === "optional";
+    for (const [kind, config] of Object.entries(scopeKinds)) {
+      const scopes = state[config.set];
+      select(state, config.box).hidden = !config.visible(form);
+      const picker = select(state, config.picker);
+      const company = state.companies.rows.find(row => row.businessId === picker.value);
+      select(state, config.add).disabled = state.saving || !company?.active ||
+        !Number.isSafeInteger(company.workspaceGeneration) || company.workspaceGeneration < 0 ||
+        scopes.has(`${company.businessId}:${company.workspaceGeneration}`);
+      select(state, config.list).innerHTML = scopes.size ? [...scopes].map(scope => {
+        const [id, generation] = scope.split(":");
+        const listed = state.companies.rows.find(row => row.businessId === id);
+        const changed = listed && (!listed.active || listed.workspaceGeneration !== Number(generation));
+        const name = listed?.name || id;
+        return `<li><span><strong>${esc(name)}</strong> <small>Geração ${esc(generation)}</small>
+          ${changed ? '<small class="device-admin-partial">Escopo não vigente</small>' : ""}</span>
+          <button type="button" class="btn btn-light" data-device-remove-scope="${esc(scope)}" data-device-scope-kind="${kind}" aria-label="Remover ${esc(name)} da geração ${esc(generation)}"${state.saving ? " disabled" : ""}>Remover</button></li>`;
+      }).join("") : '<li class="device-admin-scope-empty">Nenhum escopo selecionado.</li>';
+    }
   }
 
   function fillPolicy(state, result) {
@@ -305,8 +419,16 @@
     if (typeof result.policiesEnabled === "boolean") state.policiesEnabled = result.policiesEnabled;
     state.originalDeadline = operation?.deadlineAt || null;
     state.scopes = new Set(policy.itemDiscount?.scopes || []);
+    state.updateScopes = new Set(policy.updateScopes || []);
+    if (result.published) state.published = result.published;
+    state.reference = result.reference || (policy.targetVersion ? { version: policy.targetVersion, source: "policy" }
+      : { version: state.published?.version || null, source: state.published?.version ? "published" : null });
     form.elements.targetVersion.value = policy.targetVersion || "";
     form.elements.updateMode.value = policy.updateMode || "optional";
+    form.elements.updateAudience.value = policy.updateAudience === "all" ? "all" : "selected";
+    select(state, "[data-device-reference-hint]").textContent = state.published?.version
+      ? `Em branco, a referência acompanha cada publicação (agora ${state.published.version}).`
+      : "Em branco, a referência acompanha cada publicação assim que o servidor conferir o site.";
     form.elements.minVersion.value = operation?.minVersion || "";
     form.elements.deadlineAt.value = localDateTime(state.originalDeadline);
     form.elements.itemDiscountMode.value = policy.itemDiscount?.mode || "inherit";
@@ -353,9 +475,14 @@
         ? state.originalDeadline : new Date(local).toISOString();
       operations.item_discount = { minVersion, deadlineAt };
     }
+    const updateMode = fields.updateMode.value, updateAudience = fields.updateAudience.value;
+    if (updateMode !== "optional" && updateAudience === "selected" && !state.updateScopes.size)
+      throw Error("Adicione ao menos uma empresa do piloto ou escolha Todas as empresas.");
     return {
       targetVersion: targetVersion || null,
-      updateMode: fields.updateMode.value,
+      updateMode,
+      updateAudience,
+      updateScopes: [...state.updateScopes],
       operations,
       itemDiscount: { mode: fields.itemDiscountMode.value, scopes: [...state.scopes] },
     };
@@ -367,6 +494,12 @@
     let policy;
     try { policy = readPolicy(state); }
     catch (error) { feedback.textContent = error.message; return; }
+    // Reaching every company with a forced update is a deliberate decision, never a default.
+    if (policy.updateMode !== "optional" && policy.updateAudience === "all" &&
+        !window.confirm(`A atualização ${policy.updateMode === "required" ? "obrigatória" : "automática"} vai alcançar todas as empresas. Salvar assim?`)) {
+      feedback.textContent = "Política não salva.";
+      return;
+    }
     const box = select(state, "fieldset.device-admin-form-fields");
     const reload = select(state, "[data-device-reload-policy]");
     state.saving = true;
@@ -442,6 +575,14 @@
           <button type="button" class="btn btn-light" data-device-refresh aria-label="Atualizar instalações">${icon("refresh-cw")}<span>Atualizar</span></button>
         </div>
         <p class="device-admin-feedback" data-device-companies-feedback role="status"></p>
+        <section class="device-admin-coverage" data-device-coverage aria-labelledby="device-admin-coverage-title" hidden>
+          <div class="device-admin-coverage-head"><h3 id="device-admin-coverage-title">Empresas</h3>
+            <p data-device-coverage-summary></p></div>
+          <div class="device-admin-records" data-device-coverage-list></div>
+          <p class="device-admin-feedback" data-device-coverage-feedback role="status"></p>
+          <button type="button" class="btn btn-light device-admin-more" data-device-more-coverage hidden>Mais empresas</button>
+          <h3 class="device-admin-coverage-installations">Instalações</h3>
+        </section>
         <div class="device-admin-records" data-device-list></div>
         <p class="device-admin-feedback" data-device-list-feedback role="status"></p>
         <button type="button" class="btn btn-light device-admin-more" data-device-more-installations hidden>Mais instalações</button>
@@ -454,10 +595,22 @@
         <form hidden>
           <fieldset class="device-admin-form-fields">
             <div class="device-admin-fields">
-              <label>Versão de destino<input name="targetVersion" maxlength="17" placeholder="242.17" autocomplete="off" inputmode="decimal"></label>
+              <label>Versão de referência<input name="targetVersion" maxlength="17" placeholder="Automática" autocomplete="off" inputmode="decimal"></label>
               <label>Atualização<select name="updateMode"><option value="optional">Opcional</option>
                 <option value="automatic">Automática</option><option value="required">Obrigatória</option></select></label>
             </div>
+            <p class="device-admin-hint" data-device-reference-hint></p>
+            <fieldset class="device-admin-group" data-device-audience hidden><legend>Alcance da atualização</legend>
+              <label>Aplicar a<select name="updateAudience"><option value="selected">Empresas do piloto</option>
+                <option value="all">Todas as empresas</option></select></label>
+              <div class="device-admin-scopes" data-device-update-scopes hidden>
+                <div class="device-admin-filter"><label class="device-admin-select">${icon("building-2")}<select data-device-update-scope-company aria-label="Empresa e geração do piloto" disabled></select></label>
+                  <button type="button" class="btn btn-light" data-device-add-update-scope disabled>Adicionar</button>
+                  <button type="button" class="btn btn-light" data-device-more-companies>Carregar empresas</button></div>
+                <p class="device-admin-feedback" data-device-update-scopes-feedback role="status"></p>
+                <ul class="device-admin-scope-list" data-device-update-scope-list></ul>
+              </div>
+            </fieldset>
             <fieldset class="device-admin-group"><legend>Desconto por produto</legend>
               <div class="device-admin-fields">
                 <label>Versão mínima<input name="minVersion" maxlength="17" placeholder="242.17" autocomplete="off" inputmode="decimal"></label>
@@ -488,33 +641,38 @@
     if (!root || !canAdmin()) return false;
     const state = active = {
       root, uid: window.FirebaseSession?.user?.uid, companyId: "", companies: storagePage(),
-      installations: storagePage(), scopes: new Set(), revision: null, policy: null,
+      installations: storagePage(), coverage: storagePage(), scopes: new Set(), updateScopes: new Set(),
+      revision: null, policy: null, published: null, reference: undefined,
       policiesEnabled: undefined, policyBusy: false, saving: false,
     };
     select(state, "[data-device-company]").onchange = event => selectCompany(state, event.target.value);
-    select(state, "[data-device-scope-company]").onchange = () => patchScopes(state);
-    select(state, "[name=itemDiscountMode]").onchange = () => patchScopes(state);
+    for (const query of ["[data-device-scope-company]", "[data-device-update-scope-company]", "[name=itemDiscountMode]",
+      "[name=updateMode]", "[name=updateAudience]"]) select(state, query).onchange = () => patchScopes(state);
+    select(state, "[data-device-more-coverage]").onclick = () => void loadCoverage(state);
     select(state, "[data-device-more-installations]").onclick = () => void loadInstallations(state);
     select(state, "[data-device-refresh]").onclick = () => { if (state.companyId) selectCompany(state, state.companyId); };
     for (const button of root.querySelectorAll("[data-device-more-companies]")) button.onclick = () => void loadCompanies(state);
     select(state, "[data-device-reload-policy]").onclick = () => void loadPolicy(state);
-    select(state, "[data-device-add-scope]").onclick = () => {
-      const picker = select(state, "[data-device-scope-company]");
-      const company = state.companies.rows.find(row => row.businessId === picker.value);
-      if (!company?.active || !Number.isSafeInteger(company.workspaceGeneration) || company.workspaceGeneration < 0) return;
-      state.scopes.add(`${company.businessId}:${company.workspaceGeneration}`);
-      patchScopes(state);
-      picker.focus();
-      select(state, "[data-device-scopes-feedback]").textContent = `${state.scopes.size} ${state.scopes.size === 1 ? "escopo selecionado" : "escopos selecionados"}.`;
-    };
-    select(state, "[data-device-scope-list]").onclick = event => {
-      const remove = event.target.closest("[data-device-remove-scope]");
-      if (!remove || state.saving) return;
-      state.scopes.delete(remove.dataset.deviceRemoveScope);
-      patchScopes(state);
-      select(state, "[data-device-scope-company]").focus();
-      select(state, "[data-device-scopes-feedback]").textContent = "Escopo removido.";
-    };
+    for (const config of Object.values(scopeKinds)) {
+      select(state, config.add).onclick = () => {
+        const picker = select(state, config.picker);
+        const company = state.companies.rows.find(row => row.businessId === picker.value);
+        if (!company?.active || !Number.isSafeInteger(company.workspaceGeneration) || company.workspaceGeneration < 0) return;
+        const scopes = state[config.set];
+        scopes.add(`${company.businessId}:${company.workspaceGeneration}`);
+        patchScopes(state);
+        picker.focus();
+        select(state, config.feedback).textContent = `${scopes.size} ${scopes.size === 1 ? "escopo selecionado" : "escopos selecionados"}.`;
+      };
+      select(state, config.list).onclick = event => {
+        const remove = event.target.closest("[data-device-remove-scope]");
+        if (!remove || state.saving) return;
+        state[config.set].delete(remove.dataset.deviceRemoveScope);
+        patchScopes(state);
+        select(state, config.picker).focus();
+        select(state, config.feedback).textContent = "Escopo removido.";
+      };
+    }
     select(state, "form").onsubmit = event => {
       event.preventDefault();
       void savePolicy(state);
@@ -531,6 +689,7 @@
       showTab(state, name, true);
     };
     patchInstallations(state);
+    patchCoverage(state);
     void loadPolicy(state);
     void loadCompanies(state);
     return true;

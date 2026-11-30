@@ -1,6 +1,8 @@
 'use strict';
 
 const UPDATE_MODES = new Set(['optional', 'automatic', 'required']);
+// Automatic and required updates reach only the selected companies unless the master picks "all".
+const UPDATE_AUDIENCES = new Set(['selected', 'all']);
 const FEATURE_MODES = new Set(['inherit', 'disabled', 'pilot', 'selected', 'compatible', 'general']);
 const CAPABILITIES = ['item_discount', 'device_management'];
 const INACTIVE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
@@ -65,6 +67,11 @@ function normalizePolicy(raw, {strict = false} = {}) {
     }
   }
 
+  requireValid(input.updateAudience === undefined || UPDATE_AUDIENCES.has(input.updateAudience), 'Alcance da atualização inválido.');
+  requireValid(input.updateScopes === undefined || (Array.isArray(input.updateScopes) && input.updateScopes.every(validScope)),
+    'Os escopos da atualização precisam identificar empresa e geração.');
+  const updateScopes = Array.isArray(input.updateScopes) ? [...new Set(input.updateScopes.filter(validScope))] : [];
+
   const feature = record(input.itemDiscount) ? input.itemDiscount : {};
   requireValid(input.itemDiscount === undefined || record(input.itemDiscount), 'Política de desconto inválida.');
   requireValid(feature.mode === undefined || FEATURE_MODES.has(feature.mode), 'Modo de liberação inválido.');
@@ -75,6 +82,8 @@ function normalizePolicy(raw, {strict = false} = {}) {
   return {
     targetVersion,
     updateMode: UPDATE_MODES.has(input.updateMode) ? input.updateMode : 'optional',
+    updateAudience: UPDATE_AUDIENCES.has(input.updateAudience) ? input.updateAudience : 'selected',
+    updateScopes,
     operations,
     itemDiscount: {mode: FEATURE_MODES.has(feature.mode) ? feature.mode : 'inherit', scopes},
   };
@@ -132,6 +141,12 @@ function featureDecision(policy, {businessId, generation, existingAllowed, versi
   return {allowed: true, reason: 'enabled'};
 }
 
+// Mode a company actually receives: outside the selected audience every device stays optional.
+function updateModeFor(policy, businessId, generation) {
+  if (policy.updateMode === 'optional' || policy.updateAudience === 'all') return policy.updateMode;
+  return policy.updateScopes.includes(`${businessId}:${generation}`) ? policy.updateMode : 'optional';
+}
+
 function classifyDevice(device, {targetVersion, now = Date.now(), inactiveAfterMs = INACTIVE_AFTER_MS} = {}) {
   const age = millis(now) - millis(device?.lastSeenAt);
   if (!Number.isFinite(age) || age < 0) return 'unknown';
@@ -142,4 +157,4 @@ function classifyDevice(device, {targetVersion, now = Date.now(), inactiveAfterM
 }
 
 module.exports = {normalizePolicy, normalizeVersion, compareVersions, normalizeCapabilities,
-  evaluateUpdate, featureDecision, classifyDevice};
+  evaluateUpdate, featureDecision, classifyDevice, updateModeFor};

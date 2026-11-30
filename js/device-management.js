@@ -3,7 +3,11 @@
 
   const interval = 30 * 60_000;
   const retryInterval = 5 * 60_000;
-  let lastKey = "", lastReport = 0, nextReport = interval, timer, pending;
+  // A new version, update state or capability is reported within a minute instead of waiting
+  // for the regular interval; the server keeps its own floor per installation.
+  const changeInterval = 60_000;
+  const minimumDelay = 15_000;
+  let lastKey = "", lastSent = "", lastReport = 0, nextReport = interval, timer, pending;
   let lastPolicy = null, discountReason = "";
 
   function origin() {
@@ -42,14 +46,16 @@
     const scope = origin();
     if (!scope) return;
     const key = JSON.stringify([scope.businessId,scope.workspaceGeneration,scope.uid]);
-    if (lastKey === key && Date.now() - lastReport < nextReport) {
-      schedule(nextReport - (Date.now() - lastReport));
+    const elapsed = Date.now() - lastReport, changed = signature() !== lastSent;
+    if (lastKey === key && elapsed < nextReport && (!changed || elapsed < changeInterval)) {
+      schedule((changed ? Math.min(nextReport, changeInterval) : nextReport) - elapsed);
       return;
     }
     const installation = installationId(), appVersion = window.AdiFestaBuild?.appVersion;
     if (!installation || !appVersion) return;
     lastReport = Date.now();
     lastKey = key;
+    lastSent = signature();
     nextReport = retryInterval;
     const payload = {
       businessId:scope.businessId, workspaceGeneration:scope.workspaceGeneration, installationId:installation,
@@ -64,7 +70,7 @@
     try {
       const data = (await send)?.data;
       if (origin() !== scope || data?.businessId !== scope.businessId || data.workspaceGeneration !== scope.workspaceGeneration) return;
-      nextReport = Math.max(retryInterval, Number(data.nextReportMs) || interval);
+      nextReport = Math.max(minimumDelay, Number(data.nextReportMs) || interval);
       lastPolicy = data.update || null;
       window.PwaUpdate?.setPolicy?.(lastPolicy);
       notify();
@@ -74,6 +80,11 @@
       if (pending === send) pending = null;
       schedule(origin() === scope ? nextReport : 2000);
     }
+  }
+
+  function signature() {
+    return JSON.stringify([window.AdiFestaBuild?.appVersion || "", window.PwaUpdate?.getState?.() || "unknown",
+      window.AdiFestaBuild?.itemDiscountCreationEnabled === true]);
   }
 
   function schedule(delay = 2000) {
@@ -88,7 +99,7 @@
   addEventListener("firebase-session-cleared", () => {
     if (timer) clearTimeout(timer);
     timer = null;
-    lastKey = discountReason = "";
+    lastKey = lastSent = discountReason = "";
     lastPolicy = null;
     window.PwaUpdate?.setPolicy?.(null);
     notify();

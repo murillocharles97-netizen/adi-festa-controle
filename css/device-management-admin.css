@@ -329,3 +329,21 @@
   .device-admin-policy-head > div { grid-column: 1 / -1; }
   .device-admin-save .btn { width: 100%; }
 }
+
+/* V242.18: Todas as empresas, usuário da instalação e referência automática */
+.device-admin-chip[data-tone="info"] { background: var(--vf-brand-soft); color: var(--vf-accent-text); }
+.device-admin-device .device-admin-user { color: var(--vf-text-2); }
+.device-admin-device .device-admin-row-company { color: var(--vf-ink); font-weight: 600; }
+.device-admin-coverage { display: grid; gap: 10px; margin: 4px 0 0; }
+.device-admin-coverage-head { display: grid; gap: 3px; }
+.device-admin-coverage h3 { margin: 0; color: var(--vf-ink); font-size: 16px; font-weight: 720; }
+.device-admin-coverage-head p { margin: 0; color: var(--vf-text-2); font-size: 13.5px; }
+.device-admin-coverage .device-admin-more { justify-self: start; margin-top: 2px; }
+.device-admin-coverage-installations { margin-top: 10px !important; }
+.device-admin-company { --dot: var(--vf-text-3); }
+.device-admin-company[data-readiness="enabled"], .device-admin-company[data-readiness="ready"] { --dot: var(--vf-pos); }
+.device-admin-company[data-readiness="pending"], .device-admin-company[data-readiness="unconfirmed"] { --dot: var(--vf-warn); }
+.device-admin-company .device-admin-device-icon { color: var(--vf-accent-text); }
+.device-admin-hint { margin: -2px 0 0; color: var(--vf-text-3); font-size: 12.5px; }
+.device-admin-group[hidden] { display: none; }
+.device-admin-company .device-admin-fact-discount dd { grid-template-columns: minmax(0, 1fr); justify-items: start; }

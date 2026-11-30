@@ -62,7 +62,7 @@ exports.confirmPriorSale=onCall(RECOVERY_OPTIONS,request=>priorSales.confirm(req
 const {operationalCallable}=require('./shared/operational-callable');
 exports.commitOperationalSync=onCall(RECOVERY_OPTIONS,operationalCallable(request=>operationalCommits.commit(request),{requireProtocol:true}));
 exports.getOperationalSyncReceipt=onCall(RECOVERY_OPTIONS,request=>operationalCommits.receipt(request));
-const deviceManagement=require('./services/device-management-service').deviceManagementService(db);
+const deviceManagement=require('./services/device-management-service').deviceManagementService(db,{publishedVersion:()=>require('./services/published-release').fetchPublishedVersion()});
 exports.reportDeviceVersion=onCall(RECOVERY_OPTIONS,request=>deviceManagement.report(request));
 exports.manageDeviceVersions=onCall(RECOVERY_OPTIONS,request=>deviceManagement.admin(request));
 exports.getPreservedPaymentRecognition=onCall(RECOVERY_OPTIONS,request=>operationalCommits.recognizePreservedPayment(request));

@@ -160,6 +160,8 @@ test('admin pagina empresas e instalações e classifica atualizadas, antigas, i
     ...first.policy,
     targetVersion: '242.17',
     updateMode: 'automatic',
+    // V242.18: forced modes reach only the selected audience.
+    updateScopes: [tenant.businessId + ':0'],
     operations: { item_discount: { minVersion: '242.17', deadlineAt: new Date(start + day).toISOString() } },
     itemDiscount: { mode: 'selected', scopes: [tenant.businessId + ':0'] },
   };
@@ -172,6 +174,8 @@ test('admin pagina empresas e instalações e classifica atualizadas, antigas, i
     { code: 'invalid-argument' });
   assert.equal((await db.doc(POLICY_PATH).collection('revisions').get()).size, 1);
 
+  // The discount minimum binds only companies whose discount is enabled on the server.
+  process.env.VECONI_ITEM_DISCOUNT_SCOPE = tenant.businessId + ':0';
   now -= 31 * day;
   await report(tenant, reportData(tenant, { appVersion: '242.17' }));
   now = start;
@@ -181,6 +185,7 @@ test('admin pagina empresas e instalações e classifica atualizadas, antigas, i
   assert.equal(old.policy.updateMode, 'automatic');
   assert.deepEqual(old.policy.itemDiscount, { mode: 'selected' });
   assert.ok(!JSON.stringify(old).includes('scopes'));
+  delete process.env.VECONI_ITEM_DISCOUNT_SCOPE;
   const observationService = deviceManagementService(db, { now: () => now, policyEnabled: () => false });
   const observation = await observationService.report({ auth: { uid: tenant.uid },
     data: reportData(tenant, { appVersion: '242.16.2', updateState: 'available' }) });

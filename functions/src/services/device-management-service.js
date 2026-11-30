@@ -6,13 +6,20 @@ const { HttpsError } = require('firebase-functions/v2/https');
 const { couponFirestoreService } = require('./coupon-firestore-service');
 const { assertWritable, generation, validId } = require('./workspace-reset-policy');
 const {
-  normalizePolicy, normalizeVersion, evaluateUpdate, classifyDevice, normalizeCapabilities,
+  normalizePolicy, normalizeVersion, compareVersions, evaluateUpdate, classifyDevice, normalizeCapabilities, updateModeFor,
 } = require('./device-release-policy');
 const { deviceDiscountCapability } = require('./device-discount-capability');
+const rollout = require('./item-discount-rollout');
+const { publishedReleaseTracker, effectiveReference } = require('./published-release');
 
 const POLICY_PATH = 'platformVersionPolicy/current';
 const REPORT_INTERVAL_MS = 30 * 60 * 1000;
 const CHANGE_INTERVAL_MS = 5 * 60 * 1000;
+// A version upgrade reaches the panel almost at once; other changes keep the 5-minute floor.
+const VERSION_CHANGE_INTERVAL_MS = 30 * 1000;
+const SUMMARY_CAP = 200;
+const ALL_COMPANIES = '*';
+const groupCursorPattern = /^businesses\/[-A-Za-z0-9_]{3,128}\/deviceInstallations\/[a-f0-9]{64}$/;
 const MAX_NEW_INSTALLATIONS_PER_DAY = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEVICE_TYPES = new Set(['mobile', 'tablet', 'desktop', 'unknown']);
@@ -70,6 +77,27 @@ async function pagination(query, cursor, limit) {
   return { page, nextCursor: snapshot.size > limit ? page.at(-1).id : null };
 }
 
+function isoTime(ms) {
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+function publishedView(published) {
+  return {
+    version: published?.version || null,
+    previousVersion: published?.previousVersion || null,
+    observedAt: isoTime(published?.observedAt),
+    checkedAt: isoTime(published?.checkedAt),
+    checkStatus: published?.checkStatus || null,
+  };
+}
+
+// Version evidence for item discount: the device says it supports it and runs at least the minimum.
+function supportsItemDiscount(record, policy) {
+  const minVersion = policy.operations.item_discount?.minVersion;
+  return record?.capabilities?.item_discount === true && Boolean(normalizeVersion(record.appVersion)) &&
+    (!minVersion || compareVersions(record.appVersion, minVersion) >= 0);
+}
+
 function storedPolicy(snapshot) {
   const policy = snapshot.data()?.policy;
   const revision = snapshot.data()?.revision;
@@ -84,8 +112,12 @@ function deviceManagementService(db, {
   policyEnabled = () => process.env.VECONI_DEVICE_POLICIES_ENABLED === 'true',
   // The production default uses the same trusted internal owner as the coupon administration.
   assertPlatformOwner = context => couponFirestoreService(db).assertInternal(context),
+  // Reads the public site's build identity. Wired in index.js; tests inject a stub or leave it off.
+  publishedVersion = null,
 } = {}) {
   const policyRef = db.doc(POLICY_PATH);
+  const published = publishedReleaseTracker(db, { now: () => Number(now()), fetchVersion: publishedVersion });
+  const quietly = async task => { try { return await task(); } catch { return null; } };
   // Same decision the operational writer applies, so the panel never shows a grant a sale would refuse.
   const discountCapability = deviceDiscountCapability(db, { now: () => Number(now()), enabled: policyEnabled });
 
@@ -124,6 +156,8 @@ function deviceManagementService(db, {
   async function report(request) {
     const uid = uidFrom(request), data = normalizeReport(request.data || {});
     const { businessId, workspaceGeneration, installationId } = data;
+    // Telemetry never fails because the publication check failed.
+    const release = await quietly(() => published.observe(data.appVersion));
     const path = 'businesses/' + businessId + '/deviceInstallations/';
     const installation = db.doc(path + hash([workspaceGeneration, uid, installationId]));
     const budget = policyRef.collection('installationBudgets').doc(hash([businessId, workspaceGeneration, uid]));
@@ -138,7 +172,9 @@ function deviceManagementService(db, {
         previous?.updateState !== data.updateState ||
         Object.keys(data.capabilities).some(key => previous?.capabilities?.[key] !== data.capabilities[key]) ||
         Object.keys(previous?.capabilities || {}).length !== Object.keys(data.capabilities).length;
-      const interval = changed ? CHANGE_INTERVAL_MS : REPORT_INTERVAL_MS;
+      const upgraded = Boolean(data.appVersion) && previousSnapshot.exists &&
+        (!previous?.appVersion || compareVersions(data.appVersion, previous.appVersion) > 0);
+      const interval = upgraded ? VERSION_CHANGE_INTERVAL_MS : changed ? CHANGE_INTERVAL_MS : REPORT_INTERVAL_MS;
       const age = previousTime === null ? Infinity : Math.max(0, instant - previousTime);
       const write = age >= interval;
       if (write) {
@@ -153,8 +189,15 @@ function deviceManagementService(db, {
         tx.set(installation, { ...data, uid, lastSeenAt: clock });
       }
       const { policy: configuredPolicy } = storedPolicy(policySnapshot);
-      const policy = policyEnabled() ? configuredPolicy
-        : normalizePolicy({ targetVersion: configuredPolicy.targetVersion });
+      const reference = effectiveReference(configuredPolicy, release);
+      // Automatic and required modes reach only the selected audience, and the item-discount minimum only
+      // binds companies whose discount is already enabled on the server.
+      const policy = policyEnabled() ? {
+        ...configuredPolicy,
+        targetVersion: reference.version,
+        updateMode: updateModeFor(configuredPolicy, businessId, workspaceGeneration),
+        operations: rollout.enabledFor(businessId, workspaceGeneration) ? configuredPolicy.operations : {},
+      } : normalizePolicy({ targetVersion: reference.version });
       const publicPolicy = {
         targetVersion: policy.targetVersion,
         updateMode: policy.updateMode,
@@ -173,12 +216,18 @@ function deviceManagementService(db, {
   async function admin(request) {
     const uid = uidFrom(request), data = request.data || {};
     switch (data.action) {
-      case 'policy_get':
+      case 'policy_get': {
+        await authorizeRead(uid);
+        // Opening the panel confirms the site's version (at most once per check interval).
+        const release = await quietly(() => published.refresh()) || await quietly(() => published.read());
         return db.runTransaction(async tx => {
           await authorizeAdmin(tx, uid);
+          const stored = storedPolicy(await tx.get(policyRef));
           // policiesEnabled tells the panel whether devices receive the policy or only observe it.
-          return { ...storedPolicy(await tx.get(policyRef)), policiesEnabled: policyEnabled() };
+          return { ...stored, policiesEnabled: policyEnabled(), published: publishedView(release),
+            reference: effectiveReference(stored.policy, release) };
         }, { readOnly: true });
+      }
       case 'policy_save':
         return db.runTransaction(async tx => {
           await authorizeAdmin(tx, uid);
@@ -203,22 +252,23 @@ function deviceManagementService(db, {
         await authorizeRead(uid);
         const cursor = data.cursor == null ? null : validId(data.cursor, 'Cursor');
         const { page, nextCursor } = await pagination(db.collection('businesses'), cursor, validLimit(data.limit));
+        const context = data.summary === true ? await summaryContext() : null;
+        const companies = await Promise.all(page.map(async document => {
+          const business = document.data();
+          const company = {
+            businessId: document.id,
+            name: String(business.name || business.businessName || document.id).slice(0, 160),
+            workspaceGeneration: generation(business.workspaceGeneration ?? 0),
+            active: business.active === true,
+          };
+          return context ? { ...company, summary: await companySummary(document, company.workspaceGeneration, context) } : company;
+        }));
         await authorizeRead(uid);
-        return {
-          companies: page.map(document => {
-            const business = document.data();
-            return {
-              businessId: document.id,
-              name: String(business.name || business.businessName || document.id).slice(0, 160),
-              workspaceGeneration: generation(business.workspaceGeneration ?? 0),
-              active: business.active === true,
-            };
-          }),
-          nextCursor,
-        };
+        return { companies, nextCursor, ...(context && { targetVersion: context.reference.version }) };
       }
       case 'installations': {
         await authorizeRead(uid);
+        if (data.businessId === ALL_COMPANIES) return allInstallations(uid, data);
         const businessId = validId(data.businessId, 'Empresa');
         if (data.cursor != null && (typeof data.cursor !== 'string' || !cursorPattern.test(data.cursor)))
           throw new HttpsError('invalid-argument', 'Cursor da instalação inválido.');
@@ -231,27 +281,14 @@ function deviceManagementService(db, {
         const [currentCompany] = await Promise.all([companyRef.get(), authorizeRead(uid)]);
         if (!currentCompany.exists || (currentCompany.data()?.workspaceGeneration ?? 0) !== workspaceGeneration)
           throw new HttpsError('aborted', 'A geração da empresa mudou. Atualize os dados.');
-        const targetVersion = storedPolicy(policySnapshot).policy.targetVersion;
-        const instant = Number(now());
+        const release = await quietly(() => published.read());
+        const reference = effectiveReference(storedPolicy(policySnapshot).policy, release);
+        const names = await userNames(page.map(document => [businessId, document.data().uid]));
+        const company = { businessId, name: companyName(currentCompany), workspaceGeneration };
         return {
-          businessId, workspaceGeneration, nextCursor, targetVersion: targetVersion || null,
-          installations: await Promise.all(page.map(async document => {
-            const record = document.data();
-            const lastSeenAt = timestampMillis(record.lastSeenAt);
-            return {
-              installationId: record.installationId,
-              uid: record.uid,
-              deviceType: record.deviceType,
-              appVersion: record.appVersion,
-              updateState: record.updateState,
-              capabilities: record.capabilities,
-              lastSeenAt: lastSeenAt === null ? null : new Date(lastSeenAt).toISOString(),
-              status: classifyDevice({ version: record.appVersion, lastSeenAt }, { targetVersion, now: instant }),
-              // Server grant for item discount, kept apart from the version the device reports.
-              itemDiscount: await discountCapability.decide({ businessId, generation: workspaceGeneration,
-                operationAllowed: true, version: record.appVersion, capabilities: record.capabilities }),
-            };
-          })),
+          businessId, workspaceGeneration, nextCursor, targetVersion: reference.version, referenceSource: reference.source,
+          installations: await Promise.all(page.map(document =>
+            installationView(document.data(), company, reference.version, names))),
         };
       }
       default:
@@ -259,8 +296,121 @@ function deviceManagementService(db, {
     }
   }
 
+  function companyName(snapshot) {
+    const business = snapshot?.data?.() || {};
+    return String(business.name || business.businessName || snapshot?.id || '').slice(0, 160);
+  }
+
+  // Display names come from the company's team record (or the user's own profile in that company).
+  // Only the name leaves the server: e-mail, phone and role stay out of the panel.
+  async function userNames(pairs) {
+    const unique = [...new Map(pairs.filter(([businessId, uid]) => businessId && typeof uid === 'string' && uid)
+      .map(pair => [pair.join('/'), pair])).values()];
+    const names = new Map();
+    if (!unique.length) return names;
+    const members = await db.getAll(...unique.map(([businessId, uid]) => db.doc(`businesses/${businessId}/members/${uid}`)));
+    const missing = [];
+    unique.forEach((pair, index) => {
+      const name = String(members[index].data()?.name || '').trim().slice(0, 80);
+      if (name) names.set(pair.join('/'), name);
+      else missing.push(pair);
+    });
+    if (missing.length) {
+      const profiles = await db.getAll(...missing.map(([, uid]) => db.doc('users/' + uid)));
+      missing.forEach((pair, index) => {
+        const profile = profiles[index].data();
+        const name = profile?.businessId === pair[0] ? String(profile.name || '').trim().slice(0, 80) : '';
+        if (name) names.set(pair.join('/'), name);
+      });
+    }
+    return names;
+  }
+
+  async function installationView(record, company, targetVersion, names) {
+    const lastSeenAt = timestampMillis(record.lastSeenAt);
+    return {
+      installationId: record.installationId,
+      uid: record.uid,
+      businessId: company.businessId,
+      businessName: company.name,
+      userName: names.get(`${company.businessId}/${record.uid}`) || null,
+      deviceType: record.deviceType,
+      appVersion: record.appVersion,
+      updateState: record.updateState,
+      capabilities: record.capabilities,
+      lastSeenAt: isoTime(lastSeenAt),
+      status: classifyDevice({ version: record.appVersion, lastSeenAt }, { targetVersion, now: Number(now()) }),
+      // Server grant for item discount, kept apart from the version the device reports.
+      itemDiscount: await discountCapability.decide({ businessId: company.businessId, generation: company.workspaceGeneration,
+        operationAllowed: true, version: record.appVersion, capabilities: record.capabilities }),
+    };
+  }
+
+  // "Todas as empresas": one collection-group page, keeping only installations of each company's
+  // current generation. Pages can come back shorter than the limit; the cursor still advances.
+  async function allInstallations(uid, data) {
+    if (data.cursor != null && (typeof data.cursor !== 'string' || !groupCursorPattern.test(data.cursor)))
+      throw new HttpsError('invalid-argument', 'Cursor da instalação inválido.');
+    const limit = validLimit(data.limit);
+    let query = db.collectionGroup('deviceInstallations').orderBy(FieldPath.documentId());
+    if (data.cursor) query = query.startAfter(data.cursor);
+    const [snapshot, policySnapshot, release] = await Promise.all([
+      query.limit(limit + 1).get(), policyRef.get(), quietly(() => published.read()),
+    ]);
+    const page = snapshot.docs.slice(0, limit);
+    const owned = page.filter(document => document.ref.parent.parent?.parent?.id === 'businesses');
+    const ids = [...new Set(owned.map(document => document.ref.parent.parent.id))];
+    const companies = new Map(ids.length ? (await db.getAll(...ids.map(id => db.doc('businesses/' + id))))
+      .filter(company => company.exists)
+      .map(company => [company.id, { businessId: company.id, name: companyName(company),
+        workspaceGeneration: generation(company.data()?.workspaceGeneration ?? 0) }]) : []);
+    const current = owned.filter(document => {
+      const company = companies.get(document.ref.parent.parent.id);
+      return company && document.data().workspaceGeneration === company.workspaceGeneration;
+    });
+    const reference = effectiveReference(storedPolicy(policySnapshot).policy, release);
+    const names = await userNames(current.map(document => [document.ref.parent.parent.id, document.data().uid]));
+    const installations = await Promise.all(current.map(document =>
+      installationView(document.data(), companies.get(document.ref.parent.parent.id), reference.version, names)));
+    await authorizeRead(uid);
+    return {
+      businessId: ALL_COMPANIES, nextCursor: snapshot.size > limit ? page.at(-1).ref.path : null,
+      targetVersion: reference.version, referenceSource: reference.source, installations,
+    };
+  }
+
+  async function summaryContext() {
+    const [policySnapshot, release] = await Promise.all([policyRef.get(), quietly(() => published.read())]);
+    const { policy } = storedPolicy(policySnapshot);
+    return { policy, reference: effectiveReference(policy, release), instant: Number(now()) };
+  }
+
+  // Per-company coverage. A company without active installations is never presumed updated, and the
+  // discount is "ready" only when every active installation confirmed support at the minimum version.
+  async function companySummary(document, workspaceGeneration, { policy, reference, instant }) {
+    const snapshot = await document.ref.collection('deviceInstallations')
+      .where('workspaceGeneration', '==', workspaceGeneration).limit(SUMMARY_CAP + 1).get();
+    const records = snapshot.docs.slice(0, SUMMARY_CAP).map(item => item.data());
+    const counts = { total: records.length, updated: 0, outdated: 0, unknown: 0, inactive: 0, compatible: 0 };
+    for (const record of records) {
+      const status = classifyDevice({ version: record.appVersion, lastSeenAt: timestampMillis(record.lastSeenAt) },
+        { targetVersion: reference.version, now: instant });
+      counts[status]++;
+      if (status !== 'inactive' && supportsItemDiscount(record, policy)) counts.compatible++;
+    }
+    const activeCount = counts.total - counts.inactive, truncated = snapshot.size > SUMMARY_CAP;
+    const enabled = rollout.enabledFor(document.id, workspaceGeneration);
+    const readiness = enabled ? 'enabled' : truncated ? 'unconfirmed' : activeCount === 0 ? 'no_installations'
+      : counts.compatible === activeCount ? 'ready' : 'pending';
+    return { ...counts, active: activeCount, truncated,
+      itemDiscount: { enabled, readiness, scope: `${document.id}:${workspaceGeneration}` } };
+  }
+
   return { report, admin };
 }
 
-module.exports = { deviceManagementService, POLICY_PATH, REPORT_INTERVAL_MS, CHANGE_INTERVAL_MS };
+module.exports = {
+  deviceManagementService, POLICY_PATH, REPORT_INTERVAL_MS, CHANGE_INTERVAL_MS, VERSION_CHANGE_INTERVAL_MS,
+};
+
 
