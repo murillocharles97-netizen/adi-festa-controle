@@ -1,4 +1,4 @@
-import './sync.js?v=24218-atualizacoes';
+import './sync.js?v=242181-atualizacoes-descontos';
 import '../sale-recovery-client.js?v=236.2';
 import '../sale-recovery-ui.js?v=24210-estab';
 import '../sale-monetary-analysis-ui.js?v=215';

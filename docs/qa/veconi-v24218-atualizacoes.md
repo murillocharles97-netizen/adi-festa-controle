@@ -53,10 +53,16 @@ confirmada" em "Todas as empresas". Acrescentar o escopo mostrado (`empresa:gera
 - `npm run lint` OK; `npm test` 1360/1295/65, igual à base.
 - Capturas com Emulator e dados fictícios em 390 px e 1366 px, claro e escuro, sem rolagem lateral nem erro de página.
 
-## Para publicar (exige nova autorização)
+## Publicação (2026-11-30, autorizada)
 
-- Functions `manageDeviceVersions` e `reportDeviceVersion`, ambas com o `deploy-env-guard` (a `reportDeviceVersion`
-  passa a ler o escopo do desconto). Saída HTTPS para `veconi.app.br` a partir das Functions.
-- Conferir em produção a consulta de grupo de "Todas as empresas" (ordenada por documento); se pedir índice, criar antes.
-- Frontend com identidade de release nova (versão, cache e pins dos arquivos alterados).
-- Políticas obrigatórias continuam desligadas e o desconto segue só na Adi Festa até autorização.
+- Base compatível: a main remota estava em `0b4db16`, sem trabalho paralelo a integrar.
+- Identidade: `APP_VERSION` 242.18, cache `veconi-v24218-atualizacoes-v1`, pins `24218-atualizacoes` em
+  `device-management.js`, `device-management-admin.js`, `device-management-admin.css`, `build-info.js` e na cadeia
+  `auth.js`/`firebase-ui.js` → `sync.js`.
+- Verificações: lint OK; `npm test` 1360/1295/65, igual à base; Emulator 11/11.
+- Consulta de "Todas as empresas" em produção (somente leitura, só o nome do documento): primeira página e página
+  com cursor responderam 200. Não precisa de índice novo.
+- Functions com o `deploy-env-guard`: `manageDeviceVersions` `-00003-rib` e `reportDeviceVersion` `-00002-poj`,
+  ACTIVE, env idêntico ao da `commitOperationalSync` (intacta), dimensionamento igual, `VECONI_DEVICE_POLICIES_ENABLED`
+  e `VECONI_ITEM_DISCOUNT_TERMINAL_SCOPE` ausentes; decisão: Adi Festa liberada, outras empresas fora, maquininha fora.
+- Políticas obrigatórias continuam desligadas e o desconto segue só na Adi Festa.
