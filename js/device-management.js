@@ -105,11 +105,23 @@
     policy_unavailable:"Não foi possível confirmar a política de desconto por produto.",
   };
 
+  // Configurações mostram só a versão e a atualização deste aparelho. A administração dos
+  // demais aparelhos fica na página Desenvolvedor > Dispositivos e versões (master).
   function settingsMarkup() {
-    return `<div data-device-settings aria-live="polite"><p data-device-update-state></p><p data-device-feature-reason hidden></p>
-      <button class="btn btn-light" type="button" data-device-update-button hidden>Atualizar aplicativo</button>
-      ${canAdmin() ? '<button class="btn btn-light" type="button" data-device-admin-button>Versões e dispositivos</button>' : ""}</div>`;
+    return `<div class="settings-app-update" data-device-settings aria-live="polite">
+      <span class="settings-row-icon" aria-hidden="true"><i data-lucide="smartphone"></i></span>
+      <span class="settings-row-copy"><b data-device-update-title>Versão em uso</b><small data-device-update-state></small>
+        <small class="settings-app-update-reason" data-device-feature-reason hidden></small></span>
+      <button class="btn btn-primary" type="button" data-device-update-button hidden><i data-lucide="download"></i> Atualizar</button></div>`;
   }
+
+  const localStates = {
+    current: "Aplicativo atualizado neste aparelho.",
+    preparing: "Preparando a atualização…",
+    updating: "Atualizando…",
+    waiting: "A atualização será aplicada na tela Início, sem venda ou pagamento em andamento.",
+    deferred: "A atualização será aplicada na tela Início, sem venda ou pagamento em andamento.",
+  };
 
   function paintSettings() {
     const root = document.querySelector("[data-device-settings]");
@@ -123,7 +135,8 @@
       : required ? "Atualização obrigatória. Ela será aplicada na tela Início, sem venda ou pagamento em andamento."
       : discountUpdate?.status === "grace" && discountUpdate.deadlineAt
         ? "Atualize para manter o desconto por produto após " + new Date(discountUpdate.deadlineAt).toLocaleDateString("pt-BR") + "."
-      : ready ? "Há uma atualização disponível." : "Versão em uso: " + (window.AdiFestaBuild?.appVersion || "desconhecida");
+      : ready ? "Há uma nova versão disponível." : localStates[state] || "Versão instalada neste aparelho.";
+    root.querySelector("[data-device-update-title]").textContent = "Versão em uso: " + (window.AdiFestaBuild?.appVersion || "desconhecida");
     root.querySelector("[data-device-update-button]").hidden = !ready;
     const reason = root.querySelector("[data-device-feature-reason]");
     reason.textContent = discountReasons[discountReason] || "";
@@ -134,8 +147,6 @@
     const root = document.querySelector("[data-device-settings]");
     if (!root) return;
     paintSettings();
-    root.querySelector("[data-device-admin-button]")?.addEventListener("click", event =>
-      window.DeviceManagementAdmin?.open?.(event.currentTarget));
     root.querySelector("[data-device-update-button]")?.addEventListener("click", async () => {
       const result = await window.PwaUpdate?.requestUpdate?.();
       if (result?.message) window.Utils?.toast?.(result.message,!result.ok);

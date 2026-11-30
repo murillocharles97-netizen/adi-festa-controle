@@ -8,6 +8,7 @@ const { assertWritable, generation, validId } = require('./workspace-reset-polic
 const {
   normalizePolicy, normalizeVersion, evaluateUpdate, classifyDevice, normalizeCapabilities,
 } = require('./device-release-policy');
+const { deviceDiscountCapability } = require('./device-discount-capability');
 
 const POLICY_PATH = 'platformVersionPolicy/current';
 const REPORT_INTERVAL_MS = 30 * 60 * 1000;
@@ -85,6 +86,8 @@ function deviceManagementService(db, {
   assertPlatformOwner = context => couponFirestoreService(db).assertInternal(context),
 } = {}) {
   const policyRef = db.doc(POLICY_PATH);
+  // Same decision the operational writer applies, so the panel never shows a grant a sale would refuse.
+  const discountCapability = deviceDiscountCapability(db, { now: () => Number(now()), enabled: policyEnabled });
 
   async function workspaceContext(tx, uid, businessId, profile = null) {
     const [user, businessSnapshot, memberSnapshot] = await Promise.all([
@@ -173,7 +176,8 @@ function deviceManagementService(db, {
       case 'policy_get':
         return db.runTransaction(async tx => {
           await authorizeAdmin(tx, uid);
-          return storedPolicy(await tx.get(policyRef));
+          // policiesEnabled tells the panel whether devices receive the policy or only observe it.
+          return { ...storedPolicy(await tx.get(policyRef)), policiesEnabled: policyEnabled() };
         }, { readOnly: true });
       case 'policy_save':
         return db.runTransaction(async tx => {
@@ -230,8 +234,8 @@ function deviceManagementService(db, {
         const targetVersion = storedPolicy(policySnapshot).policy.targetVersion;
         const instant = Number(now());
         return {
-          businessId, workspaceGeneration, nextCursor,
-          installations: page.map(document => {
+          businessId, workspaceGeneration, nextCursor, targetVersion: targetVersion || null,
+          installations: await Promise.all(page.map(async document => {
             const record = document.data();
             const lastSeenAt = timestampMillis(record.lastSeenAt);
             return {
@@ -243,8 +247,11 @@ function deviceManagementService(db, {
               capabilities: record.capabilities,
               lastSeenAt: lastSeenAt === null ? null : new Date(lastSeenAt).toISOString(),
               status: classifyDevice({ version: record.appVersion, lastSeenAt }, { targetVersion, now: instant }),
+              // Server grant for item discount, kept apart from the version the device reports.
+              itemDiscount: await discountCapability.decide({ businessId, generation: workspaceGeneration,
+                operationAllowed: true, version: record.appVersion, capabilities: record.capabilities }),
             };
-          }),
+          })),
         };
       }
       default:

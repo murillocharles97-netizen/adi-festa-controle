@@ -1,36 +1,52 @@
 (() => {
   "use strict";
 
+  // Página "Dispositivos e versões" (Desenvolvedor). Acesso exclusivo do master da plataforma:
+  // o menu, a rota, cada consulta e cada gravação passam por canAdmin() aqui e pelo
+  // authorizeAdmin() de manageDeviceVersions no servidor.
   const PAGE_SIZE = 25;
   const VERSION = /^\d{3}(?:\.(?:0|[1-9]\d{0,5})){0,2}$/;
-  const statuses = {
-    updated: "Atualizadas", outdated: "Desatualizadas", unknown: "Desconhecidas", inactive: "Inativas",
+  const classes = {
+    updated: { label: "Atualizada", plural: "Atualizadas" },
+    outdated: { label: "Desatualizada", plural: "Desatualizadas" },
+    unknown: { label: "Desconhecida", plural: "Desconhecidas" },
+    inactive: { label: "Inativa", plural: "Inativas" },
   };
-  const deviceTypes = { mobile: "Celular", tablet: "Tablet", desktop: "Computador", unknown: "Tipo desconhecido" };
+  const deviceTypes = {
+    mobile: ["smartphone", "Celular"], tablet: ["tablet", "Tablet"],
+    desktop: ["monitor", "Computador"], unknown: ["circle-help", "Tipo desconhecido"],
+  };
   const updateStates = {
     current: "Em dia", available: "Disponível", preparing: "Em preparação", reload_ready: "Pronta para recarregar",
     waiting: "Aguardando", deferred: "Adiada", required: "Obrigatória", updating: "Em andamento", unknown: "Desconhecida",
+  };
+  const grants = {
+    enabled: ["ok", "Liberado"],
+    server_scope_required: ["off", "Empresa não liberada"],
+    outside_selected_scope: ["off", "Fora do escopo da política"],
+    feature_disabled: ["off", "Pausado pela política"],
+    company_unverified: ["warn", "Empresa não verificada"],
+    compatibility_unconfirmed: ["warn", "Compatibilidade pendente"],
+    update_required: ["warn", "Exige atualização"],
+    permission_denied: ["off", "Sem permissão"],
+    policy_unavailable: ["warn", "Política indisponível"],
   };
   const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
   const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[char]);
-  const select = (state, query) => state.dialog.querySelector(query);
+  const icon = name => `<i data-lucide="${name}" aria-hidden="true"></i>`;
+  const select = (state, query) => state.root.querySelector(query);
   const storagePage = () => ({ rows: [], loaded: false, cursor: null, busy: false });
   const canAdmin = () => window.DeviceManagement?.canAdmin?.() === true;
+  const paintIcons = () => window.lucide?.createIcons?.();
   let active;
 
-  function close(state, restoreFocus = true) {
-    if (active !== state) return;
-    active = null;
-    state.dialog.parentElement?.remove();
-    if (restoreFocus && state.trigger?.isConnected) state.trigger.focus();
-  }
-
   function current(state) {
-    if (active !== state || !state.dialog.isConnected) return false;
+    if (active !== state || !state.root.isConnected) return false;
     if (canAdmin() && state.uid === window.FirebaseSession?.user?.uid) return true;
-    close(state, false);
+    active = null;
+    state.root.outerHTML = deniedMarkup();
     return false;
   }
 
@@ -43,14 +59,10 @@
 
   function explain(error, fallback) {
     const code = String(error?.code || error?.message || "").split("/").pop();
-    if (code === "aborted") return "Os dados mudaram em outra sessão. Atualize o painel e confira antes de tentar novamente.";
+    if (code === "aborted") return "Os dados mudaram em outra sessão. Atualize a página e confira antes de tentar novamente.";
     if (["permission-denied", "unauthenticated"].includes(code)) return "Sua sessão não tem acesso à administração da plataforma.";
     if (code === "invalid-argument") return "Confira os campos e os escopos da política.";
     return fallback;
-  }
-
-  function statusOf(row) {
-    return Object.hasOwn(statuses, row.status) ? row.status : "unknown";
   }
 
   function displayDate(value) {
@@ -62,6 +74,66 @@
     const date = new Date(value);
     return value && Number.isFinite(date.getTime())
       ? new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : "";
+  }
+
+  // A versão de referência vem da política. Sem ela não há como dizer se um aparelho está
+  // atualizado: o painel mostra "Sem referência" e nunca promove o aparelho a seguro.
+  function referenceVersion(state) {
+    if (state.installations.targetVersion !== undefined) return state.installations.targetVersion;
+    return state.policy ? state.policy.targetVersion || null : undefined;
+  }
+
+  function classOf(state, row) {
+    const status = Object.hasOwn(classes, row.status) ? row.status : "unknown";
+    if (status === "unknown" && referenceVersion(state) === null && VERSION.test(String(row.appVersion || "")) &&
+        Number.isFinite(new Date(row.lastSeenAt).getTime())) return "unreferenced";
+    return status;
+  }
+
+  function classLabel(key) {
+    return key === "unreferenced" ? "Sem referência" : classes[key].label;
+  }
+
+  function patchOverview(state) {
+    const build = window.AdiFestaBuild?.appVersion || "";
+    const updateState = window.PwaUpdate?.getState?.();
+    const pending = ["available", "reload_ready"].includes(updateState);
+    select(state, "[data-device-published]").textContent = build || "—";
+    // Only claim the version was checked against the publication when the update check says so.
+    select(state, "[data-device-published-note]").textContent = pending
+      ? "Há uma versão mais nova pronta neste aparelho. Atualize em Configurações."
+      : updateState === "current" ? "Versão em uso neste aparelho, conferida com a publicação."
+        : "Versão em uso neste aparelho.";
+    const reference = referenceVersion(state);
+    const mode = { optional: "opcional", automatic: "automática", required: "obrigatória" }[state.policy?.updateMode] || "";
+    select(state, "[data-device-reference]").innerHTML = reference === undefined ? "Carregando a política…"
+      : reference ? `Referência da política: <b>${esc(reference)}</b>${mode ? `, atualização ${mode}` : ""}.`
+        : "Sem versão de referência. Defina na aba Política para classificar os aparelhos.";
+    const enforced = select(state, "[data-device-enforcement]");
+    enforced.hidden = state.policiesEnabled === undefined;
+    enforced.dataset.tone = state.policiesEnabled ? "on" : "off";
+    enforced.innerHTML = state.policiesEnabled
+      ? `${icon("shield-check")} Políticas aplicadas aos aparelhos`
+      : `${icon("eye")} Políticas só em observação: nenhum aparelho é obrigado a atualizar`;
+
+    const page = state.installations, total = page.rows.length;
+    const counts = { updated: 0, outdated: 0, unknown: 0, inactive: 0 };
+    for (const row of page.rows) {
+      const key = classOf(state, row);
+      counts[key === "unreferenced" ? "unknown" : key]++;
+    }
+    const bar = select(state, "[data-device-bar]");
+    bar.innerHTML = total ? Object.keys(classes).filter(key => counts[key])
+      .map(key => `<span data-status="${key}" style="flex-grow:${counts[key]}"></span>`).join("") : "";
+    bar.setAttribute("aria-label", total
+      ? Object.keys(classes).map(key => `${counts[key]} ${classes[key].plural.toLowerCase()}`).join(", ")
+      : "Sem instalações carregadas");
+    for (const key of Object.keys(classes))
+      select(state, `[data-device-count="${key}"]`).textContent = page.loaded ? counts[key] : "—";
+    const company = state.companies.rows.find(row => row.businessId === state.companyId);
+    select(state, "[data-device-coverage-note]").textContent = !state.companyId ? "Selecione uma empresa para ver as instalações."
+      : !page.loaded ? "Carregando instalações…"
+        : `${total} ${total === 1 ? "instalação observada" : "instalações observadas"} em ${company?.name || state.companyId}${page.cursor ? ", cobertura parcial" : ""}. Aparelhos sem registro não aparecem.`;
   }
 
   function patchCompanies(state) {
@@ -76,7 +148,7 @@
       field.value = value;
       field.disabled = !rows.length || (key === "scope-company" && state.saving);
     }
-    for (const button of state.dialog.querySelectorAll("[data-device-more-companies]")) {
+    for (const button of state.root.querySelectorAll("[data-device-more-companies]")) {
       button.hidden = !page.cursor && page.loaded;
       button.disabled = page.busy || (button.closest("form") && state.saving);
       button.textContent = page.busy ? "Carregando…" : page.loaded ? "Mais empresas" : "Carregar empresas";
@@ -95,6 +167,7 @@
     patchCompanies(state);
     const feedback = select(state, "[data-device-companies-feedback]");
     feedback.textContent = "";
+    let preselect = "";
     try {
       const result = await request(state, "companies", { limit: PAGE_SIZE, ...(page.cursor && { cursor: page.cursor }) });
       if (!current(state)) return;
@@ -102,51 +175,61 @@
       page.cursor = result.nextCursor || null;
       page.loaded = true;
       feedback.textContent = page.rows.length ? "" : "Nenhuma empresa disponível.";
+      const own = window.BusinessContext?.get?.()?.business?.id;
+      if (!state.companyId && page.rows.some(row => row.businessId === own)) preselect = own;
     } catch (error) {
       if (current(state)) feedback.textContent = explain(error, "Não foi possível consultar as empresas. Tente novamente.");
     } finally {
       page.busy = false;
-      if (current(state)) patchCompanies(state);
+      if (current(state)) {
+        patchCompanies(state);
+        if (preselect) selectCompany(state, preselect);
+      }
     }
   }
 
+  function grantMarkup(row) {
+    const decision = row.itemDiscount;
+    const [tone, label] = decision && Object.hasOwn(grants, decision.reason) ? grants[decision.reason] : ["off", "Não informada"];
+    const allowed = decision?.allowed === true;
+    return `<span class="device-admin-chip" data-tone="${allowed ? "ok" : tone}">${icon(allowed ? "badge-check" : "circle-slash")}${label}</span>`;
+  }
+
+  function rowMarkup(state, row) {
+    const key = classOf(state, row), identifier = String(row.installationId || "").slice(-8);
+    const [deviceIcon, deviceName] = Object.hasOwn(deviceTypes, row.deviceType) ? deviceTypes[row.deviceType] : deviceTypes.unknown;
+    const updateState = Object.hasOwn(updateStates, row.updateState) ? updateStates[row.updateState] : updateStates.unknown;
+    const support = row.capabilities?.item_discount;
+    return `<li class="device-admin-row" data-device-row data-status="${key}">
+      <div class="device-admin-device"><span class="device-admin-device-icon">${icon(deviceIcon)}</span>
+        <span><strong>${deviceName}</strong><small>${identifier ? `Instalação …${esc(identifier)}` : "Identificador desconhecido"}</small></span></div>
+      <dl class="device-admin-facts">
+        <div><dt>Versão em execução</dt><dd><b class="device-admin-version">${esc(row.appVersion || "Não informada")}</b>
+          <span class="device-admin-status" data-status="${key}">${classLabel(key)}</span></dd></div>
+        <div><dt>Situação da atualização</dt><dd>${updateState}</dd></div>
+        <div><dt>Último acesso</dt><dd>${displayDate(row.lastSeenAt)}</dd></div>
+        <div class="device-admin-fact-discount"><dt>Desconto por produto</dt><dd>
+          <span class="device-admin-pair"><small>Versão</small>${support === true ? "Suporta" : support === false ? "Sem suporte" : "Não informado"}</span>
+          <span class="device-admin-pair"><small>Autorização</small>${grantMarkup(row)}</span></dd></div>
+      </dl></li>`;
+  }
+
   function patchInstallations(state) {
-    const page = state.installations, coverage = select(state, "[data-device-coverage]");
+    const page = state.installations;
     const button = select(state, "[data-device-more-installations]");
     button.hidden = !state.companyId || (page.loaded && !page.cursor);
     button.disabled = page.busy;
     button.textContent = page.busy ? "Carregando…" : page.loaded ? "Mais instalações" : "Carregar instalações";
-    coverage.hidden = !page.loaded;
     const list = select(state, "[data-device-list]");
     list.setAttribute("aria-busy", String(page.busy));
+    patchOverview(state);
     if (!page.loaded) {
-      list.textContent = state.companyId ? "" : "Selecione uma empresa para consultar suas instalações.";
-      return;
+      list.innerHTML = `<div class="device-admin-empty">${icon(state.companyId ? "loader-circle" : "building-2")}<p>${state.companyId ? "Carregando instalações…" : "Selecione uma empresa para consultar suas instalações."}</p></div>`;
+    } else {
+      list.innerHTML = page.rows.length ? `<ul>${page.rows.map(row => rowMarkup(state, row)).join("")}</ul>`
+        : `<div class="device-admin-empty">${icon("smartphone")}<p>Nenhuma instalação registrada nesta empresa. Os aparelhos aparecem aqui depois de abrir a versão 242.17 ou mais nova.</p></div>`;
     }
-    const counts = { updated: 0, outdated: 0, unknown: 0, inactive: 0 };
-    for (const row of page.rows) counts[statusOf(row)]++;
-    const summary = `${page.rows.length} ${page.rows.length === 1 ? "instalação observada" : "instalações observadas"}`;
-    coverage.innerHTML = `<p><strong>${summary}</strong>${page.cursor ? ' <span class="device-admin-partial">Cobertura parcial</span>' : ""}</p>
-      <dl class="device-admin-metrics">${Object.entries(statuses).map(([key, label]) =>
-        `<div><dt>${label}</dt><dd>${counts[key]}</dd></div>`).join("")}</dl>
-      <p class="device-admin-muted">A contagem inclui os sinais recebidos. Aparelhos sem registro não entram na lista.</p>`;
-    list.innerHTML = page.rows.length ? `<ul>${page.rows.map(row => {
-      const status = statusOf(row), identifier = String(row.installationId || "").slice(-8);
-      const version = row.appVersion || "Desconhecida";
-      const deviceType = Object.hasOwn(deviceTypes, row.deviceType) ? deviceTypes[row.deviceType] : deviceTypes.unknown;
-      const updateState = Object.hasOwn(updateStates, row.updateState) ? updateStates[row.updateState] : updateStates.unknown;
-      const features = row.capabilities || {};
-      const flag = value => value === true ? "Sim" : value === false ? "Não" : "Desconhecido";
-      return `<li><div class="device-admin-record-title"><strong>${deviceType}</strong>
-        <span class="device-admin-device-state" data-status="${status}">${{
-          updated: "Atualizada", outdated: "Desatualizada", unknown: "Desconhecida", inactive: "Inativa",
-        }[status]}</span></div>
-        <span class="device-admin-muted">${identifier ? `Instalação …${esc(identifier)}` : "Identificador desconhecido"}</span>
-        <dl class="device-admin-record-meta"><div><dt>Versão</dt><dd>${esc(version)}</dd></div>
-          <div><dt>Situação da atualização</dt><dd>${updateState}</dd></div>
-          <div><dt>Último sinal</dt><dd>${displayDate(row.lastSeenAt)}</dd></div>
-          <div><dt>Desconto por produto</dt><dd>${flag(features.item_discount)}</dd></div></dl></li>`;
-    }).join("")}</ul>` : "Nenhuma instalação registrada nesta empresa.";
+    paintIcons();
   }
 
   async function loadInstallations(state) {
@@ -169,6 +252,7 @@
         return;
       }
       page.generation = result.workspaceGeneration;
+      if (Object.hasOwn(result, "targetVersion")) page.targetVersion = result.targetVersion || null;
       page.rows = mergeRows(page.rows, result.installations, row => JSON.stringify([row.installationId, row.uid]));
       page.cursor = result.nextCursor || null;
       page.loaded = true;
@@ -184,6 +268,7 @@
   function selectCompany(state, businessId) {
     state.companyId = businessId;
     state.installations = storagePage();
+    select(state, "[data-device-company]").value = businessId;
     select(state, "[data-device-list-feedback]").textContent = "";
     patchInstallations(state);
     if (businessId) void loadInstallations(state);
@@ -204,10 +289,10 @@
       const listed = state.companies.rows.find(row => row.businessId === id);
       const changed = listed && (!listed.active || listed.workspaceGeneration !== Number(generation));
       const name = listed?.name || id;
-      return `<li><span><strong>${esc(name)}</strong> <span class="device-admin-muted">Geração ${esc(generation)}</span>
+      return `<li><span><strong>${esc(name)}</strong> <small>Geração ${esc(generation)}</small>
         ${changed ? '<small class="device-admin-partial">Escopo não vigente</small>' : ""}</span>
-        <button type="button" class="device-admin-button" data-device-remove-scope="${esc(scope)}" aria-label="Remover ${esc(name)} da geração ${esc(generation)}"${state.saving ? " disabled" : ""}>Remover</button></li>`;
-    }).join("") : "<li>Nenhum escopo selecionado.</li>";
+        <button type="button" class="btn btn-light" data-device-remove-scope="${esc(scope)}" aria-label="Remover ${esc(name)} da geração ${esc(generation)}"${state.saving ? " disabled" : ""}>Remover</button></li>`;
+    }).join("") : '<li class="device-admin-scope-empty">Nenhum escopo selecionado.</li>';
   }
 
   function fillPolicy(state, result) {
@@ -216,6 +301,8 @@
     const { policy, revision } = result;
     const form = select(state, "form"), operation = policy.operations?.item_discount;
     state.revision = revision;
+    state.policy = policy;
+    if (typeof result.policiesEnabled === "boolean") state.policiesEnabled = result.policiesEnabled;
     state.originalDeadline = operation?.deadlineAt || null;
     state.scopes = new Set(policy.itemDiscount?.scopes || []);
     form.elements.targetVersion.value = policy.targetVersion || "";
@@ -226,6 +313,7 @@
     form.hidden = false;
     select(state, "[data-device-revision]").textContent = `Revisão ${revision}`;
     patchScopes(state);
+    patchInstallations(state);
   }
 
   async function loadPolicy(state) {
@@ -288,7 +376,7 @@
       const result = await request(state, "policy_save", { policy, expectedRevision: state.revision });
       if (!current(state)) return;
       fillPolicy(state, result);
-      feedback.textContent = "Política atualizada.";
+      feedback.textContent = "Política salva.";
       if (state.companyId) selectCompany(state, state.companyId);
     } catch (error) {
       if (current(state)) feedback.textContent = explain(error, "Não foi possível salvar a política. Suas alterações continuam no formulário.");
@@ -302,7 +390,7 @@
   }
 
   function showTab(state, name, focus = false) {
-    for (const tab of state.dialog.querySelectorAll("[data-device-tab]")) {
+    for (const tab of state.root.querySelectorAll("[data-device-tab]")) {
       const selected = tab.dataset.deviceTab === name;
       tab.tabIndex = selected ? 0 : -1;
       tab.setAttribute("aria-selected", String(selected));
@@ -312,81 +400,103 @@
     if (name === "policy" && state.revision === null) void loadPolicy(state);
   }
 
-  function open(trigger) {
-    if (!canAdmin()) return false;
-    const root = document.querySelector("#modal");
-    if (!root) return false;
-    if (active?.dialog.isConnected) {
-      active.dialog.focus();
-      return true;
-    }
-    root.innerHTML = `<div class="modal-bg viewport-modal"><section class="modal-box viewport-dialog device-admin-dialog"
-      role="dialog" aria-modal="true" aria-labelledby="device-admin-title" tabindex="-1">
-      <header class="device-admin-header"><h2 id="device-admin-title">Dispositivos e versões</h2>
-        <button type="button" class="device-admin-button device-admin-close" data-device-close aria-label="Fechar">×</button></header>
+  function deniedMarkup() {
+    return `<section class="panel empty-state device-admin-denied" data-device-admin-denied>${icon("shield-x")}<h2>Acesso restrito</h2>
+      <p>Somente o administrador master da plataforma VECONI acessa Dispositivos e versões.</p></section>`;
+  }
+
+  function render() {
+    if (!canAdmin()) return deniedMarkup();
+    const metric = key => `<div data-status="${key}"><dt>${classes[key].plural}</dt><dd data-device-count="${key}">—</dd></div>`;
+    return `<section class="device-admin" data-device-admin-page aria-labelledby="device-admin-title">
+      <header class="device-admin-head">
+        <span class="device-admin-head-icon">${icon("monitor-smartphone")}</span>
+        <div><h2 id="device-admin-title">Dispositivos e versões</h2>
+          <p>Versões em uso nas empresas e política de atualização da plataforma.</p></div>
+        <span class="device-admin-badge">${icon("shield-check")} Acesso master</span>
+      </header>
+      <section class="device-admin-overview" aria-label="Resumo das versões">
+        <div class="device-admin-release">
+          <span>Versão mais recente publicada</span>
+          <strong data-device-published>—</strong>
+          <p data-device-published-note></p>
+          <p class="device-admin-reference" data-device-reference></p>
+          <p class="device-admin-enforcement" data-device-enforcement hidden></p>
+        </div>
+        <div class="device-admin-distribution">
+          <div class="device-admin-bar" data-device-bar role="img"></div>
+          <dl class="device-admin-metrics">${Object.keys(classes).map(metric).join("")}</dl>
+          <p class="device-admin-note" data-device-coverage-note></p>
+        </div>
+      </section>
       <div class="device-admin-tabs" role="tablist" aria-label="Administração de dispositivos">
         <button type="button" role="tab" id="device-admin-tab-installations" data-device-tab="installations"
-          aria-selected="true" aria-controls="device-admin-installations">Instalações</button>
+          aria-selected="true" aria-controls="device-admin-installations">${icon("list")} Instalações</button>
         <button type="button" role="tab" id="device-admin-tab-policy" data-device-tab="policy"
-          aria-selected="false" aria-controls="device-admin-policy" tabindex="-1">Política</button>
+          aria-selected="false" aria-controls="device-admin-policy" tabindex="-1">${icon("sliders-horizontal")} Política</button>
       </div>
-      <div class="viewport-scroll device-admin-body">
-        <section id="device-admin-installations" data-device-panel="installations" role="tabpanel" aria-labelledby="device-admin-tab-installations">
-          <div class="device-admin-picker"><label>Empresa<select data-device-company disabled><option value="">Selecione uma empresa</option></select></label>
-            <button type="button" class="device-admin-button" data-device-more-companies>Carregar empresas</button></div>
-          <p class="device-admin-feedback" data-device-companies-feedback role="status"></p>
-          <div class="device-admin-coverage" data-device-coverage hidden></div>
-          <div class="device-admin-records" data-device-list></div>
-          <p class="device-admin-feedback" data-device-list-feedback role="status"></p>
-          <button type="button" class="device-admin-button" data-device-more-installations hidden>Mais instalações</button>
-        </section>
-        <section id="device-admin-policy" data-device-panel="policy" role="tabpanel" aria-labelledby="device-admin-tab-policy" hidden>
-          <div class="device-admin-policy-head"><span class="device-admin-muted" data-device-revision></span>
-            <button type="button" class="device-admin-button" data-device-reload-policy>Atualizar política</button></div>
-          <form hidden>
-            <fieldset class="device-admin-form-fields">
+      <section class="device-admin-panel" id="device-admin-installations" data-device-panel="installations" role="tabpanel" aria-labelledby="device-admin-tab-installations">
+        <div class="device-admin-filter">
+          <label class="device-admin-select">${icon("building-2")}<select data-device-company aria-label="Empresa" disabled><option value="">Selecione uma empresa</option></select></label>
+          <button type="button" class="btn btn-light" data-device-more-companies>Carregar empresas</button>
+          <button type="button" class="btn btn-light" data-device-refresh aria-label="Atualizar instalações">${icon("refresh-cw")}<span>Atualizar</span></button>
+        </div>
+        <p class="device-admin-feedback" data-device-companies-feedback role="status"></p>
+        <div class="device-admin-records" data-device-list></div>
+        <p class="device-admin-feedback" data-device-list-feedback role="status"></p>
+        <button type="button" class="btn btn-light device-admin-more" data-device-more-installations hidden>Mais instalações</button>
+      </section>
+      <section class="device-admin-panel" id="device-admin-policy" data-device-panel="policy" role="tabpanel" aria-labelledby="device-admin-tab-policy" hidden>
+        <div class="device-admin-policy-head"><div><h3>Política de atualização</h3>
+          <p>Vale para todas as empresas. Cada gravação cria uma nova revisão.</p></div>
+          <span class="device-admin-revision" data-device-revision></span>
+          <button type="button" class="btn btn-light" data-device-reload-policy>${icon("refresh-cw")} Recarregar</button></div>
+        <form hidden>
+          <fieldset class="device-admin-form-fields">
+            <div class="device-admin-fields">
+              <label>Versão de destino<input name="targetVersion" maxlength="17" placeholder="242.17" autocomplete="off" inputmode="decimal"></label>
+              <label>Atualização<select name="updateMode"><option value="optional">Opcional</option>
+                <option value="automatic">Automática</option><option value="required">Obrigatória</option></select></label>
+            </div>
+            <fieldset class="device-admin-group"><legend>Desconto por produto</legend>
               <div class="device-admin-fields">
-                <label>Versão de destino<input name="targetVersion" maxlength="17" placeholder="242.17" autocomplete="off"></label>
-                <label>Atualização<select name="updateMode"><option value="optional">Opcional</option>
-                  <option value="automatic">Automática</option><option value="required">Obrigatória</option></select></label>
+                <label>Versão mínima<input name="minVersion" maxlength="17" placeholder="242.17" autocomplete="off" inputmode="decimal"></label>
+                <label>Prazo (horário local)<input type="datetime-local" name="deadlineAt"></label>
               </div>
-              <fieldset class="device-admin-group"><legend>Desconto por produto</legend>
-                <div class="device-admin-fields">
-                  <label>Versão mínima<input name="minVersion" maxlength="17" placeholder="242.17" autocomplete="off"></label>
-                  <label>Prazo (horário local)<input type="datetime-local" name="deadlineAt"></label>
-                </div>
-                <label>Liberação<select name="itemDiscountMode">
-                  <option value="inherit">Herdar liberação atual</option><option value="disabled">Pausar</option>
-                  <option value="pilot">Piloto por empresa</option><option value="selected">Empresas selecionadas</option>
-                  <option value="compatible">Empresas com compatibilidade confirmada</option><option value="general">Liberação geral com verificação de compatibilidade</option>
-                </select></label>
-                <div class="device-admin-scopes" data-device-scopes hidden>
-                  <div class="device-admin-picker"><label>Empresa e geração<select data-device-scope-company disabled></select></label>
-                    <button type="button" class="device-admin-button" data-device-add-scope disabled>Adicionar</button></div>
-                  <button type="button" class="device-admin-button" data-device-more-companies>Carregar empresas</button>
-                  <p class="device-admin-feedback" data-device-scopes-feedback role="status"></p>
-                  <ul data-device-scope-list></ul>
-                </div>
-              </fieldset>
-              <div class="device-admin-save"><button type="submit" class="device-admin-button device-admin-primary" data-device-save>Salvar política</button></div>
+              <label>Liberação<select name="itemDiscountMode">
+                <option value="inherit">Herdar liberação atual</option><option value="disabled">Pausar</option>
+                <option value="pilot">Piloto por empresa</option><option value="selected">Empresas selecionadas</option>
+                <option value="compatible">Empresas com compatibilidade confirmada</option><option value="general">Liberação geral com verificação de compatibilidade</option>
+              </select></label>
+              <div class="device-admin-scopes" data-device-scopes hidden>
+                <div class="device-admin-filter"><label class="device-admin-select">${icon("building-2")}<select data-device-scope-company aria-label="Empresa e geração" disabled></select></label>
+                  <button type="button" class="btn btn-light" data-device-add-scope disabled>Adicionar</button>
+                  <button type="button" class="btn btn-light" data-device-more-companies>Carregar empresas</button></div>
+                <p class="device-admin-feedback" data-device-scopes-feedback role="status"></p>
+                <ul class="device-admin-scope-list" data-device-scope-list></ul>
+              </div>
             </fieldset>
-          </form>
-          <p class="device-admin-feedback" data-device-policy-feedback role="status"></p>
-        </section>
-      </div>
-    </section></div>`;
-    const dialog = root.querySelector(".device-admin-dialog");
+            <div class="device-admin-save"><button type="submit" class="btn btn-primary" data-device-save>${icon("save")} Salvar política</button></div>
+          </fieldset>
+        </form>
+        <p class="device-admin-feedback" data-device-policy-feedback role="status"></p>
+      </section>
+    </section>`;
+  }
+
+  function bind(root = document.querySelector("[data-device-admin-page]")) {
+    if (!root || !canAdmin()) return false;
     const state = active = {
-      dialog, trigger: trigger?.currentTarget || trigger || document.activeElement,
-      uid: window.FirebaseSession?.user?.uid, companyId: "", companies: storagePage(),
-      installations: storagePage(), scopes: new Set(), revision: null, policyBusy: false, saving: false,
+      root, uid: window.FirebaseSession?.user?.uid, companyId: "", companies: storagePage(),
+      installations: storagePage(), scopes: new Set(), revision: null, policy: null,
+      policiesEnabled: undefined, policyBusy: false, saving: false,
     };
-    select(state, "[data-device-close]").onclick = () => close(state);
     select(state, "[data-device-company]").onchange = event => selectCompany(state, event.target.value);
     select(state, "[data-device-scope-company]").onchange = () => patchScopes(state);
     select(state, "[name=itemDiscountMode]").onchange = () => patchScopes(state);
     select(state, "[data-device-more-installations]").onclick = () => void loadInstallations(state);
-    for (const button of dialog.querySelectorAll("[data-device-more-companies]")) button.onclick = () => void loadCompanies(state);
+    select(state, "[data-device-refresh]").onclick = () => { if (state.companyId) selectCompany(state, state.companyId); };
+    for (const button of root.querySelectorAll("[data-device-more-companies]")) button.onclick = () => void loadCompanies(state);
     select(state, "[data-device-reload-policy]").onclick = () => void loadPolicy(state);
     select(state, "[data-device-add-scope]").onclick = () => {
       const picker = select(state, "[data-device-scope-company]");
@@ -409,47 +519,41 @@
       event.preventDefault();
       void savePolicy(state);
     };
-    dialog.onclick = event => {
+    root.onclick = event => {
       const tab = event.target.closest("[data-device-tab]");
       if (tab) showTab(state, tab.dataset.deviceTab);
     };
-    dialog.onkeydown = event => {
-      if (event.target.matches("[data-device-tab]") && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
-        event.preventDefault();
-        const name = event.key === "Home" ? "installations" : event.key === "End" ? "policy"
-          : event.target.dataset.deviceTab === "policy" ? "installations" : "policy";
-        showTab(state, name, true);
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const controls = [...dialog.querySelectorAll("button,input,select")].filter(node =>
-        node.tabIndex >= 0 && !node.matches(":disabled") && !node.closest("[hidden]") && node.getClientRects().length,
-      );
-      const edge = event.shiftKey ? controls[0] : controls.at(-1);
-      if (document.activeElement === dialog || document.activeElement === edge) {
-        event.preventDefault();
-        (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
-      }
+    root.onkeydown = event => {
+      if (!event.target.matches("[data-device-tab]") || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const name = event.key === "Home" ? "installations" : event.key === "End" ? "policy"
+        : event.target.dataset.deviceTab === "policy" ? "installations" : "policy";
+      showTab(state, name, true);
     };
-    window.Modais?.layout?.(dialog);
-    dialog.focus();
     patchInstallations(state);
+    void loadPolicy(state);
     void loadCompanies(state);
     return true;
   }
 
-  document.addEventListener("keydown", event => {
-    if (!active?.dialog.isConnected) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close(active);
-    } else if (event.key === "Tab" && !active.dialog.contains(document.activeElement)) {
-      event.preventDefault();
-      select(active, "[data-device-close]").focus();
-    }
-  }, true);
-  addEventListener("firebase-session-cleared", () => { if (active) close(active, false); });
-  addEventListener("business-context-changed", () => { if (active) current(active); });
-  window.DeviceManagementAdmin = Object.freeze({ open });
+  // Compatibilidade com chamadas antigas: o painel agora é uma página.
+  function open() {
+    if (!canAdmin()) return false;
+    window.Router?.ir?.("dispositivos");
+    return true;
+  }
+
+  function syncNavigation() {
+    const allowed = canAdmin();
+    document.querySelectorAll('[data-route="dispositivos"]').forEach(link => {
+      link.hidden = !allowed;
+      link.setAttribute("aria-hidden", String(!allowed));
+    });
+  }
+
+  addEventListener("firebase-session-cleared", () => { active = null; syncNavigation(); });
+  addEventListener("business-context-changed", () => { syncNavigation(); if (active) current(active); });
+  addEventListener("firebase-auth-ready", syncNavigation);
+  addEventListener("veconi-pwa-update-state", () => { if (active && current(active)) patchOverview(active); });
+  window.DeviceManagementAdmin = Object.freeze({ render, bind, open, syncNavigation, canAccess: canAdmin });
 })();

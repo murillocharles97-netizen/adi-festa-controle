@@ -2,7 +2,7 @@ window.Router = (() => {
   const routes = new Set([
     'inicio', 'vender', 'clientes', 'renovacoes', 'crm', 'cobrancas',
     'produtos', 'consignados', 'equipe', 'campanhas', 'financeiro',
-    'catalogo', 'pedidos', 'historico', 'relatorios', 'configuracoes', 'planos', 'cupons',
+    'catalogo', 'pedidos', 'historico', 'relatorios', 'configuracoes', 'planos', 'cupons', 'dispositivos',
   ]);
   let lastHash, lastRoute;
   const normalize = route => route === 'fiados' ? 'clientes' : route === 'visitas' ? 'catalogo' : route;

@@ -253,7 +253,9 @@
     document.querySelectorAll("[data-mobile-business-initials]").forEach((item) => (item.textContent = initials));
     document.querySelectorAll("[data-mobile-plan]").forEach((item) => (item.textContent = planName()));
     const internal = context.access?.internal === true || subscriptionInternal(context.subscription);
-    document.querySelectorAll("[data-mobile-developer]").forEach((item) => (item.hidden = !internal));
+    // The Developer section belongs to the platform master only, never to every member of an internal plan.
+    const master = window.DeviceManagement?.canAdmin?.() === true;
+    document.querySelectorAll("[data-mobile-developer]").forEach((item) => (item.hidden = !master));
     document.querySelectorAll("[data-mobile-coupons]").forEach((item) => (item.hidden = !internal));
   }
 

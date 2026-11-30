@@ -87,6 +87,8 @@
     }
   }
   const canRoute = (route) => {
+    // Exclusive to the VECONI platform master (not every subscriber owner); the server repeats the check.
+    if (route === "dispositivos") return window.DeviceManagement?.canAdmin?.() === true;
     if (route === "consignados") return current().role === "owner" && has("settings.manage");
     if (['relatorios','crm','campanhas'].includes(route) && !has('performance.history')) return false;
     if (route === 'historico') return has('sales.create') || (has('sales.viewAll') && has('performance.history'));
@@ -136,7 +138,8 @@
   }
   function syncNavigation() {
     if(!window.document?.documentElement)return;
-    document.querySelectorAll("[data-route],[data-mobile-route]").forEach((node) => {
+    // main#app also carries data-route; hiding it would blank the "no access" notice of a denied route.
+    document.querySelectorAll("[data-route]:not(#app),[data-mobile-route]").forEach((node) => {
       const route = node.dataset.route || node.dataset.mobileRoute || "", allowed = canRoute(route);
       node.hidden = !allowed;
       node.setAttribute("aria-hidden", String(!allowed));

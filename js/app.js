@@ -479,6 +479,9 @@
   function cupons() {
     return window.CouponsAdmin?.render?.() || vazio("Área administrativa indisponível");
   }
+  function dispositivos() {
+    return window.DeviceManagementAdmin?.render?.() || vazio("Área administrativa indisponível");
+  }
   const inicioCompleto = () =>
     window.MobileHome?.isMobile()
       ? MobileHome.render()
@@ -503,6 +506,7 @@
       consignados: () => window.Consignments.shell(),
       planos,
       cupons,
+      dispositivos,
     },
     titles = {
       inicio: "Início",
@@ -524,6 +528,7 @@
       consignados: "Consignados",
       planos: "Planos e assinatura",
       cupons: "Cupons de desconto",
+      dispositivos: "Dispositivos e versões",
     };
   function formularioCliente(id) {
     return window.ClientesPage?.clientForm(id);
@@ -1284,6 +1289,8 @@
                   ? "Análises detalhadas do seu negócio."
                   : route === "configuracoes"
                     ? "Ajustes essenciais do seu negócio"
+                    : route === "dispositivos"
+                    ? "Área do desenvolvedor"
                     : route === "planos"
                       ? "Escolha o plano ideal para o seu negócio."
                       : new Date().toLocaleDateString("pt-BR", {
@@ -1358,6 +1365,7 @@
     if (route === "renovacoes" && !deniedRoute) window.RenovacoesUI?.bind?.();
     if (route === "planos") window.PlansUI.bind($("#app"));
     if (route === "cupons") window.CouponsAdmin?.bind?.();
+    if (route === "dispositivos") window.DeviceManagementAdmin?.bind?.();
     if (route === "configuracoes") window.DeviceManagement?.bindSettings?.();
     window.PlansUI?.syncNavigation?.();
     window.TeamAccess?.syncNavigation?.();

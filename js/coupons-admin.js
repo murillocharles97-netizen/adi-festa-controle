@@ -474,8 +474,9 @@
       (link) => (link.hidden = !context().internal),
     );
     $$("[data-mobile-developer]").forEach(
-      (section) => (section.hidden = !context().internal),
+      (section) => (section.hidden = window.DeviceManagement?.canAdmin?.() !== true),
     );
+    window.DeviceManagementAdmin?.syncNavigation?.();
   }
   addEventListener("business-context-changed", syncAccess);
   addEventListener("firebase-auth-ready", syncAccess);
