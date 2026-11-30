@@ -59,3 +59,14 @@ Base: V242.17 publicada (`e4b3e76`). Implementação local, sem publicação.
 - Conferido: lint, identidade de versão, contenção do pacote, service worker, testes de dispositivos
   (92/93; a falha restante espera o cache da V173 e já falhava na `e4b3e76`). Pacote público: 296 arquivos.
 - Ordem: Function `manageDeviceVersions` (deploy-env-guard) → frontend.
+
+## Publicação (2026-11-30)
+
+- Function: somente `manageDeviceVersions` (18:36 UTC, revisão `managedeviceversions-00002-loj`; a anterior era
+  `-00001-suz`), entre `deploy-env-guard prepare` e `verify` (fora do Git, em `qa-artifacts/v242171`). Ela passou a
+  ter os mesmos escopos da `commitOperationalSync` (mesma impressão digital do mapa de variáveis), para o painel
+  mostrar a decisão real do servidor. Dimensionamento igual; `VECONI_DEVICE_POLICIES_ENABLED` e
+  `VECONI_ITEM_DISCOUNT_TERMINAL_SCOPE` ausentes. Decisão com o escopo publicado: Adi Festa liberada, demais empresas
+  fora, maquininha fora. `commitOperationalSync` e `reportDeviceVersion` sem alteração. Chamada sem login: 401.
+- Rollback da Function: reimplantar o código de `e4b3e76` entre `prepare` e `verify`. Os campos novos são aditivos;
+  o painel 242.17 ignora e o 242.17.1 mostra "Não informada" sem eles.
