@@ -10,7 +10,13 @@
 
 ## Implantação futura
 
-1. Integrar os commits locais ao trabalho de atualizações conferindo `device-management-service.js` e `device-management-admin.js`, que também recebem alterações na frente de atualizações. Preparar versão, cache e referências dos arquivos no HTML e precache na branch de release.
+1. Esperar a conclusão da frente de atualizações. Na simulação por `git merge-tree` com a V242.18 em `ea92908`, somente `device-management-service.js` e `device-management-admin.js` conflitaram. Após aprovação das duas candidatas, partir da `origin/main` mais recente numa worktree de integração. Aplicar o commit desktop primeiro. Integrar a liberação central preservando, no serviço, a referência de versão publicada e a política de atualização do piloto. Preservar, na página, o painel e os controles de atualização da V242.18 e incorporar a ação de desconto por empresa. Reexecutar os testes das duas frentes. Reservar versão e cache somente na branch de release, com pins no HTML e no precache.
 2. Publicar as duas Functions com a chave central ainda ausente. Comparar o piloto e a decisão de uma empresa fora do piloto. Após aprovação, habilitar a infraestrutura nas duas Functions, verificando primeiro o gravador. A chave só disponibiliza o mecanismo, e uma empresa nova ainda precisa de confirmação explícita. Firestore Rules permanecem iguais.
 3. Publicar o frontend e conferir o desktop e a atualização do PWA. Confirmar separadamente as versões da frota em uso e obter autorização de ativação antes de liberar cada empresa. Validar a capacidade autenticada com permissão de vendas e um operador sem acesso ao Espaço.
 4. Para rollback visual, publicar uma nova versão com cache e referências novos. Para suspender autorizações centrais, pausar pelo painel e preservar o gravador compatível enquanto houver filas. Retirar a infraestrutura do gravador somente depois de comprovar que essas filas foram escoadas. Preservar recibos, dados e armazenamento local.
+
+## Validação antes da autorização
+
+- A sacolinha usa os mesmos modos de desconto no desktop e no mobile. O desktop mantém a edição manual de preço separada, com precisão de até quatro casas no campo e duas casas nos valores exibidos da venda.
+- O painel distingue versão de referência, versão desatualizada, ausência de comunicação por 30 dias ou mais, e informações insuficientes. O inventário observado não substitui a confirmação da frota.
+- A pausa tem efeito na próxima consulta de capacidade. Uma aba já aberta pode manter a autorização até sair e voltar a **Vender** ou reconectar. A pausa não é uma revogação instantânea de sessões ou filas. Se for necessário suspender a operação imediatamente numa empresa, combinar o fechamento das sacolinhas ativas e a conferência das filas antes de qualquer intervenção no gravador.

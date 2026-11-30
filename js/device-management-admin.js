@@ -10,7 +10,7 @@
     updated: { label: "Atualizada", plural: "Atualizadas" },
     outdated: { label: "Desatualizada", plural: "Desatualizadas" },
     unknown: { label: "Desconhecida", plural: "Desconhecidas" },
-    inactive: { label: "Inativa", plural: "Inativas" },
+    inactive: { label: "Sem comunicação recente", plural: "Sem comunicação recente" },
   };
   const deviceTypes = {
     mobile: ["smartphone", "Celular"], tablet: ["tablet", "Tablet"],
@@ -133,7 +133,7 @@
     const company = state.companies.rows.find(row => row.businessId === state.companyId);
     select(state, "[data-device-coverage-note]").textContent = !state.companyId ? "Selecione uma empresa para ver as instalações."
       : !page.loaded ? "Carregando instalações…"
-        : `${total} ${total === 1 ? "instalação observada" : "instalações observadas"} em ${company?.name || state.companyId}${page.cursor ? ", cobertura parcial" : ""}. Aparelhos sem registro não aparecem.`;
+        : `${total} ${total === 1 ? "instalação observada" : "instalações observadas"} em ${company?.name || state.companyId}${page.cursor ? ", cobertura parcial" : ""}. Sem comunicação recente: há 30 dias ou mais. Aparelhos sem registro não aparecem.`;
   }
 
   function patchCompanies(state) {

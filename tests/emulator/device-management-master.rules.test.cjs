@@ -94,3 +94,32 @@ test('separa a versão instalada da autorização do desconto e informa a refer�
   assert.equal(classified.targetVersion, '242.17');
   assert.ok(classified.installations.every(row => row.status === 'updated'));
 });
+
+test('somente a autoridade master padrão libera e pausa o desconto de outra empresa', async () => {
+  const subscriber = await account({ businessId: 'qa-loja-' + randomUUID() });
+  const employee = await account({ businessId: 'adi-festa', role: 'seller', owner: false });
+  const ownerRoleWithoutOwnership = await account({ businessId: 'adi-festa', role: 'owner', owner: false });
+  const flag = 'VECONI_ITEM_DISCOUNT_CENTRAL_ENABLED', previous = process.env[flag];
+  const params = {
+    businessId: subscriber.businessId, workspaceGeneration: 0, expectedRevision: 0,
+    transition: 'enable', compatibilityConfirmed: true,
+  };
+  const change = (uid, overrides = {}) => call(uid, 'item_discount_grant', { ...params, ...overrides });
+  try {
+    delete process.env[flag];
+    await assert.rejects(change(master), { code: 'failed-precondition' });
+    process.env[flag] = 'true';
+    await assert.rejects(service.admin({ data: { action: 'item_discount_grant', ...params } }), { code: 'unauthenticated' });
+    const otherAccounts = [subscriber.uid, employee.uid, ownerRoleWithoutOwnership.uid, 'qa-unrelated'];
+    for (const uid of otherAccounts) await assert.rejects(change(uid), { code: 'permission-denied' });
+    assert.deepEqual(await change(master), { status: 'enabled', revision: 1 });
+    const pause = { transition: 'pause', expectedRevision: 1 };
+    for (const uid of otherAccounts) await assert.rejects(change(uid, pause), { code: 'permission-denied' });
+    assert.deepEqual(await change(master, pause), { status: 'paused', revision: 2 });
+    const pilot = await call(master, 'installations', { businessId: 'adi-festa' });
+    assert.equal(pilot.itemDiscountCentralEnabled, false);
+    assert.ok(pilot.installations.every(row => row.itemDiscount.allowed === true));
+  } finally {
+    if (previous === undefined) delete process.env[flag]; else process.env[flag] = previous;
+  }
+});
