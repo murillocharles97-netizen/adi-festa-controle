@@ -16,6 +16,19 @@
 3. Observar cobertura e comparar com a relação operacional de aparelhos. Um aparelho fechado, offline ou anterior ao registro pode nunca aparecer. Um sistema antigo pode atualizar o próprio banco local antes de receber resposta do servidor. Conferir a versão executada em cada aparelho em uso ou retirá-lo da operação. Cobertura observada, heartbeat, leitura de versão ou bloqueio no servidor sozinhos não substituem essa conferência.
 4. Em janela de piloto, aprovar política e registrar o mínimo apenas para a capacidade comprovadamente incompatível. Testar venda em andamento, pagamento, rascunho, duas abas, reconexão e fila legítima de release anterior. A ampliação do desconto requer autorização própria depois da conferência, começando por escopos identificados. A maquininha permanece no procedimento separado.
 
+## Release preparada
+
+- Branch `claude/release-v24217-dispositivos`, base `origin/main` 94d9568 (V242.16.2 publicada). APP_VERSION e GET_VERSION 242.17, release 242, cache `veconi-v24217-dispositivos-v1`.
+- Pins `?v=24217-dispositivos`: build-info (index e catálogo), app, checkout, configuracoes-mobile, desktop-settings, pwa-update, terminal-payments, device-management, device-management-admin e seu CSS, além da cadeia de módulos auth.js e firebase-ui.js com sync.js. Os pins antigos desses arquivos saem do precache novo.
+- Verificações: lint, build, `npm test` sem falha nova em relação à base, `build:public`, `test:public-containment`, `sync-version-identity` e `release-version-check`. Emulator de dispositivos e upgrade simulado 242.16.2 → 242.17 com a identidade real: cache, fila, sessão, produto e tema preservados, e recarga offline.
+
+### Ordem de publicação (cada passo com autorização própria)
+
+1. Antes das Functions, ler (somente leitura) as variáveis da `commitOperationalSync` publicada. O escopo do piloto de desconto fica na configuração da Function, fora do repositório. O `firebase deploy` regrava as variáveis a partir dos arquivos `.env`. Fornecer no deploy o mesmo valor de `VECONI_ITEM_DISCOUNT_SCOPE` numa alteração temporária que nunca entra em commit. Manter `VECONI_DEVICE_POLICIES_ENABLED` e `VECONI_ITEM_DISCOUNT_TERMINAL_SCOPE` ausentes.
+2. `firebase deploy --only functions:reportDeviceVersion,functions:manageDeviceVersions,functions:commitOperationalSync --project adi-festa-controle`. Conferir depois que o escopo continua igual, restaurar o arquivo `.env` e confirmar que a empresa do piloto ainda recebe `itemDiscountCreationEnabled`.
+3. Rules e índices sem mudança.
+4. Frontend por fast-forward da `main`, depois da varredura do histórico público. Conferir `GET_VERSION` e `js/build-info.js` publicados.
+
 ## Rollback
 
 Desativar a chave de política restaura a negociação pelo escopo anterior e o modo opcional. Para suspender novas criações em uma empresa mantendo a compatibilidade das filas, usar a política de pausa no cliente compatível e manter leitores e gravador V1/V2 enquanto houver operações originais legítimas. Conferir os dispositivos antes de retirar o seu escopo do gravador. Um rollback visual deve usar versão, cache e pins novos, com leitor compatível. Preserve IndexedDB, filas, sessões, rascunhos e recibos.
