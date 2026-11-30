@@ -1,10 +1,9 @@
 'use strict';
 
 const assert=require('node:assert/strict');
-const {readFileSync}=require('node:fs');
 const {test}=require('node:test');
-const {runInNewContext}=require('node:vm');
 const {harness}=require('./helpers/owner-receipt-v219.cjs');
+const {harness:updateRuntime,tick}=require('./helpers/pwa-update-v24217.cjs');
 
 test('receipt shows the selected amount and keeps future installments separate',async()=>{
   const h=harness(),{w}=h;
@@ -31,36 +30,21 @@ test('receipt shows the selected amount and keeps future installments separate',
 });
 
 test('PWA first control is silent and replacing an existing worker requires durable flush',async()=>{
-  const calls=[];
-  const workers=new EventTarget(),registration=new EventTarget();
-  workers.controller=null;
-  workers.register=async()=>registration;
-  const window={
-    confirm:message=>{calls.push(message.startsWith('Há')?'offer':'reload-prompt');return true;},
-    alert:()=>assert.fail('unexpected disk error'),
-    DB:{flush:async()=>{calls.push('flush');}},
-    location:{reload:()=>calls.push('reload')},
-  };
-  runInNewContext(readFileSync('js/pwa-update.js','utf8'),{window,navigator:{serviceWorker:workers}});
-  await window.PwaUpdate.register();
-  const first=new EventTarget();
-  registration.installing=first;
-  registration.dispatchEvent(new Event('updatefound'));
-  first.state='installed';first.dispatchEvent(new Event('statechange'));
-  registration.active=workers.controller=first;
-  workers.dispatchEvent(new Event('controllerchange'));
+  const {api,worker,change,available,calls,registration,workers}=updateRuntime();
+  registration.active=workers.controller=null;
+  await api.register();
+  const first=worker('242.16.2');
+  available(first);
+  change(first);
   assert.deepEqual(calls,[]);
 
-  const replacement=new EventTarget();
-  replacement.postMessage=message=>calls.push(message);
-  registration.installing=replacement;
-  registration.dispatchEvent(new Event('updatefound'));
-  replacement.state='installed';replacement.dispatchEvent(new Event('statechange'));
-  await new Promise(setImmediate);
-  assert.deepEqual(calls,['offer','flush','SKIP_WAITING']);
-  workers.controller=replacement;
-  workers.dispatchEvent(new Event('controllerchange'));
-  workers.dispatchEvent(new Event('controllerchange'));
-  await new Promise(setImmediate);
-  assert.deepEqual(calls,['offer','flush','SKIP_WAITING','reload-prompt','flush','reload']);
+  const replacement=worker('242.17');
+  available(replacement);
+  await tick();
+  assert.deepEqual(calls,['GET_VERSION','offer','CHECK_UPDATE_WINDOW','flush','ACTIVATE_UPDATE']);
+  change(replacement);
+  change(replacement);
+  await tick();
+  assert.deepEqual(calls,['GET_VERSION','offer','CHECK_UPDATE_WINDOW','flush','ACTIVATE_UPDATE',
+    'reload-prompt','CHECK_UPDATE_WINDOW','flush','CHECK_UPDATE_WINDOW','reload']);
 });

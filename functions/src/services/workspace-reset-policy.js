@@ -38,7 +38,7 @@ function classifyCollection(name){
   if(EXCHANGE_EVIDENCE.has(name))throw new HttpsError('failed-precondition','Esta empresa possui trocas ou créditos preservados. A restauração simples está bloqueada; é necessário encerramento controlado.',{reason:'exchange-evidence-requires-controlled-reset',collection:name});
   if(BILLING_COLLECTIONS.has(name))return'preserve-billing';
   if(name==='members')return'preserve-owner-only';
-  if(name==='workspaceResetJobs')return'preserve-reset-metadata';
+  if(name==='workspaceResetJobs'||name==='deviceInstallations')return'preserve-reset-metadata';
   if(OPERATIONAL_COLLECTIONS.has(name))return'delete-operational';
   throw new HttpsError('failed-precondition','Foi encontrada uma coleção ainda não classificada. Nenhum reset pode iniciar.',{reason:'unclassified-collection',collection:name});
 }

@@ -3,7 +3,8 @@
 const SaleMoney=require('../shared/sale-money');
 
 function enabledFor(businessId,generation){
-  return Boolean(businessId)&&process.env.VECONI_ITEM_DISCOUNT_SCOPE===`${businessId}:${generation}`;
+  return Boolean(businessId) &&
+    (process.env.VECONI_ITEM_DISCOUNT_SCOPE?.split(',').some(entry=>entry.trim()===`${businessId}:${generation}`) ?? false);
 }
 
 function enabledForTerminal(businessId,generation){

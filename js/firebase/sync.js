@@ -7934,6 +7934,8 @@ async function readOnlineOrderSale(order,{flush=false}={}){
   applyCloudCollection('sales',[sale],{authoritative:true});return sale;
 }
 window.SyncFirebase = {
+  getInstallationId: deviceId,
+  updateSafetyBusy: () => Boolean(processingPromise || manualSyncPromise || automaticSyncPromise),
   getPermissionProtocol: () => verifiedProtocolSession===JSON.stringify([syncSessionGeneration,currentUser?.uid,activeBusinessId(),DB.getWorkspaceGeneration?.()??0])&&currentUser?.uid===auth.currentUser?.uid
     ? structuredClone(state.operationalProtocol||{status:'not_verified'}) : {status:'not_verified'},
   applyOnlineOrderResult: order => {

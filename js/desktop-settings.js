@@ -45,6 +45,7 @@
 
     return `<section class="desktop-settings settings" data-desktop-settings>
       <div class="desktop-settings-grid">
+        ${window.DeviceManagement ? card("smartphone", "Atualizações", "Versão e disponibilidade neste aparelho.", window.DeviceManagement.settingsMarkup()) : ""}
         ${internal ? card("ticket-percent", "Cupons de desconto", "Crie condições especiais para familiares, parceiros e campanhas promocionais.", `<dl><dt>Ativos</dt><dd>${Number(couponStats.active||0)}</dd><dt>Utilizações</dt><dd>${Number(couponStats.redemptions||0)}</dd><dt>Assinaturas com desconto</dt><dd>${Number(couponStats.activeSubscriptions||0)}</dd><dt>Desconto concedido</dt><dd>${Number(couponStats.discountGrantedTotal||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</dd></dl><button class="btn btn-primary" type="button" data-go="cupons">Gerenciar cupons</button>`, "internal-coupon-settings") : ""}
         ${card("palette", "Identidade visual", "Personalize sua marca e seus documentos.", '<button class="btn btn-light" type="button" data-desktop-branding>Configurar espaços</button>')}
         ${card("gem", "Plano e assinatura", "Gerencie seu plano e veja o que está incluso.", `<div class="desktop-settings-highlight"><span>${icon("gem")}</span><div><b>${esc(plan)}</b><small>${subscription.status === "active" ? "Conta ativa" : esc(subscription.status || "Status não informado")}</small></div></div><button class="btn btn-light" type="button" data-go="planos">Ver detalhes do plano</button>`)}

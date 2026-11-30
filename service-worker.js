@@ -67,28 +67,32 @@ function isRetiredStaticFile(url) {
 async function currentCacheMatch(request, options) {
   return (await caches.open(CACHE)).match(request, options);
 }
-let pinnedAssets;
-function isPinnedAsset(url) {
-  if (!url.searchParams.has('v')) return false;
-  pinnedAssets ??= new Set(ARQUIVOS.filter(file => file.includes('?v='))
-    .map(file => new URL(file, location.href).href));
-  return pinnedAssets.has(url.href);
-}
-async function fetchPinnedAsset(request) {
-  const cached = await currentCacheMatch(request).catch(() => null);
-  // Do not let an unresponsive network hide an exact precached script or stylesheet.
-  const controller = cached ? new AbortController() : null;
-  const timeout = controller ? setTimeout(() => controller.abort(), 2000) : null;
-  try {
-    const response = await fetch(request, {cache: 'no-store', signal: controller?.signal});
-    if (!response.ok) return cached || response;
-    await caches.open(CACHE).then(cache => cache.put(request, response.clone())).catch(() => {});
-    return controller?.signal.aborted ? cached : response;
-  } catch (_) {
-    return cached || Response.error();
-  } finally {
-    clearTimeout(timeout);
+let releaseAssets;
+function getReleaseAsset(url) {
+  if (!releaseAssets) {
+    releaseAssets = new Map();
+    for (const file of ARQUIVOS) {
+      const entry = new URL(file, location.href);
+      if (!/\.(?:js|css)$/.test(entry.pathname)) continue;
+      const asset = releaseAssets.get(entry.pathname) || {variants: new Set(), unversioned: ''};
+      asset.variants.add(entry.href);
+      if (!entry.search) asset.unversioned = entry.href;
+      releaseAssets.set(entry.pathname, asset);
+    }
   }
+  const asset = releaseAssets.get(url.pathname);
+  if (!asset) return null;
+  if (asset.variants.has(url.href)) return {cacheKey: url.href};
+  // Some legacy tags include a query on a resource declared only without one.
+  if (asset.unversioned && asset.variants.size === 1) return {cacheKey: asset.unversioned};
+  return {cacheKey: ''};
+}
+async function onlyWindow(source) {
+  if (!source?.id) return false;
+  const scope = self.registration.scope;
+  const matches = (await self.clients.matchAll({type: 'window', includeUncontrolled: true}))
+    .filter(client => client.url.startsWith(scope));
+  return matches.length === 1 && matches[0].id === source.id;
 }
 ARQUIVOS.push('./css/space-branding.css','./js/space-branding.js');
 ARQUIVOS.push('./css/consignments.css','./js/consignment-ui.js','./js/consignment-pdf.js');
@@ -99,8 +103,20 @@ self.addEventListener('install', event => event.waitUntil(
 // Only this release's cache is eligible for fallback. Old static caches cannot serve retired data.
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 self.addEventListener('message', event => {
-  if (event.data === 'SKIP_WAITING') self.skipWaiting();
   if (event.data === 'GET_VERSION') event.ports?.[0]?.postMessage({cache: CACHE, release: '242', appVersion: '242.16.2'});
+  // Older pages cannot prove they are safe to replace. Finish any sale/payment,
+  // save the draft, then close all VECONI windows so normal activation can run.
+  if (event.data === 'CHECK_UPDATE_WINDOW' && event.ports?.[0]) {
+    const port = event.ports[0];
+    event.waitUntil(onlyWindow(event.source).then(allowed => port.postMessage({allowed}), () => port.postMessage({allowed: false})));
+  }
+  if (event.data?.type === 'ACTIVATE_UPDATE' && event.data.cache === CACHE && event.ports?.[0]) {
+    const port = event.ports[0];
+    event.waitUntil(onlyWindow(event.source).then(async allowed => {
+      if (allowed) await self.skipWaiting();
+      port.postMessage({allowed});
+    }).catch(() => port.postMessage({allowed: false})));
+  }
 });
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
@@ -110,9 +126,18 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (event.request.method !== 'GET') return;
-  const pinnedAsset = ['script', 'style'].includes(event.request.destination) && isPinnedAsset(url);
-  if (pinnedAsset) {
-    event.respondWith(fetchPinnedAsset(event.request));
+  const asset = getReleaseAsset(url);
+  if (asset) {
+    event.respondWith(asset.cacheKey ? currentCacheMatch(asset.cacheKey).then(
+      cached => cached || Response.error(), () => Response.error()) : Promise.resolve(Response.error()));
+    return;
+  }
+  const shell = event.request.mode === 'navigate' && {
+    '/': './index.html',
+    '/index.html': './index.html',
+  }[url.pathname];
+  if (shell) {
+    event.respondWith(currentCacheMatch(shell).then(cached => cached || Response.error(), () => Response.error()));
     return;
   }
   const networkFirst = event.request.mode === 'navigate' || ['script', 'style'].includes(event.request.destination);
@@ -161,3 +186,4 @@ ARQUIVOS.push('./js/cobrancas.js?v=24214-perf');
 ARQUIVOS.push('./css/style.css?v=24215-perf','./js/client-filter-rules.js?v=24215-perf','./js/router.js?v=24215-perf','./js/runtime-diagnostics.js?v=24215-perf');
 ARQUIVOS.push("./js/sale-item-discount-ui.js","./css/sale-item-discount.css");
 ARQUIVOS.push('./css/sale-item-discount.css?v=242162-carrinho','./functions/src/shared/operational-privacy-policy.js?v=24216-desconto-item','./js/activity-center.js?v=24216-desconto-item','./js/app.js?v=24216-desconto-item','./js/build-info.js?v=242162-carrinho','./js/checkout-mobile.js?v=242162-carrinho','./js/checkout.js?v=242162-carrinho','./js/desktop-sales.js?v=242162-carrinho','./js/recibos.js?v=24216-desconto-item','./js/sale-item-discount-ui.js?v=242162-carrinho','./js/sale-money.js?v=24216-desconto-item','./js/terminal-payments.js?v=24216-desconto-item','./js/vendas.js?v=24216-desconto-item');
+ARQUIVOS.push('./js/device-management.js','./js/device-management-admin.js','./css/device-management-admin.css');

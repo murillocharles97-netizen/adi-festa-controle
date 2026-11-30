@@ -1358,6 +1358,7 @@
     if (route === "renovacoes" && !deniedRoute) window.RenovacoesUI?.bind?.();
     if (route === "planos") window.PlansUI.bind($("#app"));
     if (route === "cupons") window.CouponsAdmin?.bind?.();
+    if (route === "configuracoes") window.DeviceManagement?.bindSettings?.();
     window.PlansUI?.syncNavigation?.();
     window.TeamAccess?.syncNavigation?.();
     renderNewIcons();

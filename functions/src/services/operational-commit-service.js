@@ -14,6 +14,7 @@ const {operationalId}=require('../shared/operational-id');
 const Policy=require('../shared/permission-policy');
 const SaleMoney=require('../shared/sale-money');
 const ItemDiscountRollout=require('./item-discount-rollout');
+const {deviceDiscountCapability}=require('./device-discount-capability');
 const {validateFlexibleServices}=require('./flexible-service-validation');
 const INSTALLMENT_CREATION_ENABLED = true; // Compatible rollback pauses only new plans.
 const HISTORY_ACTIVATION_ENABLED = true; // Containment retains already activated accounts and receipts.
@@ -48,6 +49,7 @@ const sameValue=(a,b)=>canonical(a?.toDate?.().toISOString()??a)===canonical(b?.
 // The existing transaction arithmetic is buffered; these independent guards
 // validate every actual read/write before ANY Admin write is flushed.
 function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=undefined}={}){
+ const discountCapability=deviceDiscountCapability(db,{now:()=>Number(now())});
  const ref=(bid,col,id)=>db.doc(`businesses/${bid}/${col}/${id}`);
  async function context(tx,request,item,{readOnly=false}={}){
   const uid=request.auth?.uid;if(!uid)fail('Entre na sua conta.','unauthenticated');
@@ -144,7 +146,15 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
    const clean={};for(const id of ids){const v=typeof brands[id]==='string'?brands[id].trim().replace(/\s+/g,' '):'';if(!v||v.length>80)fail('Marca inválida (texto de até 80 caracteres).','invalid-argument');clean[id]=v;}
    return commit(request,{brandRecovery:{brands:clean}});
   }
-  if(request.data?.kind==='sync_protocol')return db.runTransaction(async tx=>{const d=request.data,c=await context(tx,request,{businessId:d.businessId,userId:request.auth?.uid,workspaceGeneration:d.workspaceGeneration??0},{readOnly:true});return{businessId:c.bid,workspaceGeneration:gen(c.business),protocolVersion:1,fiadoHistoryWriteVersion:1,fiadoReceiptRouteVersion:1,fiadoScopedReceiptVersion:1,fiadoReceiptProofVersion:RECEIPT_PROOF_VERSION,paymentRecoveryVersion:1,historyActivationEnabled:HISTORY_ACTIVATION_ENABLED,newInstallmentsEnabled:INSTALLMENT_CREATION_ENABLED,itemDiscountCreationEnabled:c.has('sales.create')&&c.access.canMutate&&ItemDiscountRollout.enabledFor(c.bid,gen(c.business))};});
+  if(request.data?.kind==='sync_protocol')return db.runTransaction(async tx=>{
+   const d=request.data,c=await context(tx,request,{businessId:d.businessId,userId:request.auth?.uid,workspaceGeneration:d.workspaceGeneration??0},{readOnly:true});
+   const feature=await discountCapability.decide({businessId:c.bid,generation:gen(c.business),
+    operationAllowed:c.has('sales.create')&&c.access.canMutate,version:d.appVersion,capabilities:d.deviceCapabilities});
+   return {businessId:c.bid,workspaceGeneration:gen(c.business),protocolVersion:1,fiadoHistoryWriteVersion:1,
+    fiadoReceiptRouteVersion:1,fiadoScopedReceiptVersion:1,fiadoReceiptProofVersion:RECEIPT_PROOF_VERSION,
+    paymentRecoveryVersion:1,historyActivationEnabled:HISTORY_ACTIVATION_ENABLED,newInstallmentsEnabled:INSTALLMENT_CREATION_ENABLED,
+    itemDiscountCreationEnabled:feature.allowed,itemDiscountAvailabilityReason:feature.reason};
+  });
   const item=JSON.parse(JSON.stringify(request.data?.item||{}));
   if(Buffer.byteLength(JSON.stringify(item))>750*1024)fail('Operação excede o limite seguro.','invalid-argument');
   operationalId(item.operationId,'Operação');

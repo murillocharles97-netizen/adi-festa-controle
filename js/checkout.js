@@ -1078,13 +1078,19 @@ window.Checkout = (() => {
       const reply=await window.FirebaseCallable("commitOperationalSync",{
         kind:"sync_protocol",businessId,workspaceGeneration,syncProtocolVersion:1,
         clientRelease:Number(window.AdiFestaBuild.release),
+        appVersion:String(window.AdiFestaBuild.appVersion||""),
+        deviceCapabilities:{item_discount:true},
       });
       if(check!==discountRolloutCheck||context!==discountRolloutContext()||!host.isConnected) return;
       const proof=reply?.data??reply;
+      if(proof?.businessId===businessId&&proof.workspaceGeneration===workspaceGeneration)
+        window.DeviceManagement?.setDiscountReason?.(proof.itemDiscountAvailabilityReason || "");
       discountRolloutApproval=proof?.itemDiscountCreationEnabled===true&&
         proof.businessId===businessId&&proof.workspaceGeneration===workspaceGeneration?context:"";
       if(cart.length&&wasAllowed!==itemDiscountCreationAllowed()) drawCart();
     } catch {
+      if(check===discountRolloutCheck&&context===discountRolloutContext()&&!wasAllowed)
+        window.DeviceManagement?.setDiscountReason?.("policy_unavailable");
       // A read failure cannot enable a new workspace. Keep an already confirmed
       // session usable offline while the writer continues to validate the scope.
     }

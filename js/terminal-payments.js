@@ -303,5 +303,6 @@
   addEventListener('online',()=>void recover());
   addEventListener('beforeunload',event=>{if(current&&ACTIVE.has(current.status)){event.preventDefault();event.returnValue='Existe um pagamento em andamento.';}});
 
-  window.TerminalPayments=Object.freeze({beginCheckout,openSettings,refreshAvailability,recover,getCurrent:()=>current,providerLabel,ACTIVE_STATUSES:ACTIVE});
+  const updateSafetyBusy=()=>submitting||actionBusy||recovering||finalizing.size>0;
+  window.TerminalPayments=Object.freeze({beginCheckout,openSettings,refreshAvailability,recover,getCurrent:()=>current,updateSafetyBusy,providerLabel,ACTIVE_STATUSES:ACTIVE});
 })();

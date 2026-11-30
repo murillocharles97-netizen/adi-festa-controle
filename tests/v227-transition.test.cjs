@@ -1,9 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
 const {harness} = require('./helpers/owner-receipt-v219.cjs');
+const {harness: updateRuntime, tick} = require('./helpers/pwa-update-v24217.cjs');
 
 for (const role of ['owner', 'seller']) {
   test(role + ' incomplete calendar blocks new receipt with existing queue intact', () => {
@@ -18,36 +17,33 @@ for (const role of ['owner', 'seller']) {
   });
 }
 
-function updateRuntime({answer = true, flushFails = false} = {}) {
-  const calls = [];
-  const window = {
-    confirm: () => answer, alert: text => calls.push(['alert', text]),
-    DB: {flush: async () => { calls.push(['flush']); if (flushFails) throw Error('disk'); }},
-    location: {reload: () => calls.push(['reload'])},
-  };
-  vm.runInNewContext(fs.readFileSync('js/pwa-update.js', 'utf8'), {window});
-  return {window, calls};
-}
 test('worker activation waits for durable local flush', async () => {
-  const {window,calls} = updateRuntime();
-  await window.PwaUpdate.offer({postMessage: message => calls.push([message])});
-  assert.deepEqual(calls, [['flush'],['SKIP_WAITING']]);
+  const {api,worker,calls} = updateRuntime();
+  assert.equal((await api.offer(worker('242.17'))).ok, true);
+  assert.deepEqual(calls, ['GET_VERSION','offer','CHECK_UPDATE_WINDOW','flush','ACTIVATE_UPDATE']);
 });
 test('cancelled update leaves current session running', async () => {
-  const {window,calls} = updateRuntime({answer:false});
-  await window.PwaUpdate.offer({postMessage: () => assert.fail()});
-  await window.PwaUpdate.reload();
-  assert.equal(calls.length,0);
+  const {api,worker,calls,change} = updateRuntime({answer:false});
+  await api.register();
+  assert.equal((await api.offer(worker('242.17'))).ok, false);
+  change(worker('242.17'));
+  await tick();
+  assert.deepEqual(calls, ['GET_VERSION','offer','reload-prompt']);
 });
 test('failed flush prevents activation and reload', async () => {
-  const {window,calls} = updateRuntime({flushFails:true});
-  await window.PwaUpdate.offer({postMessage: () => assert.fail()});
-  await window.PwaUpdate.reload();
-  assert.equal(calls.filter(c => c[0] === 'reload').length,0);
-  assert.equal(calls.filter(c => c[0] === 'alert').length,2);
+  const {api,worker,calls,change} = updateRuntime({flushFails:true});
+  await api.register();
+  assert.equal((await api.offer(worker('242.17'))).ok, false);
+  change(worker('242.17'));
+  await tick();
+  assert.equal(calls.includes('ACTIVATE_UPDATE'),false);
+  assert.equal(calls.includes('reload'),false);
+  assert.equal(calls.filter(c => c === 'alert').length,2);
 });
 test('confirmed reload flushes without replaying operations', async () => {
-  const {window,calls} = updateRuntime();
-  await window.PwaUpdate.reload();
-  assert.deepEqual(calls,[['flush'],['reload']]);
+  const {api,worker,calls,change} = updateRuntime();
+  await api.register();
+  change(worker('242.17'));
+  await tick();
+  assert.deepEqual(calls,['reload-prompt','CHECK_UPDATE_WINDOW','flush','CHECK_UPDATE_WINDOW','reload']);
 });

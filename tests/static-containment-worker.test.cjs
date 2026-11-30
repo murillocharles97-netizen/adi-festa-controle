@@ -8,15 +8,16 @@ const origin = 'https://veconi.invalid';
 const expectedCache=source.match(/const CACHE='([^']+)'/)[1];
 const startupPath = source.match(/'\.(\/js\/business-cache\.js\?v=[^']+)'/)[1];
 const expectedRelease=fs.readFileSync(require('node:path').join(__dirname,'../js/build-info.js'),'utf8').match(/release:\s*"(\d+)"/)[1];
-function harness({offline = false, unavailable = false, stall = false} = {}) {
+function harness({offline = false, unavailable = false, stall = false, windows = [{id:'active', url:origin+'/'}]} = {}) {
   const events = {}, calls = [], cache = new Map();
   let claims = 0, skipped = 0;
   const cacheApi = {
     addAll: async requests => { calls.push(['addAll', requests]); },
     match: async (request, options) => {
       const key = typeof request === 'string' ? request : request.url;
-      if (cache.has(key) || !options?.ignoreSearch) return cache.get(key);
-      return Array.from(cache).find(([url]) => url.split('?')[0] === key.split('?')[0])?.[1];
+      // Like the Cache API, every match returns a fresh Response.
+      if (cache.has(key) || !options?.ignoreSearch) return cache.get(key)?.clone();
+      return Array.from(cache).find(([url]) => url.split('?')[0] === key.split('?')[0])?.[1]?.clone();
     },
     put: async (request, response) => cache.set(request.url, response),
   };
@@ -25,7 +26,8 @@ function harness({offline = false, unavailable = false, stall = false} = {}) {
     setTimeout: callback => setTimeout(callback, 15),
     Request: class extends Request { constructor(input, init) { super(new URL(input, origin), init); } },
     location: {origin, href: origin + '/service-worker.js'},
-    self: {addEventListener: (name, handler) => { events[name] = handler; }, clients: {claim: async () => { claims++; }}, skipWaiting: () => { skipped++; }},
+    self: {addEventListener: (name, handler) => { events[name] = handler; },
+      registration: {scope:origin+'/'}, clients: {claim: async () => { claims++; }, matchAll: async () => windows}, skipWaiting: () => { skipped++; }},
     caches: {
       open: async name => { calls.push(['open', name]); return cacheApi; },
       match: async () => { throw Error('Must never search older caches'); },
@@ -46,6 +48,12 @@ function harness({offline = false, unavailable = false, stall = false} = {}) {
   return {
     events, calls, cache,
     get claims() { return claims; }, get skipped() { return skipped; },
+    async message(data, source = {id:'active'}) {
+      let result, task;
+      events.message({data, source, ports:[{postMessage: value => { result = value; }}], waitUntil: promise => { task = promise; }});
+      await task;
+      return result;
+    },
     async request(path, extra = {}) {
       let result;
       events.fetch({request: {url: new URL(path, origin).href, method: 'GET', destination: 'script', mode: 'cors', ...extra}, respondWith: promise => { result = promise; }});
@@ -96,8 +104,8 @@ test('catalog route keeps its current offline fallback', async () => {
 });
 test('normal script requests still use network and cache the current response', async () => {
   const h = harness();
-  assert.equal(await (await h.request('/js/app.js')).text(), 'CURRENT_PUBLIC_RESOURCE');
-  assert.ok(h.cache.has(origin + '/js/app.js'));
+  assert.equal(await (await h.request('/js/unlisted-qa-script.js')).text(), 'CURRENT_PUBLIC_RESOURCE');
+  assert.ok(h.cache.has(origin + '/js/unlisted-qa-script.js'));
 });
 test('a stalled startup script falls back to the exact pinned copy', {timeout: 1000}, async () => {
   const h = harness({stall: true});
@@ -111,22 +119,44 @@ test('an unavailable pinned script uses its exact cached copy', async () => {
   h.cache.set(origin + path, new Response('PINNED_STARTUP'));
   assert.equal(await (await h.request(path)).text(), 'PINNED_STARTUP');
 });
-test('a pinned script still gets the fresh response when the network works', async () => {
+test('a pinned script does not replace its exact precache with a newer network build', async () => {
   const h = harness();
   const path = startupPath;
   h.cache.set(origin + path, new Response('PINNED_STARTUP'));
-  assert.equal(await (await h.request(path)).text(), 'CURRENT_PUBLIC_RESOURCE');
-  assert.equal(await h.cache.get(origin + path).text(), 'CURRENT_PUBLIC_RESOURCE');
+  assert.equal(await (await h.request(path)).text(), 'PINNED_STARTUP');
+  assert.equal(h.calls.some(call => call[0] === 'fetch'), false);
 });
 test('a missing script pin never borrows the cache entry for another pin', async () => {
   const h = harness({offline: true});
   h.cache.set(origin + '/js/business-cache.js?v=older', new Response('DIFFERENT_PIN'));
   assert.equal((await h.request(startupPath)).type, 'error');
 });
+test('future asset pin and new app shell cannot be mixed into an installed worker', async () => {
+  const h = harness();
+  h.cache.set('./index.html', new Response('OWN_SHELL'));
+  h.cache.set(origin + startupPath, new Response('OWN_PIN'));
+  assert.equal((await h.request('/js/business-cache.js?v=future')).type, 'error');
+  assert.equal(await (await h.request('/',{mode:'navigate'})).text(), 'OWN_SHELL');
+  assert.equal(h.calls.some(call => call[0] === 'fetch'), false);
+});
 test('older scripts with an unversioned precache entry still open offline', async () => {
   const h = harness({offline: true});
   h.cache.set(origin + '/js/storage.js', new Response('LEGACY_PRECACHE'));
   assert.equal(await (await h.request('/js/storage.js?v=234')).text(), 'LEGACY_PRECACHE');
+});
+test('declared unversioned script and legacy alias are served from the installed release even online', async () => {
+  const h = harness();
+  h.cache.set(origin + '/js/storage.js', new Response('INSTALLED_SCRIPT'));
+  assert.equal(await (await h.request('/js/storage.js')).text(), 'INSTALLED_SCRIPT');
+  assert.equal(await (await h.request('/js/storage.js?v=234')).text(), 'INSTALLED_SCRIPT');
+  assert.equal(h.calls.some(call => call[0] === 'fetch'), false);
+});
+test('missing installed shell and static resources fail without borrowing a newer version', async () => {
+  const h = harness();
+  assert.equal((await h.request('/', {mode:'navigate'})).type, 'error');
+  assert.equal((await h.request('/js/storage.js')).type, 'error');
+  assert.equal((await h.request(startupPath, {destination:''})).type, 'error');
+  assert.equal(h.calls.some(call => call[0] === 'fetch'), false);
 });
 test('normal images keep current-cache-first behavior', async () => {
   const h = harness();
@@ -140,11 +170,25 @@ test('cross-origin Firestore/Auth requests and non-GET mutations are not interce
   assert.equal(await h.request('/operation', {method: 'POST'}), undefined);
   assert.deepEqual(h.calls, []);
 });
-test('worker reports the prepared release without changing commercial code or login state', () => {
+test('worker reports the prepared release and only activates for an exact cache and a single eligible window', async () => {
   const h = harness(); let version;
   h.events.message({data: 'GET_VERSION', ports: [{postMessage: value => { version = value; }}]});
   assert.equal(version.release, expectedRelease);
-  h.events.message({data: 'SKIP_WAITING'}); assert.equal(h.skipped, 1);
+  await h.message('SKIP_WAITING');
+  assert.equal(h.skipped, 0);
+  assert.equal((await h.message('CHECK_UPDATE_WINDOW')).allowed, true);
+  await h.message({type:'ACTIVATE_UPDATE',cache:'other'});
+  assert.equal(h.skipped, 0);
+  assert.equal((await h.message({type:'ACTIVATE_UPDATE',cache:version.cache},{id:'other'})).allowed, false);
+  assert.equal((await h.message({type:'ACTIVATE_UPDATE',cache:version.cache})).allowed, true);
+  assert.equal(h.skipped, 1);
+});
+
+test('worker waits while two same-scope windows are open', async () => {
+  const h = harness({windows:[{id:'active',url:origin+'/'},{id:'other',url:origin+'/#/vender'}]});
+  assert.equal((await h.message('CHECK_UPDATE_WINDOW')).allowed, false);
+  assert.equal((await h.message({type:'ACTIVATE_UPDATE',cache:expectedCache})).allowed, false);
+  assert.equal(h.skipped, 0);
 });
 
 test('worker GET_VERSION agrees with the shipped frontend release', () => {
