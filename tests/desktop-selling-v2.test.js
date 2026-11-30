@@ -13,7 +13,7 @@ test("PDV desktop V2 usa o checkout canônico compartilhado", () => {
   assert.match(app, /function vender\(\)\s*\{\s*return window\.Checkout\?\.view/);
   assert.match(app, /Checkout\?\.bind/);
   assert.match(checkout, /DesktopSales\.render/);
-  assert.match(checkout, /DesktopSales\.cartHTML/);
+  assert.match(checkout, /DesktopSales\.cartRow[\s\S]*renderCartRows\(host,/);
   assert.match(checkout, /productType === "recurring"/);
   assert.match(checkout, /Repositories\.saleRepository\(\)\.create/);
   assert.match(checkout, /appliedCampaignIds/);
@@ -35,7 +35,7 @@ test("PDV desktop mantém estoque, variações e checkout em drawer separado", (
 
   assert.match(desktop, /getProductStockStatus/);
   assert.match(desktop, /ProductVariations\?\.isVariable/);
-  assert.match(desktop, /data-cart-step/);
+  assert.match(desktop, /discount\.quantity\(item,key,false\)/);
   assert.match(desktop, /desktop-discount-trigger/);
   assert.match(desktop, /desktop-sales-cart-overlay/);
   assert.match(desktop, /desktop-cart-fab pos-bag/);

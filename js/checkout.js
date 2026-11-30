@@ -1170,6 +1170,52 @@ window.Checkout = (() => {
     field.hidden = Boolean(window.PriorSales?.active?.()) || !cart.some(item => item.serviceExecution);
     if (field.hidden) { field.querySelector('input').value = ''; field.querySelector('details').open = false; }
   }
+  const renderedCartRows = new WeakMap();
+
+  function renderCartRows(host, entries, empty) {
+    const previous = renderedCartRows.get(host);
+    if (!entries.length) {
+      if (!host.firstElementChild || host.firstElementChild.matches("[data-cart-line]")) host.innerHTML = empty();
+      renderedCartRows.delete(host);
+      return;
+    }
+    if (!previous) host.replaceChildren();
+    const current = new Map();
+    const template = document.createElement("template");
+    entries.forEach(({ key, html }, index) => {
+      const cached = previous?.get(key), oldRow = cached?.row;
+      let row = oldRow;
+      if (cached?.html !== html || oldRow?.parentElement !== host) {
+        template.innerHTML = html;
+        row = template.content.firstElementChild;
+        if (oldRow?.parentElement === host) {
+          const active = document.activeElement;
+          const control = oldRow.contains(active) ? active.dataset.cartControl : null;
+          oldRow.replaceWith(row);
+          if (control) row.querySelector(`[data-cart-control="${control}"]`)?.focus({ preventScroll: true });
+        }
+      }
+      if (host.children[index] !== row) host.insertBefore(row, host.children[index] || null);
+      current.set(key, { row, html });
+    });
+    while (host.children.length > entries.length) host.lastElementChild.remove();
+    renderedCartRows.set(host, current);
+  }
+
+  function mobileCartRow(item, allowDiscount, line) {
+    const discount = window.SaleItemDiscountUI, key = cartKey(item), product = products().getById(item.produtoId),
+      variant = item.variantId ? window.ProductVariations?.get?.(item.variantId) : null,
+      name = escapar(item.nome),
+      image = window.ProductImages?.markup?.(product, { variant, className: "sale-cart-photo" }) || `<span class="sale-cart-photo placeholder">${initials(item.nome)}</span>`;
+    return { key, html: `<article class="sale-cart-card editable-cart ${item.serviceExecution?"service-cart-item":""}" data-cart-line="${escapar(key)}">
+      ${image}
+      <div class="sale-cart-info"><b class="sale-cart-name" title="${name}">${name}</b>${discount.prices(item, line)}</div>
+      <div class="sale-cart-controls">${discount.quantity(item,key,true)}${discount.actions(item,key,allowDiscount)}</div>
+      <input hidden data-item-price="${escapar(key)}" type="number" value="${Number((item.precoBaseUnitario??item.precoFinalUnitario).toFixed(4))}">
+      ${window.FlexibleServiceUI?.summary(item)||""}
+    </article>` };
+  }
+
   function drawCart() {
     const host = document.querySelector("#cart");
     if (!host) return;
@@ -1191,17 +1237,10 @@ window.Checkout = (() => {
       : null);
     updateServiceCosts(quote);
     const allowDiscount = canEditItemDiscount();
-    host.innerHTML = window.DesktopSales?.isDesktop?.()
-      ? window.DesktopSales.cartHTML(cart,quote,allowDiscount,displayAllocation)
-      : cart.length
-        ? cart
-          .map((i,index) => {
-            const key = cartKey(i), product = products().getById(i.produtoId), variant = i.variantId ? window.ProductVariations?.get?.(i.variantId) : null,
-              image = window.ProductImages?.markup?.(product, { variant, className: "sale-cart-photo" }) || `<span class="sale-cart-photo placeholder">${initials(i.nome)}</span>`;
-            return `<div class="cart-item editable-cart ${i.serviceExecution?"service-cart-item":""}" data-cart-line="${escapar(key)}">${image}<div><b>${escapar(i.nome)}</b>${window.FlexibleServiceUI?.summary(i)||""}<br><small>Original: ${dinheiro(i.precoOriginal)} · Custo: ${dinheiro(i.custoUnitario)}</small>${window.SaleItemDiscountUI?.markup(i,key,displayAllocation?.lines[index],allowDiscount,true)||""}</div><label>Qtd.<input data-item-qty="${escapar(key)}" type="number" min="1" step="1" value="${i.quantidade}"></label><label>Preço final<input data-item-price="${escapar(key)}" type="number" inputmode="decimal" min="0" step=".0001" value="${Number((i.precoBaseUnitario??i.precoFinalUnitario).toFixed(4))}"></label><button class="icon-btn" data-remove="${escapar(key)}" aria-label="Remover ${escapar(i.nome)}"><i data-lucide="trash-2"></i></button></div>`;
-          })
-          .join("")
-        : '<div class="empty">Adicione produtos</div>';
+    const desktop = window.DesktopSales?.isDesktop?.(),
+      cartRow = desktop ? window.DesktopSales.cartRow : mobileCartRow,
+      empty = desktop ? window.DesktopSales.emptyCart : () => '<div class="empty">Adicione produtos</div>';
+    renderCartRows(host, cart.map((item,index)=>cartRow(item,allowDiscount,displayAllocation?.lines[index])), empty);
     window.SaleItemDiscountUI?.bind(host,{
       read:key=>{
         const index = cart.findIndex(item=>cartKey(item)===key);
@@ -1227,24 +1266,26 @@ window.Checkout = (() => {
   function renderDiscountChanges(quote) {
     updateServiceCosts(quote);
     const indexed = new Map(cart.map((item,index)=>[cartKey(item),{item,line:quote.lines[index]}]));
-    for (const row of document.querySelectorAll("#cart [data-cart-line]")) {
+    const host = document.querySelector("#cart"), cachedRows = renderedCartRows.get(host);
+    const cartRow = window.DesktopSales?.isDesktop?.() ? window.DesktopSales.cartRow : mobileCartRow;
+    const allowDiscount = canEditItemDiscount();
+    for (const row of host?.querySelectorAll("[data-cart-line]") || []) {
       const {item,line} = indexed.get(row.dataset.cartLine) || {};
       if (!item) continue;
-      const summary = row.querySelector("[data-item-discount-values]");
-      const markup = window.SaleItemDiscountUI?.summary(item,line,summary?.hasAttribute("data-show-item-price"));
-      if (summary && summary.innerHTML !== markup) summary.innerHTML = markup;
+      const pricesChanged = window.SaleItemDiscountUI?.refreshPrices(row.querySelector("[data-item-discount-values]"),item,line);
       const trigger = row.querySelector("[data-item-discount-toggle]");
+      const active = Boolean(item.descontoItem);
+      const activeChanged = trigger && trigger.hasAttribute("data-item-discount-active") !== active;
       if (trigger) {
         const label = `${item.descontoItem ? "Editar" : "Adicionar"} desconto de ${item.nome || "produto"}`;
         if (trigger.getAttribute("aria-label") !== label) {
           trigger.setAttribute("aria-label",label);
           trigger.title = label;
         }
-        trigger.toggleAttribute("data-item-discount-active",Boolean(item.descontoItem));
+        trigger.toggleAttribute("data-item-discount-active",active);
       }
-      const lineTotal = row.querySelector("[data-sale-item-total]");
-      const price = dinheiro((line.baseCents-line.itemDiscountCents) / 100);
-      if (lineTotal && lineTotal.textContent !== price) lineTotal.textContent = price;
+      const cached = cachedRows?.get(row.dataset.cartLine);
+      if (cached && (pricesChanged || activeChanged)) cached.html = cartRow(item,allowDiscount,line).html;
     }
     renderCartTotals(totals(cart,quote),quote,document.querySelector("#sale-client")?.value || null,false);
     const mobileTotal = document.querySelector(".mobile-sale-page #finish-sale strong");
@@ -1538,16 +1579,20 @@ window.Checkout = (() => {
           ? {...item,quantidade:item.serviceExecution?1:Math.max(1,Number(q.value)||1)}
           : {...item,precoBaseUnitario:Number(Math.max(0,Number(price.value)||0).toFixed(4))});
         if (replaceCart(next)) invalidateAttempt();
+        const input = q || price, current = cart.find(item => cartKey(item) === key);
+        input.value = q ? current.quantidade : current.precoBaseUnitario ?? current.precoFinalUnitario;
         drawCart();
         return;
       }
       if (q) {
         const i = cart.find((x) => cartKey(x) === q.dataset.itemQty);
         i.quantidade = i.serviceExecution?1:Math.max(1, Number(q.value) || 1);
+        q.value = i.quantidade;
       }
       if (price) {
         const i = cart.find((x) => cartKey(x) === price.dataset.itemPrice);
         i.precoFinalUnitario = Number(Math.max(0, Number(price.value) || 0).toFixed(4));
+        price.value = i.precoFinalUnitario;
         manual = true;
         selectedCampaignIds.clear();
         discountKind = "item";

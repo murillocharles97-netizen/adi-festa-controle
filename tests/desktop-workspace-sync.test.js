@@ -33,7 +33,7 @@ test("PDV desktop continua isolado; Configurações compartilha UI sem consultas
   assert.match(app, /DesktopSettings\.render/);
   assert.match(checkout, /DesktopSales\?\.isDesktop\?\.\(\)/);
   assert.match(checkout, /DesktopSales\.render/);
-  assert.match(checkout, /DesktopSales\.cartHTML/);
+  assert.match(checkout, /DesktopSales\.cartRow[\s\S]*renderCartRows\(host,/);
   assert.match(index, /desktop-sales\.js/);
   assert.match(index, /desktop-settings\.js/);
 });

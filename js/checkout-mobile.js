@@ -72,10 +72,8 @@
     paymentChips(summary);
   }
   function enhanceCart(summary){
-    $$('.editable-cart',summary).forEach(row=>{
-      if($('.mobile-qty-control',row))return;
-      const input=$('[data-item-qty]',row),label=input?.closest('label');if(!input||!label)return;
-      label.classList.add('mobile-qty-label');label.insertAdjacentHTML('beforeend',`<span class="mobile-qty-control"><button type="button" data-cart-dec="${input.dataset.itemQty}">−</button><b>${input.value}</b><button type="button" data-cart-inc="${input.dataset.itemQty}">+</button></span>`);
+    $$('.editable-cart:not([data-cart-swipe-ready])',summary).forEach(row=>{
+      row.dataset.cartSwipeReady='1';
       row.insertAdjacentHTML('afterbegin','<span class="mobile-cart-swipe duplicate">Duplicar</span><span class="mobile-cart-swipe remove">Remover</span>');
       bindCartSwipe(row);
     });
@@ -90,7 +88,7 @@
     }
   }
   function bindCartSwipe(row){
-    let x=0,y=0,dx=0;row.addEventListener('pointerdown',event=>{if(event.target.closest('button,input,select,label,[data-item-discount-editor]'))return;x=event.clientX;y=event.clientY;dx=0});row.addEventListener('pointermove',event=>{if(!x)return;const mx=event.clientX-x,my=event.clientY-y;if(Math.abs(my)>Math.abs(mx))return;dx=Math.max(-105,Math.min(105,mx));row.style.transform=`translateX(${dx}px)`});row.addEventListener('pointerup',()=>{if(dx<-75)$('[data-remove]',row)?.click();else if(dx>75){const input=$('[data-item-qty]',row);if(input){input.value=Math.max(1,Number(input.value||1)*2);input.dispatchEvent(new Event('change',{bubbles:true}))}}row.style.transform='';x=0;dx=0});row.addEventListener('pointercancel',()=>{row.style.transform='';x=0;dx=0})
+    let x=0,y=0,dx=0;row.addEventListener('pointerdown',event=>{if(event.target.closest('button,input,select,label,[data-item-discount-editor]'))return;x=event.clientX;y=event.clientY;dx=0});row.addEventListener('pointermove',event=>{if(!x)return;const mx=event.clientX-x,my=event.clientY-y;if(Math.abs(my)>Math.abs(mx))return;dx=Math.max(-105,Math.min(105,mx));row.style.transform=`translateX(${dx}px)`});row.addEventListener('pointerup',()=>{if(dx<-75)$('[data-remove]',row)?.click();else if(dx>75&&!row.classList.contains('service-cart-item')){const input=$('[data-item-qty]',row);if(input){input.value=Math.max(1,Number(input.value||1)*2);input.dispatchEvent(new Event('change',{bubbles:true}))}}row.style.transform='';x=0;dx=0});row.addEventListener('pointercancel',()=>{row.style.transform='';x=0;dx=0})
   }
   function openSummary(){const summary=$('#pos-summary'),overlay=$('[data-sale-cart-overlay]')||$('.pos-summary-overlay'),trigger=$('#open-sale-summary');if(!summary)return false;summary.hidden=false;if(overlay)overlay.hidden=false;summary.classList.add('mobile-open');summary.setAttribute('aria-hidden','false');trigger?.setAttribute('aria-expanded','true');document.body.classList.add('sale-sheet-open');overlay?.classList.add('open');enhanceCart(summary);setTimeout(()=>$('#close-sale-summary',summary)?.focus(),0);return true}
   function closeSummary({immediate=false}={}){const summary=$('#pos-summary'),overlay=$('[data-sale-cart-overlay]')||$('.pos-summary-overlay'),trigger=$('#open-sale-summary');summary?.classList.remove('mobile-open','expanded','discount-open','note-open');summary?.setAttribute('aria-hidden','true');trigger?.setAttribute('aria-expanded','false');document.body.classList.remove('sale-sheet-open');overlay?.classList.remove('open');const finish=()=>{if(summary&&!summary.classList.contains('mobile-open'))summary.hidden=true;if(overlay&&!overlay.classList.contains('open'))overlay.hidden=true};if(immediate)finish();else setTimeout(finish,180);trigger?.focus({preventScroll:true});return Boolean(summary)}

@@ -51,9 +51,11 @@ test("checkout completo permanece dentro da superfície do carrinho", () => {
   }
   assert.match(checkout, /Custo total/);
   assert.match(checkout, /Lucro estimado/);
-  assert.match(desktop, /data-cart-step="-1"/);
-  assert.match(desktop, /data-cart-step="1"/);
-  assert.match(desktop, /data-remove=/);
+  const controls = read("js/sale-item-discount-ui.js");
+  assert.match(desktop, /discount\.quantity\(item,key,false\)/);
+  assert.match(controls, /data-cart-step/);
+  assert.match(controls, /step\(-1,[\s\S]*step\(1,/);
+  assert.match(controls, /data-remove=/);
 });
 
 test("carrinho abre como sheet no mobile e drawer no desktop sem formulário inline", () => {

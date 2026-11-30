@@ -12,25 +12,54 @@
   let editorSequence = 0;
 
   const itemNet = line => (line.baseCents ?? line.totalCents) - (line.itemDiscountCents ?? 0);
+  const appliedCents = (item, line) => item.descontoItem ? line.itemDiscountCents ?? 0 : 0;
+  const priceKey = (item, line) => `${itemNet(line)}:${appliedCents(item, line)}`;
 
-  function summary(item, line, showPrice = false) {
-    if (!line) return "";
+  function summary(item, line) {
     const liquid = money(itemNet(line));
-    if (!item?.descontoItem || line.itemDiscountCents <= 0) return showPrice ? `<strong>${liquid}</strong>` : "";
-    return `<s aria-label="Original: ${money(line.baseCents)}">${money(line.baseCents)}</s>`
-      + `<span class="sale-item-discount-saving" aria-label="Desconto do item: ${money(line.itemDiscountCents)}">−${money(line.itemDiscountCents)}</span>`
-      + (showPrice ? `<strong aria-label="Após desconto do item: ${liquid}">${liquid}</strong>` : "");
+    const discounted = appliedCents(item, line) > 0;
+    const saving = discounted
+      ? `<span class="sale-item-discount-breakdown"><s aria-label="Original: ${money(line.baseCents)}">${money(line.baseCents)}</s>
+          <span class="sale-item-discount-saving" aria-label="Desconto do item: ${money(line.itemDiscountCents)}">−${money(line.itemDiscountCents)}</span></span>`
+      : "";
+    return `${saving}<strong data-sale-item-total${discounted ? ` aria-label="Após desconto do item: ${liquid}"` : ""}>${liquid}</strong>`;
   }
 
   const triggerLabel = item => `${item.descontoItem ? "Editar" : "Adicionar"} desconto de ${item.nome || "produto"}`;
   const inputLabel = type => type === "amount" ? "Desconto em reais por unidade" : "Desconto em porcentagem";
 
-  function markup(item, key, line, allowEdit, showPrice = false) {
+  function prices(item, line) {
+    const row = line ?? { totalCents: Math.round((item.precoFinalUnitario ?? item.precoOriginal ?? 0) * item.quantidade * 100) };
+    return `<span class="sale-item-discount-values" data-item-discount-values="${priceKey(item,row)}">${summary(item, row)}</span>`;
+  }
+
+  function refreshPrices(element, item, line) {
+    const key = priceKey(item,line);
+    if (!element || element.dataset.itemDiscountValues === key) return false;
+    element.dataset.itemDiscountValues = key;
+    element.innerHTML = summary(item,line);
+    return true;
+  }
+
+  function actions(item, key, allowEdit) {
     const label = escape(triggerLabel(item));
     const trigger = allowEdit
-      ? `<button type="button" class="sale-item-discount-trigger" data-item-discount-toggle="${escape(key)}" aria-expanded="false" aria-label="${label}" title="${label}"${item.descontoItem ? " data-item-discount-active" : ""}><i data-lucide="tag" aria-hidden="true"></i></button>`
+      ? `<button type="button" class="sale-item-discount-trigger" data-cart-control="discount" data-item-discount-toggle="${escape(key)}" aria-expanded="false" aria-label="${label}" title="${label}"${item.descontoItem ? " data-item-discount-active" : ""}><i data-lucide="tag" aria-hidden="true"></i><span>Desconto</span></button>`
       : "";
-    return `<span class="sale-item-discount-slot">${trigger}<span class="sale-item-discount-values" data-item-discount-values${showPrice ? ' data-show-item-price' : ''}>${summary(item, line, showPrice)}</span></span>`;
+    return `<div class="sale-cart-actions">${trigger}<button type="button" class="sale-cart-remove" data-cart-control="remove" data-remove="${escape(key)}" aria-label="Remover ${escape(item.nome)}"><i data-lucide="trash-2" aria-hidden="true"></i></button></div>`;
+  }
+
+  function quantity(item, key, mobile) {
+    const name = escape(item.nome), id = escape(key);
+    const input = `<input data-cart-control="quantity" data-item-qty="${id}" type="number" min="1" step="1" value="${Number(item.quantidade)}" aria-label="Quantidade de ${name}"${mobile || item.serviceExecution ? " hidden" : ""}>`;
+    if (item.serviceExecution)
+      return `<div class="sale-cart-service-quantity">${input}<span>1 serviço</span></div>`;
+    const step = (direction, label, symbol) => {
+      const hook = mobile ? `data-cart-${direction > 0 ? "inc" : "dec"}="${id}"`
+        : `data-cart-step="${direction}" data-cart-key="${id}"`;
+      return `<button type="button" data-cart-control="${direction > 0 ? "plus" : "minus"}" ${hook} aria-label="${label} de ${name}">${symbol}</button>`;
+    };
+    return `<div class="sale-cart-stepper" role="group" aria-label="Quantidade de ${name}">${step(-1, "Diminuir quantidade", "−")}${input}${mobile ? `<span>${Number(item.quantidade)}</span>` : ""}${step(1, "Aumentar quantidade", "+")}</div>`;
   }
 
   function parseDiscount(type, input) {
@@ -185,5 +214,5 @@
     });
   }
 
-  window.SaleItemDiscountUI = Object.freeze({ markup, summary, bind });
+  window.SaleItemDiscountUI = Object.freeze({ prices, actions, quantity, refreshPrices, bind });
 })();

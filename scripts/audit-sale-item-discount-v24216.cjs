@@ -38,6 +38,20 @@ const row = id => `#cart [data-cart-line="${id}"]`;
 const editor = '[data-item-discount-editor]';
 const total = page => page.$eval('#manual-total', node => Number(node.value));
 
+async function checkCardLayout(page,id) {
+  const layout = await page.$eval(row(id), card => {
+    const rect = selector => card.querySelector(selector).getBoundingClientRect();
+    const photo=rect('.sale-cart-photo'), name=rect('.sale-cart-name'), quantity=rect('.sale-cart-stepper'),
+      discount=rect('[data-item-discount-toggle]'), remove=rect('[data-remove]');
+    return {
+      columns:photo.right<=name.left && name.right<=quantity.left,
+      controlOrder:quantity.bottom<=discount.top && discount.right<=remove.left && discount.top===remove.top,
+      touchTargets:[discount.width,discount.height,remove.width,remove.height].every(size=>size>=44),
+    };
+  });
+  assert.deepEqual(layout,{columns:true,controlOrder:true,touchTargets:true});
+}
+
 async function discount(page, id, type, value) {
   await page.locator(row(id)+' [data-item-discount-toggle]').click();
   await page.waitForSelector(editor,{visible:true});
@@ -79,6 +93,7 @@ async function scenario(context, base, {mobile,theme}) {
   assert.ok(await page.evaluate(()=>Checkout.selectCatalogProduct('qa-item-a')));
   assert.ok(await page.evaluate(()=>Checkout.selectCatalogProduct('qa-item-b')));
   await openCart(page);
+  await checkCardLayout(page,'qa-item-a');
   assert.equal(await total(page),135);
   const itemPrice=mobile ? '[data-item-discount-values] strong' : '[data-sale-item-total]';
   const linePrice=id=>page.$eval(row(id)+' '+itemPrice,node=>node.textContent);
@@ -105,6 +120,7 @@ async function scenario(context, base, {mobile,theme}) {
   assert.match(await page.$eval('#sale-totals',node=>node.textContent),/Subtotal após descontos por produto\s*R\$\s*125,00\s*Desconto geral\s*R\$\s*5,00/);
   await setInput(page,row('qa-item-a')+' [data-item-qty]','3');
   assert.equal(await total(page),165);
+  assert.ok(await page.$eval(row('qa-item-b'),element=>window.__qaOriginalRow===element));
   await setInput(page,row('qa-item-a')+' [data-item-qty]','2');
   assert.equal(await total(page),120);
   if(!mobile) {
@@ -134,6 +150,7 @@ async function scenario(context, base, {mobile,theme}) {
   for(const width of mobile ? [360,412] : [768]) {
     await page.setViewport({...viewport,width});
     await page.waitForFunction(width=>innerWidth===width,{},width);
+    await checkCardLayout(page,'qa-item-a');
     const layout=await page.$eval(editor,node=>({
       fits:node.scrollWidth<=node.clientWidth+1,
       target:node.querySelector('[data-item-discount-apply]').getBoundingClientRect().height,

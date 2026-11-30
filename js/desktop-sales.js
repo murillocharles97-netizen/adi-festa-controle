@@ -148,36 +148,36 @@
   const recentHTML = products => products.length ? `<section class="desktop-recent-products"><header><h3>Últimos vendidos</h3></header><div>${products.map(recentCard).join("")}</div></section>` : "";
 
 
+  const emptyCart = () => `<div class="desktop-sale-empty desktop-cart-empty">${icon("shopping-bag")}<span><b>Seu carrinho está vazio</b><small>Selecione produtos à esquerda.</small></span></div>`;
   function cartHTML(cart,quote,allowDiscount=false,displayAllocation) {
-    if (!cart.length)
-      return `<div class="desktop-sale-empty desktop-cart-empty">${icon("shopping-bag")}<span><b>Seu carrinho está vazio</b><small>Selecione produtos à esquerda.</small></span></div>`;
-    const allocation=displayAllocation || quote || window.SaleMoney?.summarize(cart);
-    return cart
-      .map((item,index) => {
-        const key = itemKey(item),
-          product = window.Produtos?.obter?.(item.produtoId) || item,
-          variant = item.variantId
-            ? window.ProductVariations?.get?.(item.variantId)
-            : null,
-          line = allocation?.lines[index],
-          total = quote ? (line.baseCents-line.itemDiscountCents)/100 :
-            line ? line.totalCents/100 : number(item.quantidade) * number(item.precoFinalUnitario),
-          variation =
-            item.variationName ||
-            item.variacaoNome ||
-            (variant && window.ProductVariations?.displayName?.(variant)) ||
-            (item.productType === "recurring"
-              ? item.recurringActivation?.label || "Venda com renovação"
-              : item.categoria || "");
-        return `<article class="desktop-cart-item editable-cart ${item.serviceExecution?"service-cart-item":""}" data-cart-line="${esc(key)}">
-          <div class="desktop-cart-product">${productImage(product, "desktop-cart-product-image", variant)}<div><b>${esc(item.nome)}</b><small>${esc(variation)}</small>${window.FlexibleServiceUI?.summary(item)||""}${window.SaleItemDiscountUI?.markup(item,key,quote?.lines[index],allowDiscount)||""}</div></div>
-          <div class="desktop-cart-quantity" aria-label="Quantidade de ${esc(item.nome)}"><button type="button" data-cart-step="-1" data-cart-key="${esc(key)}" aria-label="Diminuir quantidade">−</button><input data-item-qty="${esc(key)}" type="number" min="1" step="1" value="${number(item.quantidade)}" aria-label="Quantidade"><button type="button" data-cart-step="1" data-cart-key="${esc(key)}" aria-label="Aumentar quantidade">+</button></div>
-          <label class="desktop-cart-unit"><span>Valor unitário</span><input data-item-price="${esc(key)}" type="number" inputmode="decimal" min="0" step=".0001" value="${Number(number(item.precoBaseUnitario??item.precoFinalUnitario).toFixed(4))}" aria-label="Valor unitário de ${esc(item.nome)}"></label>
-          <b class="desktop-cart-total" data-sale-item-total>${money(total)}</b>
-          <button type="button" class="desktop-cart-remove" data-remove="${esc(key)}" aria-label="Remover ${esc(item.nome)}">${icon("x")}</button>
-        </article>`;
-      })
-      .join("");
+    if (!cart.length) return emptyCart();
+    const allocation = displayAllocation || quote || window.SaleMoney?.summarize(cart);
+    return cart.map((item,index)=>cartRow(item,allowDiscount,allocation?.lines[index]).html).join("");
+  }
+
+  function cartRow(item, allowDiscount, line) {
+    const discount = window.SaleItemDiscountUI, key = itemKey(item),
+      product = window.Produtos?.obter?.(item.produtoId) || item,
+      variant = item.variantId
+        ? window.ProductVariations?.get?.(item.variantId)
+        : null,
+      variation =
+        item.variationName ||
+        item.variacaoNome ||
+        (variant && window.ProductVariations?.displayName?.(variant)) ||
+        (item.productType === "recurring"
+          ? item.recurringActivation?.label || "Venda com renovação"
+          : item.categoria || "");
+    return { key, html: `<article class="sale-cart-card editable-cart ${item.serviceExecution?"service-cart-item":""}" data-cart-line="${esc(key)}">
+      ${productImage(product, "sale-cart-photo", variant)}
+      <div class="sale-cart-info"><b class="sale-cart-name" title="${esc(item.nome)}">${esc(item.nome)}</b>
+        ${variation ? `<small class="sale-cart-detail" title="${esc(variation)}">${esc(variation)}</small>` : ""}
+        ${discount.prices(item, line)}
+        <label class="sale-cart-unit-price"><span>Valor unitário</span><input data-cart-control="unit-price" data-item-price="${esc(key)}" type="number" inputmode="decimal" min="0" step=".0001" value="${Number(number(item.precoBaseUnitario??item.precoFinalUnitario).toFixed(4))}" aria-label="Valor unitário de ${esc(item.nome)}"></label>
+      </div>
+      <div class="sale-cart-controls">${discount.quantity(item,key,false)}${discount.actions(item,key,allowDiscount)}</div>
+      ${window.FlexibleServiceUI?.summary(item)||""}
+    </article>` };
   }
 
   function options(values, label, normalizeValues = false) {
@@ -433,7 +433,9 @@
     bind,
     openCart,
     closeCart,
+    cartRow,
     cartHTML,
+    emptyCart,
     refreshProducts,
     refreshClients,
   };
