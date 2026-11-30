@@ -170,8 +170,9 @@ function deviceManagementService(db, {
       const { policy: configuredPolicy } = storedPolicy(policySnapshot);
       // The per-operation minimum can force an update. Central enrollment alone must not
       // add a company to the update audience. Keep the existing rule for the legacy pilot.
-      const centralAudience = configuredPolicy.updateAudience === 'all' ||
-        configuredPolicy.updateScopes.includes(businessId + ':' + workspaceGeneration);
+      const centralAudience = configuredPolicy.updateMode !== 'optional' &&
+        (configuredPolicy.updateAudience === 'all' ||
+          configuredPolicy.updateScopes.includes(businessId + ':' + workspaceGeneration));
       const sendMinimum = policyEnabled() && Boolean(configuredPolicy.operations.item_discount) &&
         (rollout.enabledFor(businessId, workspaceGeneration) ||
           (centralAudience && (await readCompanyGrant(db, businessId, workspaceGeneration, tx)).status === 'enabled'));

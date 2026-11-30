@@ -258,7 +258,11 @@ test('a liberação central e o público de atualização permanecem independent
     const outside = await report(tenant, { appVersion: '242.17.1' });
     assert.equal(outside.update.mode, 'optional');
     assert.deepEqual(outside.update.operations, {}, 'a liberação central não amplia o público de atualização');
-    await savePolicy({ updateScopes: ['adi-festa:0', tenant.businessId + ':2'], updateMode: 'automatic' });
+    await savePolicy({ updateAudience: 'all', updateMode: 'optional' });
+    const optional = await report(tenant, { appVersion: '242.17.1' });
+    assert.equal(optional.update.mode, 'optional');
+    assert.deepEqual(optional.update.operations, {}, 'alcance anterior não força atualização no modo opcional');
+    await savePolicy({ updateAudience: 'selected', updateScopes: ['adi-festa:0', tenant.businessId + ':2'], updateMode: 'automatic' });
     const inside = await report(tenant, { appVersion: '242.17.1' });
     assert.equal(inside.update.mode, 'automatic');
     assert.equal(inside.update.operations.item_discount.status, 'required');
