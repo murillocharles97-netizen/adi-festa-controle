@@ -27,6 +27,8 @@
 1. Antes das Functions, ler (somente leitura) as variáveis da `commitOperationalSync` publicada. O escopo do piloto de desconto fica na configuração da Function, fora do repositório. O `firebase deploy` regrava as variáveis a partir dos arquivos `.env`. Fornecer no deploy o mesmo valor de `VECONI_ITEM_DISCOUNT_SCOPE` numa alteração temporária que nunca entra em commit. Manter `VECONI_DEVICE_POLICIES_ENABLED` e `VECONI_ITEM_DISCOUNT_TERMINAL_SCOPE` ausentes.
 2. `firebase deploy --only functions:reportDeviceVersion,functions:manageDeviceVersions,functions:commitOperationalSync --project adi-festa-controle`. Conferir depois que o escopo continua igual, restaurar o arquivo `.env` e confirmar que a empresa do piloto ainda recebe `itemDiscountCreationEnabled`.
 3. Rules e índices sem mudança.
+   Decisão do responsável: publicar só as três Functions. As Functions de reset publicadas não classificam `deviceInstallations`. Em uma empresa com aparelhos registrados, o reset fica recusado ("coleção ainda não classificada"), sem perda de dados, até uma publicação autorizada de `getBusinessResetCapability`, `requestBusinessReset`, `retryBusinessReset` e `processBusinessReset`.
+   Execução do passo 2 em dois deploys: primeiro `reportDeviceVersion` e `manageDeviceVersions`; depois `commitOperationalSync` sozinha, entre `deploy-env-guard.cjs prepare` e `verify` (fora do Git, em `qa-artifacts/v24217`).
 4. Frontend por fast-forward da `main`, depois da varredura do histórico público. Conferir `GET_VERSION` e `js/build-info.js` publicados.
 
 ## Rollback
