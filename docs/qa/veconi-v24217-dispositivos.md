@@ -31,6 +31,13 @@
    Execução do passo 2 em dois deploys: primeiro `reportDeviceVersion` e `manageDeviceVersions`; depois `commitOperationalSync` sozinha, entre `deploy-env-guard.cjs prepare` e `verify` (fora do Git, em `qa-artifacts/v24217`).
 4. Frontend por fast-forward da `main`, depois da varredura do histórico público. Conferir `GET_VERSION` e `js/build-info.js` publicados.
 
+### Publicação das Functions (2026-11-30)
+
+- Autorizadas e publicadas somente `reportDeviceVersion` e `manageDeviceVersions` (criadas às 13:43 UTC) e `commitOperationalSync` (13:45 UTC, revisão `commitoperationalsync-00033-wox`; a anterior era `-00032-pok`), a partir do código de 224433a.
+- `deploy-env-guard`: mapa de variáveis idêntico ao anterior, com os escopos de desconto e de conta por Espaço preservados pela mesma impressão digital. `VECONI_DEVICE_POLICIES_ENABLED` e `VECONI_ITEM_DISCOUNT_TERMINAL_SCOPE` continuam ausentes. A decisão com o escopo publicado: piloto liberado (inclusive aparelho legado), outras empresas fora e maquininha fora.
+- Das 109 Functions, só essas três mudaram. Memória, timeout e instâncias ficaram iguais. Rules, índices e frontend não foram alterados. Chamadas sem login recebem 401. Nos primeiros minutos houve tráfego real com 200 e nenhum log de erro.
+- Rollback da `commitOperationalSync`: reimplantar o código de 94d9568 entre `deploy-env-guard prepare` e `verify`. As Functions novas ficam inertes sem o frontend 242.17.
+
 ## Rollback
 
 Desativar a chave de política restaura a negociação pelo escopo anterior e o modo opcional. Para suspender novas criações em uma empresa mantendo a compatibilidade das filas, usar a política de pausa no cliente compatível e manter leitores e gravador V1/V2 enquanto houver operações originais legítimas. Conferir os dispositivos antes de retirar o seu escopo do gravador. Um rollback visual deve usar versão, cache e pins novos, com leitor compatível. Preserve IndexedDB, filas, sessões, rascunhos e recibos.
