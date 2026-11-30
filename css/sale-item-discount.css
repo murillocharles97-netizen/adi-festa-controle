@@ -191,21 +191,36 @@
 }
 
 .sale-cart-unit-price {
-  display: grid;
-  grid-template-columns: auto minmax(0, 5rem);
-  align-items: center;
-  justify-content: start;
-  gap: 0.375rem;
   min-width: 0;
   margin-top: 0.25rem;
   color: var(--vf-text-3, #546f77);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
+}
+
+.sale-cart-unit-price summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 28px;
+  color: var(--vf-text-2, #3f5d66);
+  cursor: pointer;
+}
+
+.sale-cart-unit-price summary::-webkit-details-marker { display: none; }
+.sale-cart-unit-price summary :is(i, svg) { width: 0.875rem; height: 0.875rem; }
+
+.sale-cart-unit-price label {
+  display: grid;
+  gap: 0.25rem;
+  justify-items: start;
+  margin-block: 0.25rem;
 }
 
 .sale-cart-card .sale-cart-unit-price input {
-  width: 100%;
+  width: 6rem;
   max-width: 100%;
-  min-height: 1.75rem;
+  min-height: 2rem;
   margin: 0;
   padding: 0.1875rem 0.25rem;
   border: 1px solid var(--vf-line, #dbe5e7);
@@ -304,7 +319,7 @@
 }
 
 .sale-item-discount-trigger:focus-visible,
-.sale-cart-card :is(.sale-cart-stepper button, .sale-cart-stepper input, .sale-cart-remove, .sale-cart-unit-price input):focus-visible,
+.sale-cart-card :is(.sale-cart-stepper button, .sale-cart-stepper input, .sale-cart-remove, .sale-cart-unit-price summary, .sale-cart-unit-price input):focus-visible,
 .sale-item-discount-editor :is(button, input, select):focus-visible {
   outline: 2px solid var(--vf-brand-deep, #0b9c8f);
   outline-offset: 2px;
