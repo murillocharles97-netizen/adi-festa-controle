@@ -54,7 +54,8 @@ Base: V242.17 publicada (`e4b3e76`). Implementação local, sem publicação.
 - `APP_VERSION` e `GET_VERSION` 242.17.1 (release 242); cache `veconi-v242171-painel-v1`.
 - Pins `?v=242171-painel` nos 13 arquivos alterados (app, build-info, configuracoes-mobile, coupons-admin,
   device-management, device-management-admin e seu CSS, mobile-navigation, router, team-access, veconi-fluxo,
-  settings-system.css); os demais mantêm os pins anteriores. `ARQUIVOS` inclui `css/settings-system.css`.
+  settings-system.css) e na cadeia auth/firebase-ui → sync, exigida pelo teste de sessão para a 242.17.1; os
+  demais mantêm os pins anteriores. `ARQUIVOS` inclui `css/settings-system.css`.
 - Conferido: lint, identidade de versão, contenção do pacote, service worker, testes de dispositivos
   (92/93; a falha restante espera o cache da V173 e já falhava na `e4b3e76`). Pacote público: 296 arquivos.
 - Ordem: Function `manageDeviceVersions` (deploy-env-guard) → frontend.
