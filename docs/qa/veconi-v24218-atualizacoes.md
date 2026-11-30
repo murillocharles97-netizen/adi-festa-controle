@@ -38,10 +38,9 @@ O painel aprovado foi mantido: os itens novos usam as mesmas linhas, chips e tok
 atualização obrigatória e alcance "Empresas do piloto" (`adi-festa:<geração>`). Conferir no painel o aparelho passar de
 "Disponível" para "Pronta para recarregar" e para a versão nova na tela Início. Só depois avaliar "Todas as empresas".
 
-**Liberação do desconto para empresas com compatibilidade confirmada.** Conferir a empresa como "Compatibilidade
-confirmada" em "Todas as empresas". Acrescentar o escopo mostrado (`empresa:geração`) a `VECONI_ITEM_DISCOUNT_SCOPE` da
-`commitOperationalSync`, da `manageDeviceVersions` e da `reportDeviceVersion`, entre `deploy-env-guard prepare` e
-`verify`. Opcionalmente, usar a política "Empresas com compatibilidade confirmada" com os mesmos escopos.
+**Liberação do desconto por empresa.** Na V242.18 publicada, o escopo legado segue vigente. A candidata
+V242.18.1 acrescenta autorização pelo painel após a configuração inicial das Functions. Consulte
+[o plano de publicação e os critérios de cobertura](veconi-desconto-liberacao-central.md).
 
 ## Evidências locais
 
