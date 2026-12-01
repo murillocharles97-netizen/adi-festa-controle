@@ -237,9 +237,8 @@
           <div id="cart" class="desktop-cart-list">${cartHTML(cart)}</div>
           <section class="desktop-discount">
             <button type="button" class="desktop-discount-trigger" id="desktop-discount-trigger" aria-expanded="false">${icon("tag")}<span>Desconto geral</span><b id="desktop-discount-preview">${money(totals.generalDiscount ?? totals.discount ?? totals.descontoTotal)}</b>${icon("chevron-down")}</button>
-            <div class="desktop-discount-fields" id="desktop-discount-fields" hidden><label><span>Desconto em R$</span><input id="discount-value" type="number" inputmode="decimal" min="0" step=".01" value="0"></label><label><span>Desconto em %</span><input id="discount-percent" type="number" inputmode="decimal" min="0" max="100" step=".01" value="0"></label></div>
+            <div class="desktop-discount-fields" id="desktop-discount-fields" hidden><label><span>Desconto em R$</span><input id="discount-value" type="number" inputmode="decimal" min="0" step=".01" value="0"></label><label><span>Desconto em %</span><input id="discount-percent" type="number" inputmode="decimal" min="0" max="100" step=".01" value="0"></label><label class="desktop-discount-total"><span>Valor final da venda</span><input id="manual-total" type="number" inputmode="decimal" min="0" step=".01" value="${total.toFixed(2)}"></label></div>
           </section>
-          <input id="manual-total" type="number" inputmode="decimal" min="0" step=".01" value="${total.toFixed(2)}" hidden>
           <div id="sale-totals" class="desktop-sale-totals"></div>
           <button type="button" class="desktop-continue-sale" id="desktop-continue-sale"><span>Continuar venda <b id="desktop-cta-total">• ${money(total)}</b></span>${icon("chevron-right")}</button>
           <section class="desktop-checkout-fields" id="desktop-checkout-fields" hidden>

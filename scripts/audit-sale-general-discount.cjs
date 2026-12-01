@@ -58,6 +58,13 @@ async function run(browser,base,mobile,theme,scenario){
   }
   await edit(page,'#discount-value','4');
   assert.equal(await inspect(page,'R$4',logs),scenario==='mixed'?167.81:173.3);
+  if(!mobile){
+    await page.$eval(row+' .sale-cart-unit-price summary',element=>element.click());
+    await edit(page,row+' [data-item-price]','110.00');
+    assert.equal(await inspect(page,'edit unit price while fixing general discount',logs),scenario==='mixed'?168:173.5);
+    await edit(page,row+' [data-item-price]','109.80');
+    assert.equal(await inspect(page,'reset unit price',logs),scenario==='mixed'?167.81:173.3);
+  }
   await edit(page,'#discount-value','6.25');
   await inspect(page,'R$6.25',logs);
   await page.$eval(row+' [data-cart-control="plus"]',node=>node.click());
@@ -68,24 +75,28 @@ async function run(browser,base,mobile,theme,scenario){
   await page.$eval(row+' [data-cart-control="plus"]',node=>node.click());
   assert.equal(await inspect(page,'qty+ 10%',logs),scenario==='mixed'?248.51:258.39);
   await page.$eval(row+' [data-cart-control="minus"]',node=>node.click());
-  if(mobile){
-    await edit(page,'#manual-total','160.00');
-    assert.equal(await inspect(page,'manual 160',logs),160);
-    assert.deepEqual(logs.at(-1).slice(2),['0','0'],'total manual substitui o desconto mostrado');
-    await page.$eval(row+' [data-cart-control="plus"]',node=>node.click());
-    assert.equal(await inspect(page,'qty+ manual 160',logs),160);
-    await page.$eval(row+' [data-cart-control="minus"]',node=>node.click());
-  } else {
-    assert.equal(await page.$eval('#manual-total',node=>node.hidden),true);
-  }
+  await page.waitForSelector('#manual-total',{visible:true});
+  await edit(page,'#manual-total','160.00');
+  assert.equal(await inspect(page,'manual 160',logs),160);
+  assert.deepEqual(logs.at(-1).slice(2),['0','0'],'total manual substitui o desconto mostrado');
+  await page.$eval(row+' [data-cart-control="plus"]',node=>node.click());
+  assert.equal(await inspect(page,'qty+ manual 160',logs),160);
+  await page.$eval(row+' [data-cart-control="minus"]',node=>node.click());
   await edit(page,'#discount-percent','0');
   assert.equal(await inspect(page,'remove general',logs),scenario==='mixed'?171.81:177.3);
   if(scenario==='mixed'){
     const trigger=row+' [data-item-discount-toggle]';
-    await page.waitForSelector(trigger);
+    await edit(page,'#discount-value','4');
+    await page.evaluate(()=>{
+      window.__qaItemDiscountEnabled=false;
+      dispatchEvent(new Event('online'));
+    });
+    await page.waitForSelector('#cart [data-cart-line="qa-line-b"] [data-item-discount-toggle]',{hidden:true});
     await page.$eval(trigger,node=>node.click());
+    assert.equal(await page.$('[data-item-discount-apply]'),null,'pausa só permite retirar o desconto');
     await page.$eval('[data-item-discount-remove]',node=>node.click());
-    assert.equal(await inspect(page,'remove individual',logs),177.3);
+    assert.equal(await inspect(page,'remove individual',logs),173.3);
+    assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).some(key=>key.endsWith(':discount-v2'))),false);
 
     await page.$eval('#cart [data-cart-line="qa-line-b"] [data-remove]',node=>node.click());
     await page.$eval(row+' [data-remove]',node=>node.click());
@@ -116,16 +127,23 @@ async function run(browser,base,mobile,theme,scenario){
   const expected=scenario==='mixed'?mixed:amount;
   assert.equal(await inspect(page,'final '+finalMode,logs),expected);
   if(!mobile) await page.locator('#desktop-continue-sale').click();
+  const revenueBefore=await page.evaluate(()=>DesktopDashboard.aggregate(DB.carregar(),'today').revenue);
   await page.$eval('#finish-sale',node=>node.click());
   await page.waitForSelector('.sale-receipt-paper',{visible:true});
   const receipt=await page.evaluate(()=>{
-    const sale=DB.carregar().vendas.at(-1);
-    return {total:sale.valorFinal,discount:sale.descontoTotal,policy:sale.monetaryPolicy||null,receipt:document.querySelector('.sale-receipt-paper .total strong').textContent,
+    const data=DB.carregar(), sale=data.vendas.at(-1);
+    const events=ActivityCenter.events([{type:'sale',entityId:sale.id,status:sale.status,createdAt:sale.data,
+      operationId:sale.operationId,summary:{amount:sale.valorFinal,paymentMethod:sale.formaPagamento}}]);
+    return {total:sale.valorFinal,discount:sale.descontoTotal,policy:sale.monetaryPolicy||null,
+      history:events.find(event=>event.resourceId===sale.id)?.value, revenue:DesktopDashboard.aggregate(data,'today').revenue,
+      receipt:document.querySelector('.sale-receipt-paper .total strong').textContent,
       whatsapp:Recibos.buildSaleShareMessage({sale}), generalCents:sale.discountBreakdown?.generalCents,
       itemCents:sale.discountBreakdown?.itemCents, receiptText:document.querySelector('.sale-receipt-paper').innerText};
   });
   const money = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(expected);
   assert.equal(receipt.total,expected);
+  assert.equal(receipt.history,expected);
+  assert.equal(Math.round((receipt.revenue-revenueBefore)*100),Math.round(expected*100));
   assert.equal(receipt.receipt,money);
   assert.ok(receipt.whatsapp.includes(money));
   if(scenario==='mixed'){

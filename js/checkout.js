@@ -802,6 +802,9 @@ window.Checkout = (() => {
       beneficiaryName: document.querySelector('#sale-beneficiary')?.value ?? draftDetails.beneficiaryName ?? '',
       discountValue: document.querySelector("#discount-value")?.value ?? draftDetails.discountValue ?? "0",
       discountPercent: document.querySelector("#discount-percent")?.value ?? draftDetails.discountPercent ?? "0",
+      ...(draftDetails.reviewGeneralTotal ? {reviewGeneralTotal:true} : {}),
+      ...(draftDetails.manualGeneralTarget != null ? {manualGeneralTarget:draftDetails.manualGeneralTarget} : {}),
+      ...(draftDetails.returnedFromItemDiscount ? {returnedFromItemDiscount:true} : {}),
     };
     return draftDetails;
   }
@@ -811,7 +814,7 @@ window.Checkout = (() => {
     if (!key || restoredDraftKey && (key !== restoredDraftKey || restoredDraftPrincipal !== draftPrincipal())) return;
     try {
       const storageKey = discountPricing ? key + ":discount-v2" : key;
-      const upgradeDraft = discountPricing && sessionStorage.getItem(storageKey) === null;
+      const previousFormat = discountPricing ? key : key + ":discount-v2";
       if (!cart.length&&!activeAttempt?.locked&&!hasSavedSaleAttempt()) return sessionStorage.removeItem(storageKey);
       sessionStorage.setItem(storageKey, JSON.stringify({
         version: 1,
@@ -828,8 +831,9 @@ window.Checkout = (() => {
         details: captureDraftDetails(),
         savedAt: new Date().toISOString(),
       }));
-      // Older clients recognize only the ordinary draft key.
-      if (upgradeDraft) sessionStorage.removeItem(key);
+      // Replace the previous format only after writing the new draft for this session.
+      const old = sessionStorage.getItem(previousFormat);
+      if (old && JSON.parse(old)?.principal === draftPrincipal()) sessionStorage.removeItem(previousFormat);
     } catch (error) {
       traceSale("[CART] draft persistence unavailable", { code: error?.name || "unknown" });
     }
@@ -875,7 +879,7 @@ window.Checkout = (() => {
       // A discounted draft keeps its original lines even if the current
       // catalog no longer has one of them. Removing a line here could also
       // invalidate the customer's general discount without a review.
-      cart = discountPricing ? saved.cart : saved.cart.filter((item) => {
+      cart = discountPricing || saved.details?.returnedFromItemDiscount ? saved.cart : saved.cart.filter((item) => {
         const product = products().getById(item?.produtoId || item?.productId);
         return product && productAvailableHere(product) && Number(item.quantidade) > 0;
       });
@@ -1058,10 +1062,15 @@ window.Checkout = (() => {
     if (discountKind === "valor_final_manual") return {type:"total",value:moneyInput(totals().final.toFixed(2))};
     return null;
   }
-  function canEditItemDiscount() {
-    return itemDiscountCreationAllowed() &&
-      Boolean(window.SaleMoney?.allocateDiscounts) && !window.PriorSales?.active?.() &&
+  function canUseItemDiscountEditor() {
+    return Boolean(window.SaleMoney?.allocateDiscounts) && !window.PriorSales?.active?.() &&
       window.TeamAccess?.has?.("sales.create") !== false;
+  }
+  function canEditItemDiscount() {
+    return itemDiscountCreationAllowed() && canUseItemDiscountEditor();
+  }
+  function canRemoveItemDiscount(item) {
+    return Boolean(item?.descontoItem) && canUseItemDiscountEditor();
   }
   const discountRolloutContext = () => JSON.stringify([DB.getBusinessId?.(),draftPrincipal()]);
   let discountRolloutApproval = "", discountRolloutCheck = 0;
@@ -1096,10 +1105,12 @@ window.Checkout = (() => {
     }
   }
   function itemDiscountChange(key, spec) {
-    if (!canEditItemDiscount() || finishing || activeAttempt?.locked || hasSavedSaleAttempt())
+    if (finishing || activeAttempt?.locked || hasSavedSaleAttempt())
       throw Error("Conclua a conferência da venda atual antes de alterar o desconto.");
     const index = cart.findIndex(item => cartKey(item) === key);
     if (index < 0) throw Error("O item não está mais na sacolinha.");
+    if (!canEditItemDiscount() && (spec !== null || !canRemoveItemDiscount(cart[index])))
+      throw Error("A autorização atual permite apenas retirar um desconto existente.");
     const pricing = discountPricing || {general:legacyGeneralIntent()};
     const items = cart.map((item, i) => {
       if (discountPricing && i !== index) return item;
@@ -1118,7 +1129,37 @@ window.Checkout = (() => {
     discountPricing = pricing;
     selectedCampaignIds.clear();
     invalidateAttempt();
-    renderDiscountChanges(quote);
+    if (items.some(item => item.descontoItem)) renderDiscountChanges(quote);
+    else drawCart();
+  }
+
+  function returnToGeneralPricing() {
+    if (!discountPricing || !cart.length || cart.some(item => item.descontoItem) ||
+        finishing || activeAttempt?.locked || activeAttempt?.restored || hasSavedSaleAttempt()) return;
+    let quote;
+    try { quote = quoteCart(); } catch { return; }
+    const {general} = quote.discountBreakdown;
+    const hasGeneral = general && (general.type === "total" || general.value > 0);
+    let editedUnit = false;
+    const ordinaryItems = cart.map((item,index) => {
+      const {precoBaseUnitario, descontoItem, ...line} = item;
+      const base = precoBaseUnitario ?? line.precoOriginal;
+      editedUnit ||= base !== line.precoOriginal;
+      return {...line,precoOriginal:base,precoBaseUnitario:base,precoFinalUnitario:quote.lines[index].unit4/10000};
+    });
+    const legacy = window.SaleMoney.summarize(ordinaryItems);
+    requireGeneralTotalReview(legacy.totalCents !== quote.totalCents ||
+      legacy.lines.some((line,index) => line.totalCents !== quote.lines[index].totalCents));
+    draftDetails.returnedFromItemDiscount = true;
+    draftDetails.manualGeneralTarget = general?.type === "total" ? general.value/100 : null;
+    cart = ordinaryItems;
+    discountPricing = null;
+    manual = Boolean(hasGeneral || editedUnit);
+    discountKind = hasGeneral ? {amount:"valor",percent:"percentual",total:"valor_final_manual"}[general.type]
+      : editedUnit ? "item" : null;
+    clearGeneralDiscountFields();
+    if (general?.type === "amount") control("discount-value").value = general.value/100;
+    if (general?.type === "percent") control("discount-percent").value = general.value/100;
   }
   function changeGeneralDiscount(type, field, otherField) {
     try {
@@ -1131,6 +1172,8 @@ window.Checkout = (() => {
       discountKind = {amount:"valor",percent:"percentual",total:"valor_final_manual"}[type];
       if (type === "total") clearGeneralDiscountFields();
       else if (otherField) otherField.value = "0";
+      draftDetails.manualGeneralTarget = type === "total" ? pricing.general.value/100 : null;
+      requireGeneralTotalReview(false);
       invalidateAttempt();
       renderDiscountChanges(quote);
     } catch (error) {
@@ -1198,6 +1241,8 @@ window.Checkout = (() => {
         if (oldRow?.parentElement === host) {
           const active = document.activeElement;
           const control = oldRow.contains(active) ? active.dataset.cartControl : null;
+          if (oldRow.querySelector(".sale-cart-unit-price[open]"))
+            row.querySelector(".sale-cart-unit-price")?.setAttribute("open", "");
           oldRow.replaceWith(row);
           if (control) {
             const replacement = row.querySelector(`[data-cart-control="${control}"]`);
@@ -1237,8 +1282,12 @@ window.Checkout = (() => {
       discountPricing = null;
       discountKind = null;
       manual = false;
+      delete draftDetails.reviewGeneralTotal;
+      delete draftDetails.manualGeneralTarget;
+      delete draftDetails.returnedFromItemDiscount;
       clearGeneralDiscountFields();
     }
+    returnToGeneralPricing();
     updateBeneficiaryField();
     const quote = quoteCart();
     const clientId = document.querySelector("#sale-client")?.value || null;
@@ -1248,7 +1297,7 @@ window.Checkout = (() => {
           status: document.querySelector("#sale-status")?.value || "pago",
         }) || cart)
       : cart;
-    const generalOnly = !quote && ["valor","percentual","valor_final_manual"].includes(discountKind);
+    const generalOnly = !quote && isGeneralDiscountKind();
     const displayAllocation = quote || (cart.length
       ? window.SaleMoney?.summarize(generalOnly
         ? cart.map(item=>({...item,precoFinalUnitario:item.precoOriginal}))
@@ -1259,11 +1308,13 @@ window.Checkout = (() => {
     const desktop = window.DesktopSales?.isDesktop?.(),
       cartRow = desktop ? window.DesktopSales.cartRow : mobileCartRow,
       empty = desktop ? window.DesktopSales.emptyCart : () => '<div class="empty">Adicione produtos</div>';
-    renderCartRows(host, cart.map((item,index)=>cartRow(item,allowDiscount,displayAllocation?.lines[index])), empty);
+    renderCartRows(host, cart.map((item,index)=>cartRow(item,allowDiscount || canRemoveItemDiscount(item),displayAllocation?.lines[index])), empty);
     window.SaleItemDiscountUI?.bind(host,{
       read:key=>{
         const index = cart.findIndex(item=>cartKey(item)===key);
-        return index<0 ? null : {item:cart[index],line:quoteCart()?.lines[index]??displayAllocation?.lines[index],allowEdit:canEditItemDiscount()};
+        const item = cart[index];
+        return !item ? null : {item,line:quoteCart()?.lines[index]??displayAllocation?.lines[index],
+          allowEdit:canEditItemDiscount(),allowRemove:canRemoveItemDiscount(item)};
       },
       preview:(key,spec)=>{
         const next = itemDiscountChange(key,spec);
@@ -1308,7 +1359,8 @@ window.Checkout = (() => {
       const basePriceChanged = priceInput && Number(priceInput.value) !== basePrice;
       if (basePriceChanged) priceInput.value = String(basePrice);
       const cached = cachedRows?.get(row.dataset.cartLine);
-      if (cached && (pricesChanged || activeChanged || basePriceChanged)) cached.html = cartRow(item,allowDiscount,line).html;
+      if (cached && (pricesChanged || activeChanged || basePriceChanged))
+        cached.html = cartRow(item,allowDiscount || canRemoveItemDiscount(item),line).html;
     }
     renderCartTotals(totals(cart,quote),quote,document.querySelector("#sale-client")?.value || null,false);
     const mobileTotal = document.querySelector(".mobile-sale-page #finish-sale strong");
@@ -1382,26 +1434,40 @@ window.Checkout = (() => {
     control("discount-value").value = "0";
     control("discount-percent").value = "0";
   }
-  const distribute = (value, original = totals().original) => {
-    const factor = original ? Math.max(0, Number(value) || 0) / original : 0;
-    cart.forEach(
-      (i) =>
-        (i.precoFinalUnitario = Number((i.precoOriginal * factor).toFixed(4))),
-    );
+  function requireGeneralTotalReview(required) {
+    if (required && !draftDetails.reviewGeneralTotal)
+      toast("O preço unitário admite quatro casas decimais. Confira os valores ajustados antes de concluir.",true);
+    draftDetails.reviewGeneralTotal = required;
+  }
+  const legacyGeneralBase = () => cart.reduce(
+    (sum,item) => sum + item.quantidade * (item.precoBaseUnitario ?? item.precoOriginal), 0,
+  );
+  const distribute = (value, original = legacyGeneralBase()) => {
+    const target = Math.max(0, Number(value) || 0);
+    const factor = original ? target / original : 0;
+    for (const item of cart) {
+      const base = item.precoBaseUnitario ?? item.precoOriginal;
+      item.precoOriginal = item.precoBaseUnitario = base;
+      item.precoFinalUnitario = Number((base * factor).toFixed(4));
+    }
+    requireGeneralTotalReview(Boolean(cart.length) &&
+      window.SaleMoney.summarize(cart).totalCents !== Math.round(target * 100));
   };
+  const isGeneralDiscountKind = () => ["valor","percentual","valor_final_manual"].includes(discountKind);
   function drawAfterCartItemsChanged() {
     if (!control("cart")) return;
     if (!discountPricing && cart.length) {
       if (discountKind === "valor") {
-        const original = totals().original;
+        const original = legacyGeneralBase();
         distribute(original - Math.max(0, Number(control("discount-value").value) || 0), original);
       } else if (discountKind === "percentual") {
         const percent = Math.min(100, Math.max(0, Number(control("discount-percent").value) || 0));
-        const original = totals().original;
+        const original = legacyGeneralBase();
         distribute(original * (1 - percent / 100), original);
       } else if (discountKind === "valor_final_manual") {
-        const original = totals().original;
-        distribute(Math.min(Number(control("manual-total").value), original), original);
+        const original = legacyGeneralBase();
+        const target = draftDetails.manualGeneralTarget ?? Number(control("manual-total").value);
+        distribute(Math.min(target, original), original);
       }
     }
     drawCart();
@@ -1634,15 +1700,19 @@ window.Checkout = (() => {
       }
       if (price) {
         const i = cart.find((x) => cartKey(x) === price.dataset.itemPrice);
-        i.precoFinalUnitario = Number(Math.max(0, Number(price.value) || 0).toFixed(4));
-        price.value = i.precoFinalUnitario;
+        i.precoBaseUnitario = Number(Math.max(0, Number(price.value) || 0).toFixed(4));
+        i.precoFinalUnitario = i.precoBaseUnitario;
+        price.value = i.precoBaseUnitario;
         manual = true;
         selectedCampaignIds.clear();
-        discountKind = "item";
+        if (!isGeneralDiscountKind()) {
+          discountKind = "item";
+          draftDetails.manualGeneralTarget = null;
+          requireGeneralTotalReview(false);
+        }
       }
       invalidateAttempt();
-      if (q) drawAfterCartItemsChanged();
-      else drawCart();
+      drawAfterCartItemsChanged();
     };
     document.querySelector("#cart").onclick = (e) => {
       const step = e.target.closest("[data-cart-step]"),
@@ -1669,9 +1739,11 @@ window.Checkout = (() => {
     };
     document.querySelector("#discount-value").onchange = (e) => {
       if(discountPricing) return changeGeneralDiscount("amount",e.target,document.querySelector("#discount-percent"));
-      distribute(totals().original - Math.max(0, Number(e.target.value) || 0));
+      const original = legacyGeneralBase();
+      distribute(original - Math.max(0, Number(e.target.value) || 0), original);
       discountKind = "valor";
-      manual = false;
+      draftDetails.manualGeneralTarget = null;
+      manual = Boolean(draftDetails.returnedFromItemDiscount);
       selectedCampaignIds.clear();
       document.querySelector("#discount-percent").value = "0";
       invalidateAttempt();
@@ -1680,9 +1752,11 @@ window.Checkout = (() => {
     document.querySelector("#discount-percent").onchange = (e) => {
       if(discountPricing) return changeGeneralDiscount("percent",e.target,document.querySelector("#discount-value"));
       const n = Math.min(100, Math.max(0, Number(e.target.value) || 0));
-      distribute(totals().original * (1 - n / 100));
+      const original = legacyGeneralBase();
+      distribute(original * (1 - n / 100), original);
       discountKind = "percentual";
-      manual = false;
+      draftDetails.manualGeneralTarget = null;
+      manual = Boolean(draftDetails.returnedFromItemDiscount);
       selectedCampaignIds.clear();
       document.querySelector("#discount-value").value = "0";
       invalidateAttempt();
@@ -1691,6 +1765,7 @@ window.Checkout = (() => {
     document.querySelector("#manual-total").onchange = (e) => {
       if(discountPricing) return changeGeneralDiscount("total",e.target);
       distribute(e.target.value);
+      draftDetails.manualGeneralTarget = Number(e.target.value) || 0;
       discountKind = "valor_final_manual";
       manual = true;
       clearGeneralDiscountFields();
@@ -1737,6 +1812,8 @@ window.Checkout = (() => {
       if(discountPricing && !itemDiscountCreationAllowed())
         return validationError("A criação de vendas com desconto por produto está pausada. O rascunho foi preservado.");
       if (!cart.length) return validationError("Adicione ao menos um produto.");
+      if (draftDetails.returnedFromItemDiscount && totals().final === 0)
+        return validationError("O total da venda após os descontos precisa ser maior que zero.");
       let spaceId;
       try {
         spaceId = window.SpaceContext?.requireSalesSpace?.() || "";
@@ -1744,7 +1821,7 @@ window.Checkout = (() => {
       } catch (error) {
         return validationError(error.message || "Selecione o espaço desta venda.");
       }
-      if(discountPricing && cart.some(item=>{
+      if((discountPricing || draftDetails.returnedFromItemDiscount) && cart.some(item=>{
         const product=products().getById(item.produtoId);
         return !product || product.ativo===false || !productAvailableHere(product,spaceId);
       })) return validationError("Um produto da sacolinha deixou de estar disponível neste espaço. Revise os itens e os descontos antes de concluir.");
@@ -1938,6 +2015,9 @@ window.Checkout = (() => {
           if (spaceScope !== window.SpaceContext?.viewScope?.()) { finishing=false; return; }
           finishSavedSale(sale,{usingExchangeCredit});
         };
+      if (draftDetails.reviewGeneralTotal &&
+        !confirm("Confirme o total exibido de " + dinheiro(totals().final) +
+          ". O preço unitário com quatro casas decimais pode alterar os centavos.")) return;
       const missing = Vendas.estoqueInsuficiente(cart);
       if (
         missing.length &&

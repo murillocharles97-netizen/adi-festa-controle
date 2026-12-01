@@ -766,6 +766,10 @@
     padding-top: 8px;
   }
 
+  .desktop-discount-total {
+    grid-column: 1 / -1;
+  }
+
   .desktop-discount-fields[hidden] {
     display: none;
   }

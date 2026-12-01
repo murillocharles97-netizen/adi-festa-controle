@@ -127,7 +127,7 @@
       const key = trigger.dataset.itemDiscountToggle;
       const current = state.api.read(key);
       const row = trigger.closest(".editable-cart");
-      if (!current?.allowEdit || !row) return;
+      if (!row || (!current?.allowEdit && !current?.allowRemove)) return;
       const spec = current.item.descontoItem;
       const editor = document.createElement("fieldset");
       editor.className = "sale-item-discount-editor";
@@ -147,12 +147,14 @@
         <p class="sale-item-discount-error" data-item-discount-error id="${editor.id}-error" role="status"></p>
         <div class="sale-item-discount-actions">
           ${spec ? '<button type="button" class="sale-item-discount-remove" data-item-discount-remove>Remover</button>' : ""}
-          <button type="button" class="sale-item-discount-apply" data-item-discount-apply>Aplicar</button>
+          ${current.allowEdit ? '<button type="button" class="sale-item-discount-apply" data-item-discount-apply>Aplicar</button>' : ""}
         </div>`;
       state.key = key;
       state.editor = editor;
       state.trigger = trigger;
-      editor.querySelector("select").value = spec?.type || "percent";
+      const select = editor.querySelector("select");
+      select.value = spec?.type || "percent";
+      select.disabled = !current.allowEdit;
       const input = editor.querySelector("input");
       input.value = spec ? (spec.type === "amount" ? unitAmount : decimal).format(spec.value / 100) : "";
       input.setAttribute("aria-label", inputLabel(spec?.type));
@@ -160,13 +162,15 @@
       trigger.setAttribute("aria-controls", editor.id);
       row.append(editor);
       feedback("", current.line);
-      input.focus();
+      input.disabled = !current.allowEdit;
+      (current.allowEdit ? input : editor.querySelector("[data-item-discount-remove]"))?.focus();
     }
 
     function commit(remove) {
       try {
         const current = state.api.read(state.key);
-        if (!current?.allowEdit) throw Error("Este item não está disponível para alterar o desconto.");
+        if (!(remove ? current?.allowRemove : current?.allowEdit))
+          throw Error("Este item não está disponível para alterar o desconto.");
         state.api.apply(state.key, remove ? null : currentSpec());
         const updated = state.api.read(state.key);
         if (updated && state.trigger?.isConnected) {
