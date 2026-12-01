@@ -50,3 +50,41 @@ test('heartbeat waits for identity, reuses the installation and discards a reply
   await new Promise(setImmediate);
   assert.deepEqual(policies,[null]);
 });
+
+test('the heartbeat explains discount availability and ignores a reply older than checkout verification',async()=>{
+  const fields=new Map(), listeners=new Map();
+  const node=key=>{if(!fields.has(key))fields.set(key,{});return fields.get(key);};
+  const scope={uid:'qa-user',businessId:'qa-company',workspaceGeneration:0};
+  let timer, resolveReport;
+  const ctx={
+    Date, Event:class {constructor(type){this.type=type;}},
+    navigator:{onLine:true}, document:{hidden:false,addEventListener(){},querySelector:()=>({querySelector:node})},
+    matchMedia:()=>({matches:false}), SyncFirebase:{getInstallationId:()=> 'qa-device-installation'},
+    setTimeout:callback=>{timer=callback;return 1;},clearTimeout:()=>{timer=null;},
+    addEventListener:(type,callback)=>listeners.set(type,[...(listeners.get(type)||[]),callback]),
+    dispatchEvent:event=>listeners.get(event.type)?.forEach(fn=>fn(event)),
+    WorkspaceRuntime:{capture:()=>scope}, FirebaseSession:{user:{uid:scope.uid}},
+    AdiFestaBuild:{appVersion:'242.18.1',itemDiscountCreationEnabled:true},
+    FirebaseCallable:()=>new Promise(resolve=>{resolveReport=resolve;}),
+  };
+  ctx.window=ctx;
+  vm.runInNewContext(src,ctx);
+  const response=(enabled,reason)=>({data:{businessId:scope.businessId,workspaceGeneration:0,
+    itemDiscountCreationEnabled:enabled,itemDiscountAvailabilityReason:reason}});
+  ctx.dispatchEvent({type:'firebase-auth-ready'});
+  timer();
+  await new Promise(setImmediate);
+  resolveReport(response(false,'feature_disabled'));
+  await new Promise(setImmediate);
+  const reason=node('[data-device-feature-reason]');
+  assert.match(reason.textContent,/pausado/);
+  ctx.dispatchEvent({type:'firebase-session-cleared'});
+  assert.equal(reason.hidden,true);
+  ctx.dispatchEvent({type:'firebase-auth-ready'});
+  timer();
+  await new Promise(setImmediate);
+  ctx.DeviceManagement.setDiscountReason('enabled');
+  resolveReport(response(false,'feature_disabled'));
+  await new Promise(setImmediate);
+  assert.equal(reason.hidden,true);
+});

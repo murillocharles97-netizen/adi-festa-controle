@@ -5,7 +5,7 @@
 - O painel distingue suporte declarado pela versão, escopo da empresa e permissão de venda. A conferência automática considera apenas os aparelhos registrados. A lista distingue registros sem comunicação recente.
 - A chave `VECONI_ITEM_DISCOUNT_CENTRAL_ENABLED` habilita a infraestrutura uma vez em `commitOperationalSync`, `reportDeviceVersion` e `manageDeviceVersions`. Ela deve permanecer ausente durante a implantação inicial. O escopo legado do piloto permanece igual. A chave da política de atualizações e a da maquininha são independentes.
 - Em **Dispositivos e versões → Instalações**, a conta master da plataforma seleciona a empresa, confere a geração e confirma que todos os aparelhos em uso executam a V242.17 ou posterior, inclusive os que não aparecem no painel. O dispositivo não pode confirmar a empresa por conta própria. A autorização é auditada, versionada e restrita à geração. Uma geração restaurada exige nova conferência.
-- Para empresas com liberação central, o gravador usa o documento privado no mesmo fluxo transacional da venda. O painel usa a mesma decisão por empresa, enquanto o checkout exige sessão e permissão para vender. O gravador mantém as validações de Espaço, centavos, estoque e recibos existentes. A política geral de versões, quando ativa, ainda pode restringir novas autorizações.
+- Para empresas com liberação central, o gravador usa o documento privado no mesmo fluxo transacional da venda. O painel usa a mesma decisão por empresa, enquanto o checkout exige sessão e permissão para vender. O relato do aparelho e a consulta do checkout usam a mesma decisão para a empresa, a geração e a permissão de venda. A tela Todas as empresas mostra Liberado tanto para o escopo legado quanto para autorizações centrais ativas. O gravador mantém as validações de Espaço, centavos, estoque e recibos existentes. A política geral de versões, quando ativa, ainda pode restringir novas autorizações.
 - **Pausar novas autorizações** impede novas negociações e mantém o gravador para os pacotes legítimos já preparados. Um aparelho offline ou uma sessão já autorizada pode continuar com a autorização anterior até reconectar ou renegociar. Conferir as filas antes de remover o suporte do gravador. A aplicação não distingue pela data de envio se um pacote offline foi montado antes da pausa.
 
 ## Implantação da V242.18.1
@@ -26,6 +26,7 @@
    Manter o modo de atualização em vigor. O desconto central, por si só, não inclui a empresa no público
    de atualização forçada. O prazo de versão mínima do desconto só pode forçar recarga para empresas centralmente
    autorizadas no público selecionado em modo automático ou obrigatório. O piloto legado mantém a regra vigente.
+
 4. Integrar o SHA validado na main sem sobrescrever commits concorrentes e deixar o GitHub Pages publicar.
    Conferir o SHA servido, o GET_VERSION, os recursos da sacolinha e do painel, o PWA e a capacidade no piloto.
    Conferir o painel com a conta master. Os smokes de escrita e vendas permanecem no Emulator. A ativação
@@ -36,13 +37,38 @@
    o gravador compatível, com a chave central ativa nele, até confirmar o escoamento. Desligar essa chave
    ou restaurar um gravador anterior só é seguro após comprovar que nenhuma operação depende dele.
 
+## Guard de deploy
+
+Para cada função, rodar os três comandos abaixo uma vez com PHASE=preserve e depois, na segunda etapa, com
+PHASE=enable-central. FUNCTION deve ser um dos três nomes acima:
+
+    node scripts/deploy-env-guard.cjs prepare FUNCTION PHASE
+    firebase deploy --only functions:FUNCTION --project adi-festa-controle
+    node scripts/deploy-env-guard.cjs verify FUNCTION
+
+O guard registra somente impressões digitais, revisões e metadados de conferência. Ele preserva a configuração
+de cada Function individualmente, incluindo variáveis que não estão na lista de escopos conhecidos. Na etapa
+de ativação, a única alteração permitida nos valores é ligar a chave central da Function selecionada.
+A verificação exige revisão nova atendendo ao tráfego, configuração preservada e as demais revisões intactas.
+O arquivo temporário de ambiente fica fora do Git e é removido ao validar. Se uma verificação falhar, interromper
+a sequência e conferir a diferença antes de publicar a próxima Function.
+
+## Compatibilidade das instalações
+
+O piso central é **V242.17**. A V242.16.2 já tem desconto no piloto antigo, mas o checkout não informa a versão
+precisa e a capacidade na negociação e o app ainda não registra a instalação. A V242.17 (`1555226`) é a primeira a
+combinar essas capacidades, as leituras do desconto e a fila com a versão original. O painel recebe o piso
+do servidor, o relato e a consulta checam o piso e a capacidade declarada, e o gravador central confere a
+versão na origem do pacote junto das validações comerciais. A versão que envia ou reenvia um pacote não
+substitui a versão que o criou. O piso não altera o escopo legado da Adi Festa nem a trava da maquininha.
+
 ## Validação antes da autorização
 
 - A sacolinha usa os mesmos modos de desconto no desktop e no mobile. O desktop mantém a edição manual de preço separada, com precisão de até quatro casas no campo e duas casas nos valores exibidos da venda.
 - O painel distingue versão de referência, versão desatualizada, ausência de comunicação por 30 dias ou mais, e informações insuficientes. O inventário observado não substitui a confirmação da frota.
 - A pausa tem efeito na próxima consulta de capacidade. Uma aba já aberta pode manter a autorização até sair e voltar a **Vender** ou reconectar. A pausa não é uma revogação instantânea de sessões ou filas. Se for necessário suspender a operação imediatamente numa empresa, combinar o fechamento das sacolinhas ativas e a conferência das filas antes de qualquer intervenção no gravador.
 
-- 44 testes direcionados de desconto, dispositivos, política e identidade passaram. No Firestore Emulator,
+- 47 testes direcionados de desconto, dispositivos, política e identidade passaram. No Firestore Emulator,
   23 testes passaram, inclusive a separação entre liberação de desconto e público de atualização, acesso
   master, pausa, fila original e retentativa sem duplicar venda ou estoque.
 - A suíte JavaScript teve 1.295 aprovações e as mesmas 65 falhas da base 5015ec4, comparadas pelo nome.

@@ -3,6 +3,8 @@
 const { createHash } = require('node:crypto');
 const { FieldPath, Timestamp } = require('firebase-admin/firestore');
 const { HttpsError } = require('firebase-functions/v2/https');
+const { operationalPermissions } = require('./operational-commit-service');
+const { computeAccess } = require('./subscription-service');
 const { couponFirestoreService } = require('./coupon-firestore-service');
 const { assertWritable, generation, validId } = require('./workspace-reset-policy');
 const {
@@ -11,7 +13,7 @@ const {
 const { deviceDiscountCapability } = require('./device-discount-capability');
 const rollout = require('./item-discount-rollout');
 const { publishedReleaseTracker, effectiveReference } = require('./published-release');
-const { MIN_MANAGED_VERSION, enabledByConfig, readCompanyGrant, setCompanyGrant } = require('./item-discount-company-grants');
+const { MIN_MANAGED_VERSION, supportsManagedDiscount, enabledByConfig, readCompanyGrant, setCompanyGrant } = require('./item-discount-company-grants');
 
 const POLICY_PATH = 'platformVersionPolicy/current';
 const REPORT_INTERVAL_MS = 30 * 60 * 1000;
@@ -95,8 +97,7 @@ function publishedView(published) {
 // Version evidence for item discount: the device says it supports it and runs at least the minimum.
 function supportsItemDiscount(record, policy) {
   const minVersion = policy.operations.item_discount?.minVersion;
-  return record?.capabilities?.item_discount === true &&
-    (compareVersions(record.appVersion, MIN_MANAGED_VERSION) ?? -1) >= 0 &&
+  return supportsManagedDiscount(record?.appVersion, record?.capabilities) &&
     (!minVersion || compareVersions(record.appVersion, minVersion) >= 0);
 }
 
@@ -134,7 +135,7 @@ function deviceManagementService(db, {
         (memberSnapshot.exists ? member?.status !== 'active' || member.uid && member.uid !== uid
           : business.legacyAccessDisabled === true))
       throw new HttpsError('permission-denied', 'Vínculo ativo com a empresa obrigatório.');
-    return { uid, profile: { ...user, role: member?.role || user.role }, business: { ...business, id: businessId } };
+    return { uid, user, member, profile: { ...user, role: member?.role || user.role }, business: { ...business, id: businessId } };
   }
 
   async function authorizeAdmin(tx, uid) {
@@ -163,19 +164,26 @@ function deviceManagementService(db, {
     const budget = policyRef.collection('installationBudgets').doc(hash([businessId, workspaceGeneration, uid]));
     const instant = Number(now());
     const clock = Timestamp.fromMillis(instant);
-    const { configuredPolicy, operations, nextReportMs } = await db.runTransaction(async tx => {
-      const { business } = await workspaceContext(tx, uid, businessId);
+    const { configuredPolicy, operations, nextReportMs, discount } = await db.runTransaction(async tx => {
+      const { business, user, member } = await workspaceContext(tx, uid, businessId);
       assertWritable(business, workspaceGeneration);
       const [previousSnapshot, policySnapshot] = await Promise.all([tx.get(installation), tx.get(policyRef)]);
       const { policy: configuredPolicy } = storedPolicy(policySnapshot);
+      const legacy = rollout.enabledFor(businessId, workspaceGeneration);
+      const companyGrant = legacy ? null : await quietly(() => readCompanyGrant(db, businessId, workspaceGeneration, tx));
+      const { has } = operationalPermissions(business, user, member, uid);
+      const operationAllowed = has('sales.create') && computeAccess(business.subscription || {}).canMutate;
+      const discount = operationAllowed && !legacy && !companyGrant
+        ? { allowed: false, reason: 'policy_unavailable' }
+        : await discountCapability.decide({ businessId, generation: workspaceGeneration, operationAllowed,
+          version: data.appVersion, capabilities: data.capabilities, companyGrant, policySnapshot });
       // The per-operation minimum can force an update. Central enrollment alone must not
       // add a company to the update audience. Keep the existing rule for the legacy pilot.
       const centralAudience = configuredPolicy.updateMode !== 'optional' &&
         (configuredPolicy.updateAudience === 'all' ||
           configuredPolicy.updateScopes.includes(businessId + ':' + workspaceGeneration));
       const sendMinimum = policyEnabled() && Boolean(configuredPolicy.operations.item_discount) &&
-        (rollout.enabledFor(businessId, workspaceGeneration) ||
-          (centralAudience && (await readCompanyGrant(db, businessId, workspaceGeneration, tx)).status === 'enabled'));
+        (legacy || (centralAudience && companyGrant?.status === 'enabled'));
       const previous = previousSnapshot.data(), previousTime = timestampMillis(previous?.lastSeenAt);
       const changed = previous?.deviceType !== data.deviceType || previous?.appVersion !== data.appVersion ||
         previous?.updateState !== data.updateState ||
@@ -200,6 +208,7 @@ function deviceManagementService(db, {
       return {
         configuredPolicy,
         operations: sendMinimum ? configuredPolicy.operations : {},
+        discount,
         nextReportMs: write ? REPORT_INTERVAL_MS : Math.max(0, interval - age),
       };
     });
@@ -221,6 +230,9 @@ function deviceManagementService(db, {
         itemDiscount: { mode: policy.itemDiscount.mode },
       },
       update: evaluateUpdate(policy, data.appVersion, instant),
+      itemDiscountCreationEnabled: discount.allowed,
+      itemDiscountAvailabilityReason: discount.reason,
+      itemDiscountMinimumVersion: MIN_MANAGED_VERSION,
       nextReportMs,
     };
   }
@@ -308,8 +320,9 @@ function deviceManagementService(db, {
           businessId, workspaceGeneration, nextCursor, targetVersion: reference.version, referenceSource: reference.source,
           itemDiscountCentralEnabled: enabledByConfig() && !rollout.enabledFor(businessId, workspaceGeneration),
           itemDiscountCompanyGrant: companyGrant,
+          itemDiscountMinimumVersion: MIN_MANAGED_VERSION,
           installations: await Promise.all(page.map(document =>
-            installationView(document.data(), company, reference.version, names, companyGrant))),
+            installationView(document.data(), company, reference.version, names, companyGrant, policySnapshot))),
         };
       }
       default:
@@ -347,7 +360,7 @@ function deviceManagementService(db, {
     return names;
   }
 
-  async function installationView(record, company, targetVersion, names, companyGrant) {
+  async function installationView(record, company, targetVersion, names, companyGrant, policySnapshot) {
     const lastSeenAt = timestampMillis(record.lastSeenAt);
     return {
       installationId: record.installationId,
@@ -363,7 +376,7 @@ function deviceManagementService(db, {
       status: classifyDevice({ version: record.appVersion, lastSeenAt }, { targetVersion, now: Number(now()) }),
       // Server grant for item discount, kept apart from the version the device reports.
       itemDiscount: await discountCapability.decide({ businessId: company.businessId, generation: company.workspaceGeneration,
-        operationAllowed: true, version: record.appVersion, capabilities: record.capabilities, companyGrant }),
+        operationAllowed: true, version: record.appVersion, capabilities: record.capabilities, companyGrant, policySnapshot }),
     };
   }
 
@@ -398,7 +411,7 @@ function deviceManagementService(db, {
     const grantsByCompany = new Map(grants);
     const installations = await Promise.all(current.map(document => {
       const company = companies.get(document.ref.parent.parent.id);
-      return installationView(document.data(), company, reference.version, names, grantsByCompany.get(company.businessId));
+      return installationView(document.data(), company, reference.version, names, grantsByCompany.get(company.businessId), policySnapshot);
     }));
     await authorizeRead(uid);
     return {

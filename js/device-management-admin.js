@@ -342,7 +342,8 @@
       const grantButton = select(state, "[data-device-discount-action]");
       grantButton.textContent = status === "enabled" ? "Pausar novas autorizações" : "Confirmar aparelhos e liberar";
       const company = state.companies.rows.find(row => row.businessId === state.companyId);
-      grantButton.disabled = Boolean(page.changingGrant || !company?.active || company.workspaceGeneration !== page.generation);
+      grantButton.disabled = Boolean(page.changingGrant || !company?.active || company.workspaceGeneration !== page.generation ||
+        (status !== "enabled" && !page.itemDiscountMinimumVersion));
     }
     if (!page.loaded) {
       list.innerHTML = `<div class="device-admin-empty">${icon(state.companyId ? "loader-circle" : "building-2")}<p>${state.companyId ? "Carregando instalações…" : "Selecione uma empresa para consultar suas instalações."}</p></div>`;
@@ -377,6 +378,7 @@
       if (Object.hasOwn(result, "referenceSource")) page.referenceSource = result.referenceSource || null;
       page.itemDiscountCentralEnabled = result.itemDiscountCentralEnabled === true;
       page.itemDiscountCompanyGrant = result.itemDiscountCompanyGrant;
+      page.itemDiscountMinimumVersion = VERSION.test(result.itemDiscountMinimumVersion || '') ? result.itemDiscountMinimumVersion : null;
       page.rows = mergeRows(page.rows, result.installations, row => JSON.stringify([row.businessId, row.installationId, row.uid]));
       page.cursor = result.nextCursor || null;
       page.loaded = true;
@@ -408,9 +410,9 @@
     if (!page.itemDiscountCentralEnabled || !grant || page.changingGrant) return;
     const enabling = grant.status !== "enabled";
     const company = state.companies.rows.find(row => row.businessId === businessId);
-    if (!company?.active || company.workspaceGeneration !== page.generation) return;
+    if (!company?.active || company.workspaceGeneration !== page.generation || (enabling && !page.itemDiscountMinimumVersion)) return;
     const message = enabling
-      ? `Confirma que todos os aparelhos em uso em ${company.name} foram conferidos, inclusive os que não aparecem nesta lista, e executam V242.17 ou posterior? A confirmação libera o desconto para quem tem permissão de vender.`
+      ? `Confirma que todos os aparelhos em uso em ${company.name} foram conferidos, inclusive os que não aparecem nesta lista, e executam V${page.itemDiscountMinimumVersion} ou posterior? A confirmação libera o desconto para quem tem permissão de vender.`
       : `Pausar novas autorizações de desconto em ${company.name}? A pausa só vale para novas consultas ao servidor. As operações já autorizadas ou na fila não são canceladas.`;
     if (!window.confirm(message)) return;
     const feedback = select(state, "[data-device-discount-feedback]");

@@ -8,7 +8,7 @@
   const changeInterval = 60_000;
   const minimumDelay = 15_000;
   let lastKey = "", lastSent = "", lastReport = 0, nextReport = interval, timer, pending;
-  let lastPolicy = null, discountReason = "";
+  let lastPolicy = null, discountStatus = null, discountCheck = 0;
 
   function origin() {
     try {
@@ -62,6 +62,7 @@
       deviceType:deviceType(), appVersion, updateState:window.PwaUpdate?.getState?.() || "unknown",
       capabilities:{device_management:true,item_discount:window.AdiFestaBuild?.itemDiscountCreationEnabled === true},
     };
+    const check = ++discountCheck;
     const send = Promise.resolve().then(() => {
       if (origin() !== scope) return null;
       return window.FirebaseCallable("reportDeviceVersion", payload);
@@ -72,6 +73,8 @@
       if (origin() !== scope || data?.businessId !== scope.businessId || data.workspaceGeneration !== scope.workspaceGeneration) return;
       nextReport = Math.max(minimumDelay, Number(data.nextReportMs) || interval);
       lastPolicy = data.update || null;
+      if (check === discountCheck && typeof data.itemDiscountCreationEnabled === "boolean")
+        discountStatus = {scope, reason:data.itemDiscountAvailabilityReason || ""};
       window.PwaUpdate?.setPolicy?.(lastPolicy);
       notify();
     } catch {
@@ -99,8 +102,9 @@
   addEventListener("firebase-session-cleared", () => {
     if (timer) clearTimeout(timer);
     timer = null;
-    lastKey = lastSent = discountReason = "";
-    lastPolicy = null;
+    lastKey = lastSent = "";
+    lastPolicy = discountStatus = null;
+    discountCheck++;
     window.PwaUpdate?.setPolicy?.(null);
     notify();
   });
@@ -150,7 +154,8 @@
     root.querySelector("[data-device-update-title]").textContent = "Versão em uso: " + (window.AdiFestaBuild?.appVersion || "desconhecida");
     root.querySelector("[data-device-update-button]").hidden = !ready;
     const reason = root.querySelector("[data-device-feature-reason]");
-    reason.textContent = discountReasons[discountReason] || "";
+    const latestReason = discountStatus?.scope === origin() ? discountStatus.reason : "";
+    reason.textContent = discountReasons[latestReason] || "";
     reason.hidden = !reason.textContent;
   }
 
@@ -171,8 +176,10 @@
     canAdmin,
     settingsMarkup, bindSettings,
     setDiscountReason(reason) {
-      if (discountReason === reason) return;
-      discountReason = reason || "";
+      const scope = origin();
+      discountCheck++;
+      if (discountStatus?.scope === scope && discountStatus.reason === reason) return;
+      discountStatus = {scope, reason:reason || ""};
       notify();
     },
   });

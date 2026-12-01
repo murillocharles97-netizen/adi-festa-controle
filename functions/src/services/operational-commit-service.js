@@ -14,7 +14,7 @@ const {operationalId}=require('../shared/operational-id');
 const Policy=require('../shared/permission-policy');
 const SaleMoney=require('../shared/sale-money');
 const ItemDiscountRollout=require('./item-discount-rollout');
-const {readCompanyGrant}=require('./item-discount-company-grants');
+const {MIN_MANAGED_VERSION,readCompanyGrant,supportsManagedDiscountVersion}=require('./item-discount-company-grants');
 const {deviceDiscountCapability}=require('./device-discount-capability');
 const {validateFlexibleServices}=require('./flexible-service-validation');
 const INSTALLMENT_CREATION_ENABLED = true; // Compatible rollback pauses only new plans.
@@ -46,6 +46,15 @@ const same=(a,b)=>Math.abs(Number(a)-Number(b))<0.000001;
 const hasVariants=product=>product.productType==='variable'||product.productType==='recurring'&&product.hasVariations===true;
 const sameValue=(a,b)=>canonical(a?.toDate?.().toISOString()??a)===canonical(b?.toDate?.().toISOString()??b);
 
+function operationalPermissions(business,user,member,uid){
+  const role=member?.role||user.role,owner=member?member.role==='owner':business.ownerId===uid&&role==='owner';
+  // Legacy grants in editable profile maps are NOT an authorization source.
+  // Only the immutable legacy role/canonical owner retains its previous duties.
+  const legacyCashier=Object.fromEntries(['sales.create','customers.view','customers.edit','customers.receiveDebt','products.view','inventory.view'].map(key=>[key,true]));
+  const has=p=>owner||(member?Policy.has(member,p):role==='cashier'?Policy.has({permissions:legacyCashier},p):['admin','manager'].includes(role)&&p!=='exportCRM');
+  return {role,owner,has};
+}
+
 // The caller supplies an intent/old offline envelope, NEVER an Admin write plan.
 // The existing transaction arithmetic is buffered; these independent guards
 // validate every actual read/write before ANY Admin write is flushed.
@@ -63,11 +72,7 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
   assertWritable(business,item.workspaceGeneration??0);
   const access=computeAccess(business.subscription||{});
   if(gen(business)!==gen(item)||!readOnly&&!access.canMutate)fail('Plano ou geração sem acesso de escrita.');
-  const role=member?.role||user.role,owner=ms.exists?member.role==='owner':business.ownerId===uid&&role==='owner';
-  // Legacy grants in editable profile maps are NOT an authorization source.
-  // Only the immutable legacy role/canonical owner retains its previous duties.
-  const legacyCashier=Object.fromEntries(['sales.create','customers.view','customers.edit','customers.receiveDebt','products.view','inventory.view'].map(key=>[key,true]));
-  const has=p=>owner||(ms.exists?Policy.has(member,p):role==='cashier'?Policy.has({permissions:legacyCashier},p):['admin','manager'].includes(role)&&p!=='exportCRM');
+  const {role,owner,has}=operationalPermissions(business,user,member,uid);
   const c={uid,bid,business,user,member,owner,role,has,access};
   c.space=async id=>{
    validId(id,'Espaço');const value=(await tx.get(db.doc(`financialSpaces/${id}`))).data();
@@ -150,11 +155,11 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
   if(request.data?.kind==='sync_protocol')return db.runTransaction(async tx=>{
    const d=request.data,c=await context(tx,request,{businessId:d.businessId,userId:request.auth?.uid,workspaceGeneration:d.workspaceGeneration??0},{readOnly:true});
    const feature=await discountCapability.decide({businessId:c.bid,generation:gen(c.business),
-    operationAllowed:c.has('sales.create')&&c.access.canMutate,version:d.appVersion,capabilities:d.deviceCapabilities});
+    operationAllowed:c.has('sales.create')&&c.access.canMutate,version:d.appVersion,capabilities:d.deviceCapabilities,transaction:tx});
    return {businessId:c.bid,workspaceGeneration:gen(c.business),protocolVersion:1,fiadoHistoryWriteVersion:1,
     fiadoReceiptRouteVersion:1,fiadoScopedReceiptVersion:1,fiadoReceiptProofVersion:RECEIPT_PROOF_VERSION,
     paymentRecoveryVersion:1,historyActivationEnabled:HISTORY_ACTIVATION_ENABLED,newInstallmentsEnabled:INSTALLMENT_CREATION_ENABLED,
-    itemDiscountCreationEnabled:feature.allowed,itemDiscountAvailabilityReason:feature.reason};
+    itemDiscountCreationEnabled:feature.allowed,itemDiscountAvailabilityReason:feature.reason,itemDiscountMinimumVersion:MIN_MANAGED_VERSION};
   });
   const item=JSON.parse(JSON.stringify(request.data?.item||{}));
   if(Buffer.byteLength(JSON.stringify(item))>750*1024)fail('Operação excede o limite seguro.','invalid-argument');
@@ -463,6 +468,9 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
     // Pausing negotiation preserves the writer for originals already queued.
     if(!['enabled','paused'].includes(grant.status))
      fail('A criação de vendas com desconto por produto está pausada. Preserve o original para conferência.','failed-precondition');
+    // The envelope retains its original creator version even when a newer app replays it.
+    if(!supportsManagedDiscountVersion(item.createdByAppVersion))
+     fail('Versão original incompatível com a liberação central do desconto por produto. Preserve o original para conferência.','failed-precondition');
    }
    if(!lineDiscounts && (sale.discountBreakdown!==undefined||sale.itens.some(i=>i.descontoItem!==undefined||i.descontoItemCents!==undefined||i.descontoGeralCents!==undefined)))
     fail('Política de desconto por produto ausente.','invalid-argument');
@@ -806,4 +814,4 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
  return{commit,receipt,recognizePreservedPayment,authorize:context};
 }
 // Exported read-only so typed maintenance commands honor the same containment switch.
-module.exports={operationalCommitService,HISTORY_ACTIVATION_ENABLED};
+module.exports={operationalCommitService,operationalPermissions,HISTORY_ACTIVATION_ENABLED};

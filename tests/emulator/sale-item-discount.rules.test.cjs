@@ -9,6 +9,7 @@ const admin = createRequire(resolve('functions/package.json'));
 const { initializeApp, deleteApp } = admin('firebase-admin/app');
 const { getFirestore } = admin('firebase-admin/firestore');
 const { operationalCommitService } = require('../../functions/src/services/operational-commit-service');
+const { MIN_MANAGED_VERSION } = require('../../functions/src/services/item-discount-company-grants');
 const Money = require('../../functions/src/shared/sale-money');
 const { saleExchangeService } = require('../../functions/src/services/sale-exchange-service');
 const { harness, bridge } = require('../helpers/fiado-cancellation-harness.cjs');
@@ -84,7 +85,7 @@ function draft(fixture, options = {}) {
   const sale = frontend.c.Vendas.registrar(entry);
   const packet = {
     operationId: sale.operationId, businessId, userId: uid, workspaceGeneration: 0,
-    syncProtocolVersion: 1, payloadVersion: 4,
+    syncProtocolVersion: 1, payloadVersion: 4, createdByAppVersion: MIN_MANAGED_VERSION,
     payload: { eventKind: 'sale', writes: bridge(frontend.c.diffWrites(before, frontend.data())) },
   };
   return { sale, packet };
@@ -239,7 +240,8 @@ test('liberação central exige frota confirmada e escoa a fila original após p
   const flag='VECONI_ITEM_DISCOUNT_CENTRAL_ENABLED', priorFlag=process.env[flag];
   process.env[flag]='true';
   try {
-    const devices=deviceManagementService(db,{assertPlatformOwner:context=>{
+    let now=Date.now();
+    const devices=deviceManagementService(db,{now:()=>now,assertPlatformOwner:context=>{
       if(context.uid!==master.uid)throw Error('Somente administrador de teste');
     }});
     const writer=operationalCommitService(db);
@@ -251,21 +253,64 @@ test('liberação central exige frota confirmada e escoa a fila original após p
       action:'item_discount_grant',businessId:selected.businessId,workspaceGeneration:0,
       expectedRevision:0,transition:'enable',compatibilityConfirmed:true,...fields,
     }});
-    assert.equal((await proof(selected)).itemDiscountAvailabilityReason,'server_scope_required');
+    let appVersion='242.16.2';
+    const installationId=randomUUID();
+    const heartbeat=(fixture,capabilities={device_management:true,item_discount:true})=>devices.report({
+      auth:{uid:fixture.uid}, data:{businessId:fixture.businessId,workspaceGeneration:0,installationId,
+        deviceType:'mobile',appVersion,updateState:'current',capabilities},
+    });
+    const list=()=>devices.admin({auth:{uid:master.uid},data:{action:'installations',businessId:selected.businessId}});
+    const assertSameDecision=async (fixture, expected, reason) => {
+      const [reported, verified]=await Promise.all([heartbeat(fixture),proof(fixture,appVersion)]);
+      for(const response of [reported,verified]){
+        assert.equal(response.itemDiscountCreationEnabled,expected);
+        assert.equal(response.itemDiscountAvailabilityReason,reason);
+        assert.equal(response.itemDiscountMinimumVersion,MIN_MANAGED_VERSION);
+      }
+    };
+    await assertSameDecision(selected,false,'server_scope_required');
     await assert.rejects(change(selected.uid),{code:'permission-denied'});
     await assert.rejects(change(master.uid,{compatibilityConfirmed:false}),{code:'failed-precondition'});
     await assert.rejects(change(master.uid,{workspaceGeneration:1}),{code:'failed-precondition'});
     assert.deepEqual(await change(master.uid),{status:'enabled',revision:1});
-    assert.equal((await proof(selected)).itemDiscountCreationEnabled,true);
-    assert.equal((await proof(selected,'242.16.2')).itemDiscountCreationEnabled,false);
-    assert.equal((await proof(other)).itemDiscountCreationEnabled,false);
-    const {packet}=discounted(selected);
+    await assertSameDecision(selected,false,'compatibility_unconfirmed');
+    now+=31_000;
+    appVersion=MIN_MANAGED_VERSION;
+    await assertSameDecision(selected,true,'enabled');
+    const upgraded=(await list()).installations.find(row=>row.installationId===installationId);
+    assert.equal(upgraded.appVersion,MIN_MANAGED_VERSION);
+    assert.deepEqual(upgraded.itemDiscount,{allowed:true,reason:'enabled'});
+
+    const employeeUid='qa-reader-'+randomUUID();
+    await db.doc('users/'+employeeUid).set({
+      active:true,businessId:selected.businessId,role:'seller',
+    });
+    await db.doc('businesses/'+selected.businessId+'/members/'+employeeUid).set({
+      uid:employeeUid,status:'active',role:'seller',permissions:{'sales.create':false},
+    });
+    await assertSameDecision({...selected,uid:employeeUid},false,'permission_denied');
+    assert.equal((await heartbeat(selected,{device_management:true})).itemDiscountAvailabilityReason,'compatibility_unconfirmed');
+    assert.equal((await list()).itemDiscountMinimumVersion,MIN_MANAGED_VERSION);
+    await assertSameDecision(other,false,'server_scope_required');
+    delete process.env[flag];
+    await assertSameDecision(selected,false,'server_scope_required');
+    assert.equal((await list()).itemDiscountCentralEnabled,false);
+    process.env[flag]='true';
+
+    const {sale,packet}=discounted(selected);
     const queued=JSON.parse(JSON.stringify(packet));
+    await assert.rejects(selected.commit({...queued,createdByAppVersion:'242.16.2'},writer),/Versão original incompatível/);
+    assert.equal(await selected.count('sales'),0);
+    assert.equal(await selected.count('stockMovements'),0);
+    assert.equal(await selected.count('processedOperations'),0);
     assert.deepEqual(await change(master.uid,{expectedRevision:1,transition:'pause'}),{status:'paused',revision:2});
     await assert.rejects(change(master.uid),{code:'aborted'});
-    assert.equal((await proof(selected)).itemDiscountAvailabilityReason,'feature_disabled');
+    appVersion='242.18.1';
+    await assertSameDecision(selected,false,'feature_disabled');
     await selected.commit(queued,writer);
     assert.equal((await selected.commit(queued,writer)).replayed,true);
+    assertDiscounted(await selected.read('sales',sale.id));
+    assert.equal(await selected.count('processedOperations'),1);
     assert.equal(await selected.count('sales'),1);
     assert.equal(await selected.count('stockMovements'),2);
     assert.equal(await other.count('sales'),0);

@@ -247,7 +247,12 @@ test('a liberação central e o público de atualização permanecem independent
     await unchecked.delete();
 
     assert.deepEqual(await change('enable', 0), { status: 'enabled', revision: 1 });
-    assert.equal((await summary()).itemDiscount.readiness, 'enabled');
+    const all = (await call(master, 'companies', { summary: true, limit: 50 })).companies;
+    for (const businessId of ['adi-festa', tenant.businessId]) {
+      const provision = all.find(company => company.businessId === businessId).summary.itemDiscount;
+      assert.equal(provision.enabled, true);
+      assert.equal(provision.readiness, 'enabled');
+    }
     const listed = await installations();
     assert.deepEqual(listed.itemDiscountCompanyGrant, { status: 'enabled', revision: 1 });
     assert.equal(listed.itemDiscountCentralEnabled, true);

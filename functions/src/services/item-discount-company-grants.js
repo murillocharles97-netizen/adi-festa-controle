@@ -4,8 +4,13 @@ const { HttpsError } = require('firebase-functions/v2/https');
 const { Timestamp } = require('firebase-admin/firestore');
 const { assertWritable, validId } = require('./workspace-reset-policy');
 const rollout = require('./item-discount-rollout');
+const { compareVersions } = require('./device-release-policy');
 
+// First release with managed installation reports and versioned discount negotiation.
 const MIN_MANAGED_VERSION = '242.17';
+const supportsManagedDiscountVersion = version => (compareVersions(version, MIN_MANAGED_VERSION) ?? -1) >= 0;
+const supportsManagedDiscount = (version, capabilities) =>
+  supportsManagedDiscountVersion(version) && capabilities?.item_discount === true;
 const enabledByConfig = () => process.env.VECONI_ITEM_DISCOUNT_CENTRAL_ENABLED === 'true';
 const grantRef = (db, businessId) => db.doc(`platformVersionPolicy/current/itemDiscountGrants/${businessId}`);
 
@@ -51,4 +56,4 @@ async function setCompanyGrant({db, tx, uid, data, now}) {
   return {status,revision};
 }
 
-module.exports = {MIN_MANAGED_VERSION,enabledByConfig,readCompanyGrant,setCompanyGrant};
+module.exports = {MIN_MANAGED_VERSION,supportsManagedDiscountVersion,supportsManagedDiscount,enabledByConfig,readCompanyGrant,setCompanyGrant};
