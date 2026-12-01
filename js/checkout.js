@@ -1129,7 +1129,8 @@ window.Checkout = (() => {
       if (!quote) return;
       discountPricing = pricing;
       discountKind = {amount:"valor",percent:"percentual",total:"valor_final_manual"}[type];
-      if (otherField) otherField.value = "0";
+      if (type === "total") clearGeneralDiscountFields();
+      else if (otherField) otherField.value = "0";
       invalidateAttempt();
       renderDiscountChanges(quote);
     } catch (error) {
@@ -1230,7 +1231,14 @@ window.Checkout = (() => {
   function drawCart() {
     const host = document.querySelector("#cart");
     if (!host) return;
-    if (!cart.length) discountPricing = null;
+    if (!cart.length && !activeAttempt?.locked && !hasSavedSaleAttempt()) {
+      // Remove the discounted draft using its own key before resetting the pricing mode.
+      if (discountPricing) saveDraft();
+      discountPricing = null;
+      discountKind = null;
+      manual = false;
+      clearGeneralDiscountFields();
+    }
     updateBeneficiaryField();
     const quote = quoteCart();
     const clientId = document.querySelector("#sale-client")?.value || null;
@@ -1295,8 +1303,12 @@ window.Checkout = (() => {
         }
         trigger.toggleAttribute("data-item-discount-active",active);
       }
+      const priceInput = row.querySelector("[data-item-price]");
+      const basePrice = Number((item.precoBaseUnitario ?? item.precoFinalUnitario).toFixed(4));
+      const basePriceChanged = priceInput && Number(priceInput.value) !== basePrice;
+      if (basePriceChanged) priceInput.value = String(basePrice);
       const cached = cachedRows?.get(row.dataset.cartLine);
-      if (cached && (pricesChanged || activeChanged)) cached.html = cartRow(item,allowDiscount,line).html;
+      if (cached && (pricesChanged || activeChanged || basePriceChanged)) cached.html = cartRow(item,allowDiscount,line).html;
     }
     renderCartTotals(totals(cart,quote),quote,document.querySelector("#sale-client")?.value || null,false);
     const mobileTotal = document.querySelector(".mobile-sale-page #finish-sale strong");
@@ -1366,14 +1378,34 @@ window.Checkout = (() => {
       drawCart();
     };
   }
-  const distribute = (value) => {
-    const t = totals(),
-      factor = t.original ? Math.max(0, Number(value) || 0) / t.original : 0;
+  function clearGeneralDiscountFields() {
+    control("discount-value").value = "0";
+    control("discount-percent").value = "0";
+  }
+  const distribute = (value, original = totals().original) => {
+    const factor = original ? Math.max(0, Number(value) || 0) / original : 0;
     cart.forEach(
       (i) =>
         (i.precoFinalUnitario = Number((i.precoOriginal * factor).toFixed(4))),
     );
   };
+  function drawAfterCartItemsChanged() {
+    if (!control("cart")) return;
+    if (!discountPricing && cart.length) {
+      if (discountKind === "valor") {
+        const original = totals().original;
+        distribute(original - Math.max(0, Number(control("discount-value").value) || 0), original);
+      } else if (discountKind === "percentual") {
+        const percent = Math.min(100, Math.max(0, Number(control("discount-percent").value) || 0));
+        const original = totals().original;
+        distribute(original * (1 - percent / 100), original);
+      } else if (discountKind === "valor_final_manual") {
+        const original = totals().original;
+        distribute(Math.min(Number(control("manual-total").value), original), original);
+      }
+    }
+    drawCart();
+  }
   function addSaleItem(item, options = {}) {
     if(window.PriorSales?.locked?.()){toast('Consulte o registro preservado antes de alterar o carrinho.',true);return false;}
     if(window.PriorSales?.active?.()&&item.productType==='recurring'){toast('Renovações não estão disponíveis no modo venda anterior.',true);return false;}
@@ -1396,7 +1428,7 @@ window.Checkout = (() => {
     } else if (current) current.quantidade += Number(item.quantidade || 1);
     else cart.push(item);
     invalidateAttempt();
-    drawCart();
+    drawAfterCartItemsChanged();
     dispatchEvent(new CustomEvent("sale-item-added", { detail: { item, before, after: before + Number(item.quantidade || 1), first: before === 0, source: options.source || null, variable: Boolean(item.variantId) } }));
     return true;
   }
@@ -1609,7 +1641,8 @@ window.Checkout = (() => {
         discountKind = "item";
       }
       invalidateAttempt();
-      drawCart();
+      if (q) drawAfterCartItemsChanged();
+      else drawCart();
     };
     document.querySelector("#cart").onclick = (e) => {
       const step = e.target.closest("[data-cart-step]"),
@@ -1624,14 +1657,14 @@ window.Checkout = (() => {
           if (!replaceCart(quantity <= 0 ? cart.filter(entry=>entry!==item) :
             cart.map(entry=>entry===item?{...item,quantidade:quantity}:entry))) return;
           invalidateAttempt();
-          drawCart();
+          drawAfterCartItemsChanged();
         }
         return;
       }
       if (b) {
         if (!replaceCart(cart.filter((i) => cartKey(i) !== b.dataset.remove))) return;
         invalidateAttempt();
-        drawCart();
+        drawAfterCartItemsChanged();
       }
     };
     document.querySelector("#discount-value").onchange = (e) => {
@@ -1660,6 +1693,7 @@ window.Checkout = (() => {
       distribute(e.target.value);
       discountKind = "valor_final_manual";
       manual = true;
+      clearGeneralDiscountFields();
       selectedCampaignIds.clear();
       invalidateAttempt();
       drawCart();
