@@ -105,9 +105,16 @@ async function run(browser,base,mobile,theme,scenario){
     await page.locator('[data-item-discount-editor] input').fill('5');
     await page.$eval('[data-item-discount-apply]',node=>node.click());
   }
-  await edit(page,'#discount-value','4');
-  const expected=scenario==='mixed'?167.81:173.3;
-  assert.equal(await inspect(page,'final R$4',logs),expected);
+  const finalMode=process.env.GENERAL_QA_FINAL||'amount';
+  const modes={
+    amount:{selector:'#discount-value',input:'4',amount:173.3,mixed:167.81,cents:400},
+    percent:{selector:'#discount-percent',input:'10',amount:159.57,mixed:154.63,cents:1718},
+    total:{selector:'#manual-total',input:'160.00',amount:160,mixed:160,cents:1181},
+  };
+  const {selector,input,amount,mixed,cents}=modes[finalMode];
+  await edit(page,selector,input);
+  const expected=scenario==='mixed'?mixed:amount;
+  assert.equal(await inspect(page,'final '+finalMode,logs),expected);
   if(!mobile) await page.locator('#desktop-continue-sale').click();
   await page.$eval('#finish-sale',node=>node.click());
   await page.waitForSelector('.sale-receipt-paper',{visible:true});
@@ -122,17 +129,17 @@ async function run(browser,base,mobile,theme,scenario){
   assert.equal(receipt.receipt,money);
   assert.ok(receipt.whatsapp.includes(money));
   if(scenario==='mixed'){
-    assert.equal(receipt.generalCents,400);
+    assert.equal(receipt.generalCents,cents);
     assert.equal(receipt.itemCents,549);
     for(const message of [receipt.receiptText,receipt.whatsapp]){
       assert.equal((message.match(/Desconto geral/g)||[]).length,1);
       assert.match(message,/R\$\s*171,81/);
     }
   } else {
-    assert.equal(receipt.discount,4);
+    assert.equal(Math.round(receipt.discount*100),17730-Math.round(expected*100));
     assert.equal(receipt.policy,'unit4-total-cent-v1');
   }
-  console.log(JSON.stringify({mobile,theme,scenario,total:receipt.total,policy:receipt.policy}));
+  console.log(JSON.stringify({mobile,theme,scenario,finalMode,total:receipt.total,policy:receipt.policy}));
  }catch(error){console.log(JSON.stringify({mobile,theme,scenario,logs,error:error.message}));throw error;}
  finally{await context.close();}
 }
