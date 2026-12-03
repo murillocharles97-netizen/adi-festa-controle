@@ -13,6 +13,7 @@ const {manageCustomerDirectory,validateCustomerDirectoryWrites,updateSharedCusto
 const {operationalId}=require('../shared/operational-id');
 const Policy=require('../shared/permission-policy');
 const SaleMoney=require('../shared/sale-money');
+const SaleUndoWindow=require('../shared/sale-undo-window');
 const ItemDiscountRollout=require('./item-discount-rollout');
 const {MIN_MANAGED_VERSION,readCompanyGrant,supportsManagedDiscountVersion}=require('./item-discount-company-grants');
 const {deviceDiscountCapability}=require('./device-discount-capability');
@@ -445,7 +446,11 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
     if(changed(primary.data,original,Object.keys(primary.data)).some(k=>!envelope.includes(k)&&!['deletedAt','active','status','desfeita','cancelledAt','cancelOperationId','financialReversedAt','financialReversalEventId'].includes(k)))fail('Cancelamento não pode reescrever a venda.');
     if(sale.active!==false||!sale.deletedAt||sale.onlineOrderId||sale.paymentIntentId)fail('Transição de cancelamento inválida.');
     const occurred=original.data?.toMillis?.()??Date.parse(original.data||original.createdAt||'');
-    if(!Number.isFinite(occurred)||Date.now()-occurred>5*60*1000||occurred>Date.now()+30000)fail('Use o cancelamento canônico com motivo para vendas antigas.','failed-precondition');
+    // The 5 minutes count until the person undid the sale on the device, not until an unstable
+    // connection delivered it (shared/sale-undo-window.js).
+    const undoWindow=SaleUndoWindow.decide({occurred,requested:SaleUndoWindow.millis(primary.data.deletedAt),received:Date.now(),sameActor:original.actorUid===c.uid});
+    if(!undoWindow.allowed)fail('Use o cancelamento canônico com motivo para vendas antigas.','failed-precondition');
+    if(undoWindow.delayed){const marker=plan.get(ref(c.bid,'processedOperations',item.operationId).path);if(marker)marker.data.delayedUndo={version:1,saleAt:new Date(occurred).toISOString(),requestedAt:new Date(SaleUndoWindow.millis(primary.data.deletedAt)).toISOString()};}
     const latest=await tx.get(ref(c.bid,'sales','__none__').parent.where('spaceId','==',spaceId).orderBy('data','desc').limit(1));
     if(latest.docs[0]?.id!==primary.entityId)fail('Atalho restrito à última venda. Use o cancelamento canônico.','failed-precondition');
     Object.assign(planned('sales',primary.entityId),{status:'cancelado',active:false,operationId:original.operationId,idempotencyKey:original.idempotencyKey||original.operationId,actorUid:original.actorUid,cancelOperationId:item.operationId,cancelledByUid:c.uid});

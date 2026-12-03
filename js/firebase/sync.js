@@ -889,6 +889,33 @@ const untypedUnknownFailure = (item) => item.status === 'error' && item.syncProt
   !item.favoriteRejectedWithoutEffect;
 const needsQueuedReceipt = item => item.syncConfirmationPending === true ||
   Number(item.attempts||0)>0 && transientSyncCodes.has(item.lastErrorCode);
+// Desfazer/vendas presos (V242.18.2): an operation that used its six dispatches while the server
+// receipt answered "absent" was provably not applied. It is renewed for exactly ONE more dispatch
+// at a time:
+// - at once, on a manual Sync or after the connection returns;
+// - otherwise, after a pause.
+// Each renewal reads the receipt again first and resends the SAME operationId, so the server marker
+// prevents a second effect. A repeated server exception therefore costs one dispatch per pause, never
+// a loop. Payments never take this path: an uncertain payment stops at the receipt review.
+const EXHAUSTED_RENEWAL_MS = 15 * 60 * 1000;
+// Six dispatches; after a renewal, exactly one more counted from the attempts at that renewal.
+const retryBudget = item => Number.isSafeInteger(item?.renewalAttemptsFloor) && item.renewalAttemptsFloor >= 6 ? item.renewalAttemptsFloor + 1 : 6;
+function renewableExhaustedOperation(item, {manualRetry = false} = {}) {
+  if (item?.status !== 'error' || item.lastErrorCode !== 'sync-retry-exhausted' || item.syncProtocolVersion !== 1 ||
+      item.syncConfirmationPending !== true || state.operationalProtocol?.queueRecoveryVersion !== 1) return false;
+  const writes = item.payload?.writes;
+  if (!Array.isArray(writes) || !writes.length || writes.some(write => !write || write.entityType === 'payments')) return false;
+  const classification = classifyQueueOperation(item);
+  if (classification.category !== 'error' || classification.reviewReason !== 'sync_receipt_review_required') return false;
+  const last = Date.parse(item.lastAttemptAt);
+  return manualRetry === true || !Number.isFinite(last) || last <= connectionRestoredAt || Date.now() - last >= EXHAUSTED_RENEWAL_MS;
+}
+// A typed server rejection is a known outcome: nothing was applied, so it no longer holds later
+// operations as "unconfirmed" (their own validation still runs on the server). Exhausted and
+// receipt-review items keep holding them: their outcome is still unknown.
+const definitiveServerRejection = item => item?.status === 'error' && item.lastErrorOutcome === 'rejected' &&
+  item.lastErrorStage === 'server_operational_commit' &&
+  !['sync-retry-exhausted', 'sync-receipt-review-required'].includes(String(item.lastErrorCode || ''));
 const isFavoriteProductWrite = (write) =>
   (QUEUE_ENTITY_ALIASES[write.entityType] || write.entityType) === "products" &&
   Object.hasOwn(write.data || {}, "favorito");
@@ -930,7 +957,7 @@ function hasUnconfirmedPredecessor(item,queue){
     if(prior.queueId===item.queueId)break;
     if(prior.businessId===item.businessId&&prior.userId===item.userId&&
       (prior.workspaceGeneration??0)===(item.workspaceGeneration??0)&&
-      (prior.status==='syncing'||needsQueuedReceipt(prior))&&!isFavoriteOnlyPacket(prior)&&
+      (prior.status==='syncing'||needsQueuedReceipt(prior)&&!definitiveServerRejection(prior))&&!isFavoriteOnlyPacket(prior)&&
       !['resolved','archived'].includes(classifyQueueOperation(prior).category)&&
       (!prior.payload?.writes?.length||[...footprint(prior)].some(key=>affected.has(key))))return true;
   }
@@ -3387,7 +3414,7 @@ async function commitQueueItem(item, { checkingPreviousAttempt = false } = {}) {
       catch(error){if(unknownSyncOutcome(error))error.syncReceiptUnreachable=true;throw error;}
       if(previous==='applied')return null;
       if(item.payload.writes.some(write=>write.entityType==='payments'&&write.operation==='create'))throw queuedReceiptReview();
-      if(Number(item.attempts||0)>=6)throw Object.assign(
+      if(Number(item.attempts||0)>=retryBudget(item))throw Object.assign(
         Error('O servidor não confirmou esta operação após as tentativas automáticas. Confira os detalhes antes de repetir.'),{code:'sync-retry-exhausted'});
     }
     assertSession();
@@ -4438,6 +4465,16 @@ async function processSyncQueue(options = {}) {
       changedCollections = new Set();
     for (const queued of [...queue]) {
       assertSession();
+      if (renewableExhaustedOperation(queued, {manualRetry})) {
+        const live = readQueue(), at = live.findIndex(item => item.queueId === queued.queueId);
+        if (at >= 0 && live[at].operationId === queued.operationId && JSON.stringify(live[at].payload) === JSON.stringify(queued.payload)) {
+          live[at] = {...live[at], status: 'pending', syncConfirmationPending: true,
+            exhaustedRenewals: Number(live[at].exhaustedRenewals || 0) + 1, exhaustedRenewedAt: now(),
+            renewalAttemptsFloor: Math.max(6, Number(live[at].attempts || 0))};
+          saveQueue(live);
+          Object.assign(queued, live[at]);
+        }
+      }
       // Keep the rejected financial packet byte-for-byte intact, even on manual Sync.
       // Independent clients can proceed; dependent financial projections must wait.
       if (paymentQueueRequiresReview(queued) || paymentQueueDependsOnReview(queued, readQueue())) {
@@ -4616,7 +4653,7 @@ async function processSyncQueue(options = {}) {
           // without consuming the dispatch budget.
           const attempts = Number(failed[failedIndex].attempts || 0) + (serverUnreachable ? 0 : 1),
             temporary = unknownOutcome,
-            retryable = temporary && (state.operationalProtocol?.queueRecoveryVersion===1?attempts<=6:attempts<6);
+            retryable = temporary && (state.operationalProtocol?.queueRecoveryVersion===1?attempts<=retryBudget(failed[failedIndex]):attempts<6);
           failed[failedIndex] = {
             ...failed[failedIndex],
             attempts,
