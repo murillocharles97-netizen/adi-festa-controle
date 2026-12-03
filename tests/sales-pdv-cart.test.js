@@ -64,9 +64,9 @@ test("carrinho abre como sheet no mobile e drawer no desktop sem formulário inl
     mobileFixes = read("css/mobile-fixes.css"),
     desktopCss = read("css/desktop-sales.css");
 
-  assert.match(mobile, /summary\.hidden=false/);
-  assert.match(mobile, /summary\.classList\.add\('mobile-open'\)/);
-  assert.match(mobile, /summary\.setAttribute\('aria-hidden','false'\)/);
+  assert.match(mobile, /summary\.hidden\s*=\s*false/);
+  assert.match(mobile, /summary\.classList\.add\(['"]mobile-open['"]\)/);
+  assert.match(mobile, /summary\.setAttribute\(['"]aria-hidden['"],\s*['"]false['"]\)/);
   assert.match(mobile, /event\.key==='Escape'/);
   assert.match(checkoutCss, /\.mobile-sale-page \.pos-summary\[hidden\]:not\(\.mobile-open\)\{display:none!important\}/);
   assert.match(checkoutCss, /\.mobile-sale-page \.pos-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);

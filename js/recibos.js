@@ -197,10 +197,13 @@ window.Modais=(()=>{
     catch{const area=document.createElement('textarea');area.value=text;area.setAttribute('readonly','');area.style.position='fixed';area.style.opacity='0';document.body.append(area);area.select();document.execCommand('copy');area.remove()}
     Utils.toast('Mensagem copiada');
   }
-  function statusMarkup(sale){
-    const pending=typeof window.SyncFirebase?.isSalePending==='function'
+  function syncPending(sale){
+    return typeof window.SyncFirebase?.isSalePending==='function'
       ? window.SyncFirebase.isSalePending(sale)
       : !navigator.onLine||Number(window.SyncFirebaseState?.queueTotal||0)>0;
+  }
+  const completionTitle=pending=>pending?"Venda salva neste aparelho":"Venda concluída";
+  function statusMarkup(sale,pending){
     const checks=[['circle-check','Venda registrada'],['package-check','Estoque atualizado'],sale.status==='fiado'?['wallet-cards','Saldo atualizado']:null,(sale.campaignUpdates||[]).length?['gift','Campanhas processadas']:null].filter(Boolean);
     return`<section class="sale-operation-status">${checks.map(([icon,label])=>`<span><i data-lucide="${icon}"></i>${label}</span>`).join('')}${pending?'<p><i data-lucide="cloud-off"></i> Venda salva neste aparelho e aguardando sincronização.</p>':''}</section>`;
   }
@@ -220,19 +223,19 @@ window.Modais=(()=>{
     if(goHome)Router.ir('inicio');setTimeout(()=>trigger?.isConnected&&trigger.focus(),0);
   }
   function mobileMarkup(sale,customer,business){
-    const date=new Date(sale.data);
-    return`<div class="modal-bg sale-completion-bg viewport-modal"><section class="modal-box mobile-sale-completion viewport-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="sale-completion-title"><header class="sale-completion-head"><span class="sale-success-icon"><i data-lucide="check"></i></span><div><h2 id="sale-completion-title">Venda concluída</h2><p>Pedido #${publicSaleNumber(sale)} · ${date.toLocaleDateString('pt-BR')} às ${date.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</p></div><button class="icon-btn" data-sale-close aria-label="Fechar"><i data-lucide="x"></i></button></header><div class="sale-completion-body viewport-scroll" tabindex="0" role="region" aria-label="Itens e totais do recibo"><div class="receipt-preview">${receiptMarkup(sale,customer,business)}</div>${statusMarkup(sale)}<section class="mobile-sale-success" aria-label="Próxima ação"><button data-sale-next="new"><i data-lucide="shopping-bag"></i>Nova venda</button><button data-sale-next="same" ${sale.clienteId?'':'disabled'}><i data-lucide="user-round"></i>Mesmo cliente</button><button data-sale-next="repeat"><i data-lucide="repeat-2"></i>Repetir itens</button></section></div><footer class="sale-completion-actions"><button class="btn btn-primary" data-sale-share><i data-lucide="share-2"></i>Compartilhar venda</button><button class="btn btn-light" data-sale-close>Fechar</button></footer></section></div>`;
+    const pending=syncPending(sale),date=new Date(sale.data);
+    return`<div class="modal-bg sale-completion-bg viewport-modal"><section class="modal-box mobile-sale-completion viewport-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="sale-completion-title"><header class="sale-completion-head"><span class="sale-success-icon"><i data-lucide="check"></i></span><div><h2 id="sale-completion-title">${completionTitle(pending)}</h2><p>Pedido #${publicSaleNumber(sale)} · ${date.toLocaleDateString('pt-BR')} às ${date.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</p></div><button class="icon-btn" data-sale-close aria-label="Fechar"><i data-lucide="x"></i></button></header><div class="sale-completion-body viewport-scroll" tabindex="0" role="region" aria-label="Itens e totais do recibo"><div class="receipt-preview">${receiptMarkup(sale,customer,business)}</div>${statusMarkup(sale,pending)}<section class="mobile-sale-success" aria-label="Próxima ação"><button data-sale-next="new"><i data-lucide="shopping-bag"></i>Nova venda</button><button data-sale-next="same" ${sale.clienteId?'':'disabled'}><i data-lucide="user-round"></i>Mesmo cliente</button><button data-sale-next="repeat"><i data-lucide="repeat-2"></i>Repetir itens</button></section></div><footer class="sale-completion-actions"><button class="btn btn-primary" data-sale-share><i data-lucide="share-2"></i>Compartilhar venda</button><button class="btn btn-light" data-sale-close>Fechar</button></footer></section></div>`;
   }
-  function desktopMarkup(sale,customer,business){
-    const phone=normalizeSalePhone(customer?.telefone);
-    return`<div class="modal-bg viewport-modal"><section class="modal-box viewport-dialog" role="dialog" aria-modal="true" aria-labelledby="sale-completion-title" tabindex="-1"><header class="modal-head"><div><h3 id="sale-completion-title">Venda concluída</h3><small>Pedido #${publicSaleNumber(sale)}</small></div><button class="icon-btn" data-sale-close aria-label="Fechar"><i data-lucide="x"></i></button></header><div class="receipt-preview viewport-scroll" tabindex="0" role="region" aria-label="Itens e totais do recibo">${receiptMarkup(sale,customer,business)}</div><footer class="modal-foot receipt-actions"><button class="btn btn-light" data-sale-download><i data-lucide="download"></i>Baixar recibo</button><button class="btn btn-whatsapp" data-sale-whatsapp ${phone?'':'disabled'}><i data-lucide="message-circle"></i>Enviar pelo WhatsApp</button><button class="btn btn-primary" data-sale-share><i data-lucide="share-2"></i>Compartilhar</button><button class="btn btn-light" data-sale-close>Concluir</button></footer></section></div>`;
+  function desktopMarkup(sale,customer,business,nextSale){
+    const pending=syncPending(sale),phone=normalizeSalePhone(customer?.telefone);
+    return`<div class="modal-bg viewport-modal"><section class="modal-box viewport-dialog" role="dialog" aria-modal="true" aria-labelledby="sale-completion-title" tabindex="-1"><header class="modal-head"><div><h3 id="sale-completion-title">${completionTitle(pending)}</h3><small>Pedido #${publicSaleNumber(sale)}</small></div><button class="icon-btn" data-sale-close aria-label="Fechar"><i data-lucide="x"></i></button></header><div class="receipt-preview viewport-scroll" tabindex="0" role="region" aria-label="Itens e totais do recibo">${receiptMarkup(sale,customer,business)}${pending?'<div class="sale-operation-status"><p><i data-lucide="cloud-off"></i> Aguardando sincronização.</p></div>':""}</div><footer class="modal-foot receipt-actions"><button class="btn btn-light" data-sale-download><i data-lucide="download"></i>Baixar recibo</button><button class="btn btn-whatsapp" data-sale-whatsapp ${phone?'':'disabled'}><i data-lucide="message-circle"></i>Enviar pelo WhatsApp</button><button class="btn btn-primary" data-sale-share><i data-lucide="share-2"></i>Compartilhar</button><button class="btn btn-light" ${nextSale?'data-sale-next="new"':'data-sale-close'}>Concluir</button></footer></section></div>`;
   }
   function shareMarkup(){
     const message=buildSaleShareMessage(active);
     return`<div class="modal-bg sale-share-bg viewport-modal"><section class="modal-box sale-share-sheet viewport-dialog" role="dialog" aria-modal="true" aria-labelledby="sale-share-title" tabindex="-1"><span class="sale-sheet-handle"></span><header class="modal-head"><div><h3 id="sale-share-title">Compartilhar venda</h3><small>Escolha como deseja compartilhar</small></div><button class="icon-btn" data-share-cancel aria-label="Cancelar compartilhamento"><i data-lucide="x"></i></button></header><div class="sale-share-body viewport-scroll"><div class="sale-share-modes"><button class="active" data-share-mode="text"><i data-lucide="message-square-text"></i><span><b>Resumo em texto</b><small>Recomendado para WhatsApp</small></span></button><button data-share-mode="visual"><i data-lucide="image"></i><span><b>Recibo visual</b><small>Imagem sem salvar na galeria</small></span></button></div><label class="sale-share-preview"><span>Prévia da mensagem</span><textarea id="sale-share-message" readonly>${escapar(message)}</textarea></label><div class="sale-share-tools"><button data-share-edit><i data-lucide="pencil"></i>Editar mensagem</button><button data-share-copy><i data-lucide="copy"></i>Copiar mensagem</button><button data-share-system><i data-lucide="share"></i>Compartilhar pelo sistema</button></div><div class="sale-share-feedback" role="status" aria-live="polite"></div><div class="sale-share-fallback" hidden></div></div><footer class="modal-foot sale-share-actions"><button class="btn btn-light" data-share-cancel>Cancelar</button><button class="btn btn-primary" data-share-submit><i data-lucide="send"></i>Compartilhar</button></footer></section></div>`;
   }
   function restoreCompletion(){
-    if(!active)return;document.querySelector('#modal').innerHTML=isMobile()?mobileMarkup(active.sale,active.customer,active.business):desktopMarkup(active.sale,active.customer,active.business);bindCompletion();
+    if(!active)return;document.querySelector('#modal').innerHTML=isMobile()?mobileMarkup(active.sale,active.customer,active.business):desktopMarkup(active.sale,active.customer,active.business,active.nextSale);bindCompletion();
   }
   function feedback(text,error=false){const node=document.querySelector('.sale-share-feedback');if(node){node.textContent=text;node.classList.toggle('error',error)}}
   async function systemTextShare(message){
@@ -287,9 +290,9 @@ window.Modais=(()=>{
     root.querySelectorAll('[data-sale-next]').forEach(button=>button.onclick=()=>{if(button.disabled)return;const action=button.dataset.saleNext,sale=active.sale;dispatchEvent(new CustomEvent('sale-next-action',{detail:{action,sale}}));closeCompletion(false)});
     window.lucide?.createIcons();
   }
-  function show(sale,customer){
+  function show(sale,customer,{nextSale=false}={}){
     if(!sale?.id)throw Error('A venda precisa estar concluída antes de exibir o recibo.');
-    active={saleCompleted:true,saleId:sale.id,sale,session:window.TeamAccess?.captureSession?.(),customer:customer||null,business:currentBusiness(sale),balanceBefore:sale.saldoAnterior,balanceAfter:sale.saldoAtual,shareStatus:'idle',receiptStatus:'idle',lastAction:'opened',busy:false,trigger:document.activeElement};
+    active={saleCompleted:true,saleId:sale.id,sale,nextSale,session:window.TeamAccess?.captureSession?.(),customer:customer||null,business:currentBusiness(sale),balanceBefore:sale.saldoAnterior,balanceAfter:sale.saldoAtual,shareStatus:'idle',receiptStatus:'idle',lastAction:'opened',busy:false,trigger:document.activeElement};
     active.escapeHandler=event=>{
       if(event.key==='Escape')closeCompletion(true);
       if(event.key==='Tab'){

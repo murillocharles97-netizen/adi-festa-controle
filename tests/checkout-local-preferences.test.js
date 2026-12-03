@@ -15,7 +15,9 @@ function runtime(shared={values:new Map(),records:new Map()}){
     Utils:{uuid:()=>webcrypto.randomUUID(),escapar:String,dinheiro:String,somenteNumeros:value=>String(value||'').replace(/\D/g,''),toast(){}},PhoneUtils:{normalizeBrazilianPhone:value=>value},
     WorkspaceRuntime:{capture:()=>origin},BusinessContext:{hasPermission:permission=>permissions.includes(permission)},FirebaseSession:null,
     CustomEvent:class{constructor(type,options){this.type=type;this.detail=options?.detail;}},Event:class{constructor(type){this.type=type;}},addEventListener(){},removeEventListener(){},dispatchEvent(){},
-    setTimeout:callback=>{const id=++nextTimer;timers.set(id,callback);return id;},clearTimeout:id=>timers.delete(id),
+    location:{hash:"#/vender"},
+    requestAnimationFrame:callback=>{const id=++nextTimer;timers.set(id,callback);return id;},cancelAnimationFrame:id=>timers.delete(id),
+    updateText:(node,value)=>{if(node&&node.textContent!==value)node.textContent=value;},
     document:{querySelector:selector=>({'#modal':modal,'#sale-client':select,'#client-picker-search':pickerDom?.search,'#client-result-list':pickerDom?.results,'#client-result-more':pickerDom?.more}[selector]),querySelectorAll:selector=>selector==='#modal .close'&&pickerDom?[pickerDom.close]:[]},
     clients:()=>({list:()=>c.DB.carregar().clientes,getById:id=>c.DB.carregar().clientes.find(client=>client.id===id)}),availableCustomers:()=>c.DB.carregar().clientes,selectedSalesSpaceId:()=> 'qa-space',refresh(){},quickClient(){throw Error('Unexpected new-client action');},escapar:String,balance:()=>'',norm:String,
   };c.window=c;vm.createContext(c);vm.runInContext(storageSource,c);
@@ -25,7 +27,7 @@ function runtime(shared={values:new Map(),records:new Map()}){
     origin={businessId,workspaceGeneration:generation};c.FirebaseSession={user:{uid},businessId,profile:{businessId,role:'seller'}};
     await c.DB.useBusiness(businessId,{uid,permissionSignature:signature,workspaceGeneration:generation});
   };
-  return{c,shared,open,modal,select,dom:()=>pickerDom,timerCallbacks:()=>[...timers.values()],staged:()=>staged,changes:()=>changes,changeWorkspace:next=>{origin=next;},failPreferenceWrites:()=>{failPreferenceWrites=true;},choose:id=>{vm.runInContext(section(checkoutSource,'  const row =','  const dateLabel =')+'\nthis.openPicker=picker;',c);c.openPicker();modal.onclick({target:{closest:selector=>selector==='[data-choose-client]'?{dataset:{chooseClient:id}}:null}});}};
+  return{c,shared,open,modal,select,dom:()=>pickerDom,timerCallbacks:()=>[...timers.values()],staged:()=>staged,changes:()=>changes,changeWorkspace:next=>{origin=next;},failPreferenceWrites:()=>{failPreferenceWrites=true;},choose:id=>{vm.runInContext(section(checkoutSource,'  const pickerDate =','  const dateLabel =')+'\nthis.openPicker=picker;',c);c.openPicker();modal.onclick({target:{closest:selector=>selector==='[data-choose-client]'?{dataset:{chooseClient:id}}:null}});}};
 }
 
 test('real checkout picker remembers a client without DB.alterar, business persistence or changing a retained queue',async()=>{
@@ -42,7 +44,7 @@ for(const [label,uid,businessId,generation]of [
   ['workspace generation','seller-a','qa-business',1],
 ])test(`stale picker cannot select or remember an old client after changing ${label}`,async()=>{
   const h=runtime();await h.open();let callbacks=0;
-  vm.runInContext(section(checkoutSource,'  const row =','  const dateLabel =')+'\nthis.openPicker=picker;',h.c);
+  vm.runInContext(section(checkoutSource,'  const pickerDate =','  const dateLabel =')+'\nthis.openPicker=picker;',h.c);
   h.c.openPicker(()=>{callbacks++;});const oldHandler=h.modal.onclick;
   await h.open(uid,businessId,'permissions-a',generation);
   const data=JSON.stringify(h.c.DB.carregar()),staged=h.staged(),preferences=JSON.stringify([...h.shared.values]);
@@ -54,7 +56,7 @@ for(const [label,uid,businessId,generation]of [
 
 test('late search from account A cannot render its clients into or select from account B picker',async()=>{
   const h=runtime();await h.open();h.c.DB.salvar({...h.c.DB.carregar(),clientes:[{id:'old-client-a',nome:'OLD ACCOUNT A',telefone:'11999990000'}]});
-  vm.runInContext(section(checkoutSource,'  const row =','  const dateLabel =')+'\nthis.openPicker=picker;',h.c);
+  vm.runInContext(section(checkoutSource,'  const pickerDate =','  const dateLabel =')+'\nthis.openPicker=picker;',h.c);
   h.c.openPicker();const oldDom=h.dom(),oldClick=h.modal.onclick;oldDom.search.value='OLD';oldDom.search.oninput();
   const [lateSearch]=h.timerCallbacks();assert.equal(typeof lateSearch,'function');
   await h.open('seller-b');h.c.openPicker();const nextDom=h.dom();nextDom.results.innerHTML='CURRENT ACCOUNT B';
@@ -66,12 +68,20 @@ test('late search from account A cannot render its clients into or select from a
 });
 
 test('closing cancels picker search and replaced DOM ignores late callbacks even in the same account',async()=>{
-  const h=runtime();await h.open();vm.runInContext(section(checkoutSource,'  const row =','  const dateLabel =')+'\nthis.openPicker=picker;',h.c);
+  const h=runtime();await h.open();vm.runInContext(section(checkoutSource,'  const pickerDate =','  const dateLabel =')+'\nthis.openPicker=picker;',h.c);
   h.c.openPicker();const closedDom=h.dom();closedDom.search.value='QA';closedDom.search.oninput();const [afterClose]=h.timerCallbacks();
   closedDom.close.onclick();assert.equal(h.timerCallbacks().length,0);assert.equal(h.modal.innerHTML,'');afterClose();assert.equal(h.modal.innerHTML,'');assert.equal(closedDom.results.innerHTML,'');
   h.c.openPicker();const replacedDom=h.dom();replacedDom.search.value='QA';replacedDom.search.oninput();const [afterReplacement]=h.timerCallbacks();
   h.c.openPicker();const currentDom=h.dom(),currentMarkup=h.modal.innerHTML;currentDom.results.innerHTML='CURRENT PICKER';afterReplacement();
   assert.equal(currentDom.results.innerHTML,'CURRENT PICKER');assert.equal(h.modal.innerHTML,currentMarkup);assert.equal(replacedDom.results.innerHTML,'');
+});
+
+test('a queued picker search cannot render after leaving the sale route',async()=>{
+  const h=runtime();await h.open();
+  vm.runInContext(section(checkoutSource,'  const pickerDate =','  const dateLabel =')+'\nthis.openPicker=picker;',h.c);
+  h.c.openPicker();const dom=h.dom();dom.search.value='QA';dom.search.oninput();
+  const [lateSearch]=h.timerCallbacks();assert.equal(typeof lateSearch,'function');
+  h.c.location.hash='#/clientes';lateSearch();assert.equal(dom.results.innerHTML,'');
 });
 
 test('recent clients persist after a fresh runtime and are isolated by UID, business and workspace generation',async()=>{
