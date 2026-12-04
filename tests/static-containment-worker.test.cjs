@@ -141,14 +141,22 @@ test('future asset pin and new app shell cannot be mixed into an installed worke
 });
 test('older scripts with an unversioned precache entry still open offline', async () => {
   const h = harness({offline: true});
-  h.cache.set(origin + '/js/storage.js', new Response('LEGACY_PRECACHE'));
-  assert.equal(await (await h.request('/js/storage.js?v=234')).text(), 'LEGACY_PRECACHE');
+  h.cache.set(origin + '/js/utils.js', new Response('LEGACY_PRECACHE'));
+  assert.equal(await (await h.request('/js/utils.js?v=2311-ds2')).text(), 'LEGACY_PRECACHE');
 });
 test('declared unversioned script and legacy alias are served from the installed release even online', async () => {
   const h = harness();
-  h.cache.set(origin + '/js/storage.js', new Response('INSTALLED_SCRIPT'));
-  assert.equal(await (await h.request('/js/storage.js')).text(), 'INSTALLED_SCRIPT');
-  assert.equal(await (await h.request('/js/storage.js?v=234')).text(), 'INSTALLED_SCRIPT');
+  h.cache.set(origin + '/js/utils.js', new Response('INSTALLED_SCRIPT'));
+  assert.equal(await (await h.request('/js/utils.js')).text(), 'INSTALLED_SCRIPT');
+  assert.equal(await (await h.request('/js/utils.js?v=2311-ds2')).text(), 'INSTALLED_SCRIPT');
+  assert.equal(h.calls.some(call => call[0] === 'fetch'), false);
+});
+test('versioned storage serves its release pin and refuses the previous one', async () => {
+  const h = harness({offline: true});
+  const storagePath = '/js/storage.js?v=24219-venda';
+  h.cache.set(origin + storagePath, new Response('RELEASE_STORAGE'));
+  assert.equal(await (await h.request(storagePath)).text(), 'RELEASE_STORAGE');
+  assert.equal((await h.request('/js/storage.js?v=234')).type, 'error');
   assert.equal(h.calls.some(call => call[0] === 'fetch'), false);
 });
 test('missing installed shell and static resources fail without borrowing a newer version', async () => {
