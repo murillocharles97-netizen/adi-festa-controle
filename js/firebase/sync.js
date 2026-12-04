@@ -949,10 +949,19 @@ function favoriteWriteHasPredecessor(item, queue) {
   }
   return false;
 }
+// A receipt marks the sales it pays without touching their items or stock. The products of those
+// sales must not tie it to other clients: one held receipt would otherwise stop every later sale or
+// receipt that shares a product. Client, sale and payment keys still order it; stock writes still count.
+function predecessorProductIds(packet){
+  const writes=Array.isArray(packet.payload?.writes)?packet.payload.writes:[];
+  if(!writes.some(write=>write?.entityType==="payments"&&write.operation==="create"))return queuedProductIds(packet);
+  return queuedProductIds({payload:{writes:writes.filter(write=>!(write?.entityType==="sales"&&write.operation==="update"&&
+    !Object.hasOwn(write.data||{},"itens")&&write.data?.active!==false&&!write.data?.deletedAt))}});
+}
 function hasUnconfirmedPredecessor(item,queue){
   const footprint=packet=>new Set([
     ...(Array.isArray(packet.payload?.writes)?packet.payload.writes:[]).filter(Boolean).map(write=>`${write.entityType}:${write.entityId}`),
-    ...[...queuedProductIds(packet)].map(id=>`products:${id}`),
+    ...[...predecessorProductIds(packet)].map(id=>`products:${id}`),
   ]),affected=footprint(item);
   for(const prior of queue){
     if(prior.queueId===item.queueId)break;

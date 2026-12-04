@@ -245,3 +245,34 @@ test('tela: o recibo do commit confirma sem nova leitura; compartilhar e recibo 
     }
   } finally { h.close(); }
 });
+
+test('recebimento retido segura só o mesmo cliente, a mesma venda e o estoque; produto em comum não prende outros clientes', () => {
+  const context = {needsQueuedReceipt: item => item.syncConfirmationPending === true, definitiveServerRejection: () => false,
+    isFavoriteOnlyPacket: () => false, classifyQueueOperation: () => ({category: 'error'})};
+  vm.createContext(context);
+  vm.runInContext(section('function queuedProductIds(item){', 'function stockQueueDependsOnRejection') +
+    section('// A receipt marks the sales it pays', 'const canAttempt'), context);
+  const base = {businessId: 'qa-empresa', userId: 'qa-usuario', workspaceGeneration: 0};
+  const receipt = (id, client, extra = {}) => ({...base, queueId: id, payload: {writes: [
+    {entityType: 'clients', entityId: client, operation: 'update', data: {saldo: 0}},
+    {entityType: 'sales', entityId: 'venda-' + client, operation: 'update', data: {status: 'pago', ...extra},
+      before: {clienteId: client, itens: [{produtoId: 'qa-produto', quantidade: 1}]}},
+    {entityType: 'payments', entityId: 'pag-' + id, operation: 'create', data: {clienteId: client}},
+    {entityType: 'paymentAllocations', entityId: 'aloc-' + id, operation: 'create', data: {clienteId: client}}]}});
+  const sale = (id, client) => ({...base, queueId: id, payload: {writes: [
+    {entityType: 'sales', entityId: 'venda-' + id, operation: 'create', data: {clienteId: client, itens: [{produtoId: 'qa-produto', quantidade: 1}]}}]}});
+  const held = {...receipt('q1', 'qa-a'), status: 'error', lastErrorCode: 'sync-receipt-review-required', syncConfirmationPending: true};
+  const blocked = item => context.hasUnconfirmedPredecessor(item, [held, item]);
+  assert.equal(blocked(receipt('q2', 'qa-b')), false, 'recebimento de outro cliente com o mesmo produto segue');
+  assert.equal(blocked(sale('q3', 'qa-b')), false, 'venda de outro cliente com o mesmo produto segue');
+  assert.equal(blocked(receipt('q4', 'qa-a')), true, 'mesmo cliente continua esperando');
+  const creditSale = sale('q5', 'qa-a');
+  creditSale.payload.writes.push({entityType: 'clients', entityId: 'qa-a', operation: 'update', data: {saldo: -90}});
+  assert.equal(blocked(creditSale), true, 'venda fiado do mesmo cliente continua esperando');
+  assert.equal(blocked({...sale('q6', 'qa-c'), payload: {writes: [{entityType: 'sales', entityId: 'venda-qa-a', operation: 'update', data: {active: false}}]}}), true,
+    'a mesma venda continua esperando');
+  const heldItems = {...receipt('q7', 'qa-a', {itens: [{produtoId: 'qa-produto', quantidade: 2}]}), status: 'error', syncConfirmationPending: true};
+  assert.equal(context.hasUnconfirmedPredecessor(sale('q8', 'qa-b'), [heldItems, sale('q8', 'qa-b')]), true, 'itens alterados ainda contam o produto');
+  const heldSale = {...sale('q9', 'qa-a'), status: 'syncing'};
+  assert.equal(context.hasUnconfirmedPredecessor(sale('q10', 'qa-b'), [heldSale, sale('q10', 'qa-b')]), true, 'ordem de estoque entre vendas preservada');
+});

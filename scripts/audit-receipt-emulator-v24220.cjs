@@ -19,6 +19,8 @@ for (const name of ['FIRESTORE_EMULATOR_HOST', 'FIREBASE_AUTH_EMULATOR_HOST'])
   if (!/^(127\.0\.0\.1|localhost):\d+$/.test(process.env[name] || '')) throw Error('Emulator local obrigatório (' + name + '); produção recusada.');
 const appRoot = path.resolve(arg('app', '.')), label = String(arg('label', 'qa')).replace(/[^a-z0-9-]/gi, '').toLowerCase();
 const plan = String(arg('cenarios', 'rapida:3,lenta:2,instavel:5')).split(',').map(x => x.split(':')).map(([name, n]) => [name, Number(n || 1)]);
+// --produto-por-cliente: each client's debt uses its own product (isolates product-footprint holds).
+const productFor = id => process.argv.includes('--produto-por-cliente') ? 'qa-servico-' + id : 'qa-servico';
 const puppeteer = require(process.env.PUPPETEER_MODULE || 'puppeteer');
 const admin = require(path.resolve(__dirname, '../functions/node_modules/firebase-admin'));
 admin.initializeApp({projectId: PROJECT});
@@ -70,6 +72,8 @@ async function seed(clients) {
   batch.set(db.doc(`financialSpaces/${SPACE}`), {id: SPACE, name: 'Loja QA', type: 'business', operationalType: 'unit', businessId: BID, linkedBusinessId: BID,
     ownerUid: uid, active: true, status: 'active', capabilities: {sales: true, products: true, inventory: true, finance: true}});
   batch.set(db.doc(`businesses/${BID}/products/qa-servico`), {id: 'qa-servico', businessId: BID, nome: 'Serviço QA', preco: SALE, custo: 0, ativo: true, active: true,
+    itemKind: 'service', semControleEstoque: true, controlaEstoque: false, estoqueAtual: 0, spaceAccessMode: 'all_spaces', allowedSpaceIds: [], defaultSpaceId: null});
+  for (const id of clients) if (productFor(id) !== 'qa-servico') batch.set(db.doc(`businesses/${BID}/products/${productFor(id)}`), {id: productFor(id), businessId: BID, nome: 'Serviço QA ' + id.slice(-3), preco: SALE, custo: 0, ativo: true, active: true,
     itemKind: 'service', semControleEstoque: true, controlaEstoque: false, estoqueAtual: 0, spaceAccessMode: 'all_spaces', allowedSpaceIds: [], defaultSpaceId: null});
   for (const id of clients) batch.set(db.doc(`businesses/${BID}/clients/${id}`), {id, businessId: BID, nome: 'Pessoa QA ' + id.slice(-3), nomeNormalizado: 'pessoa qa',
     telefone: '11900000000', saldo: 0, financialVersion: 1, ativo: true, active: true, customerSpaceIds: [SPACE], spaceId: SPACE, createdAt: at, updatedAt: at});
@@ -134,12 +138,12 @@ async function main() {
     async function debt(page, id) {
       const queue = await page.evaluate(() => { try { return SyncFirebase.exportLocalDiagnostic?.().queueCounts; } catch (error) { return error.message; } });
       if (queue && Object.values(queue).some(Boolean)) console.error('fila antes da venda de ' + id + ': ' + JSON.stringify(queue));
-      await page.evaluate(async ({id, space, sale}) => {
+      await page.evaluate(async ({id, space, sale, product}) => {
         await SyncFirebase.prepareCustomerForSale(id);
         const s = Vendas.registrar({id: 'qa-venda-' + id, operationId: 'qa-venda-op-' + id, spaceId: space, clienteId: id, status: 'fiado', formaPagamento: 'fiado',
-          itens: [{produtoId: 'qa-servico', quantidade: 1, precoOriginal: sale, precoFinalUnitario: sale}]});
+          itens: [{produtoId: product, quantidade: 1, precoOriginal: sale, precoFinalUnitario: sale}]});
         await DB.flush(); await SyncFirebase.confirmCreditSale(s); await SyncFirebase.synchronizeNow();
-      }, {id, space: SPACE, sale: SALE});
+      }, {id, space: SPACE, sale: SALE, product: productFor(id)});
       const server = (await db.doc(`businesses/${BID}/clients/${id}`).get()).data();
       assert.equal(server.saldo, -SALE, 'dívida criada pelo servidor');
     }
