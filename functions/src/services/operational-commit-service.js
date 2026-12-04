@@ -451,8 +451,9 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
     const undoWindow=SaleUndoWindow.decide({occurred,requested:SaleUndoWindow.millis(primary.data.deletedAt),received:Date.now(),sameActor:original.actorUid===c.uid});
     if(!undoWindow.allowed)fail('Use o cancelamento canônico com motivo para vendas antigas.','failed-precondition');
     if(undoWindow.delayed){const marker=plan.get(ref(c.bid,'processedOperations',item.operationId).path);if(marker)marker.data.delayedUndo={version:1,saleAt:new Date(occurred).toISOString(),requestedAt:new Date(SaleUndoWindow.millis(primary.data.deletedAt)).toISOString()};}
-    const latest=await tx.get(ref(c.bid,'sales','__none__').parent.where('spaceId','==',spaceId).orderBy('data','desc').limit(1));
-    if(latest.docs[0]?.id!==primary.entityId)fail('Atalho restrito à última venda. Use o cancelamento canônico.','failed-precondition');
+    // Needs the composite index sales (spaceId ASC, data DESC) declared in firestore.indexes.json.
+    const latest=await tx.get(ref(c.bid,'sales','__none__').parent.where('spaceId','==',spaceId).orderBy('data','desc').limit(undoWindow.delayed?SaleUndoWindow.LATER_SALES_LIMIT:1));
+    if(!SaleUndoWindow.lastSaleWhenUndone({saleId:primary.entityId,delayed:undoWindow.delayed,requested:SaleUndoWindow.millis(primary.data.deletedAt),docs:latest.docs.map(d=>({id:d.id,at:SaleUndoWindow.millis(d.data().data)}))}))fail('Atalho restrito à última venda. Use o cancelamento canônico.','failed-precondition');
     Object.assign(planned('sales',primary.entityId),{status:'cancelado',active:false,operationId:original.operationId,idempotencyKey:original.idempotencyKey||original.operationId,actorUid:original.actorUid,cancelOperationId:item.operationId,cancelledByUid:c.uid});
     if(original.actorUid!==c.uid&&primary.data.actorUid&&primary.data.actorUid!==original.actorUid)fail('Autoria original deve ser preservada.');
     const alloc=await tx.get(ref(c.bid,'paymentAllocations','__none__').parent.where('saleId','==',primary.entityId).limit(1));

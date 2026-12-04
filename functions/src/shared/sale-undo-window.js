@@ -9,10 +9,14 @@
 // - horário futuro ou anterior à venda;
 // - desfazimento depois de 5 minutos;
 // - entrega com mais de 7 dias.
-// As demais regras do atalho (última venda do Espaço, sem recebimento, baixas originais) não mudam.
+// Última venda do Espaço: no desfazimento imediato, a venda precisa ser a mais recente, como antes.
+// No atrasado, precisa ter sido a mais recente quando a pessoa desfez. Vendas registradas depois
+// disso (por exemplo, em outro aparelho, enquanto este estava sem conexão) não impedem a entrega.
+// As demais regras do atalho (sem recebimento, baixas originais) não mudam.
 const WINDOW_MS = 5 * 60 * 1000;
 const SKEW_MS = 30 * 1000;
 const DELIVERY_MS = 7 * 24 * 60 * 60 * 1000;
+const LATER_SALES_LIMIT = 50;
 
 function millis(value) {
   if (value && typeof value.toMillis === 'function') return value.toMillis();
@@ -32,4 +36,15 @@ function decide({occurred, requested, received, sameActor}) {
   return {allowed: true, delayed: true};
 }
 
-module.exports = {decide, millis, WINDOW_MS, SKEW_MS, DELIVERY_MS};
+// docs: vendas do Espaço em ordem decrescente de data, como {id, at} (at em ms).
+// Venda sem data legível, ou que pode ter ocorrido antes do desfazimento, mantém a recusa.
+function lastSaleWhenUndone({saleId, delayed, requested, docs}) {
+  if (!delayed) return docs[0]?.id === saleId;
+  for (const doc of docs) {
+    if (doc.id === saleId) return true;
+    if (!Number.isFinite(doc.at) || !Number.isFinite(requested) || doc.at <= requested + SKEW_MS) return false;
+  }
+  return false;
+}
+
+module.exports = {decide, millis, lastSaleWhenUndone, WINDOW_MS, SKEW_MS, DELIVERY_MS, LATER_SALES_LIMIT};

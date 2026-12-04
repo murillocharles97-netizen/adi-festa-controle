@@ -128,11 +128,24 @@ for (const [name, sellAt, undoAt, uid, forge] of [
   assert.equal(await c.read('processedOperations', packet.operationId), undefined);
 });
 
-test('o atalho atrasado continua restrito à última venda do Espaço', async () => {
+test('venda feita depois do desfazimento e enviada antes dele não impede a entrega atrasada', async () => {
   const c = await setup();
-  await c.sell(c.owner, -30 * MIN);
+  const wrong = await c.sell(c.owner, -30 * MIN);
   const packet = await c.undoPacket(c.owner, -29 * MIN);
-  await c.sell(c.owner, -10 * MIN, 9, 'pago');            // outra venda (à vista) chegou antes do desfazimento
+  await c.sell(c.owner, -10 * MIN, 9, 'pago');            // vendida depois do desfazimento, chegou antes dele
+  await c.commit(c.owner, packet);
+  assert.equal((await c.read('clients', 'c-qa')).saldo, 0);
+  assert.equal((await c.read('sales', wrong.id)).status, 'cancelado');
+  assert.equal((await c.read('processedOperations', packet.operationId)).delayedUndo?.version, 1);
+});
+
+test('venda registrada entre a venda e o desfazimento continua exigindo o cancelamento canônico', async () => {
+  const c = await setup();
+  const wrong = await c.sell(c.owner, -30 * MIN);
+  const packet = await c.undoPacket(c.owner, -28 * MIN);
+  await c.sell(c.owner, -29 * MIN, 9, 'pago');            // outra venda, anterior ao desfazimento
   await assert.rejects(c.commit(c.owner, packet), error => error.code === 'failed-precondition' && /última venda/.test(error.message));
   assert.equal((await c.read('clients', 'c-qa')).saldo, -12);
+  assert.notEqual((await c.read('sales', wrong.id)).status, 'cancelado');
+  assert.equal(await c.read('processedOperations', packet.operationId), undefined);
 });
