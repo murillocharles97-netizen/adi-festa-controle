@@ -132,45 +132,34 @@ window.Checkout = (() => {
     }
     return `<div class="pos-page">${spaceBar}<div class="pos-head"><h2>Nova venda</h2><p>Toque nos produtos para adicionar à sacola.</p></div><div class="prior-sale-entry" data-prior-entry>${window.PriorSales?.actionMarkup?.()||''}</div><section class="pos-tools"><div class="pos-search-wrap"><i data-lucide="search"></i><input class="search" id="product-search" autocomplete="off" placeholder="Buscar produto, código ou categoria"><button class="icon-btn" id="clear-product-search"><i data-lucide="x"></i></button><button type="button" data-scan-sale aria-label="Ler código de barras"><i data-lucide="scan-barcode"></i></button></div><select id="pos-category"><option value="">Categorias</option>${cats.map((c) => `<option value="${escapar(norm(c))}">${escapar(c)}</option>`).join("")}</select><select id="pos-filter"><option value="todos">Todos</option><option value="favoritos">Favoritos</option><option value="estoque">Em estoque</option><option value="baixo">Estoque baixo</option></select><select id="pos-sort"><option value="favoritos">Favoritos primeiro</option><option value="nome">Nome</option><option value="vendidos">Mais vendidos</option><option value="categoria">Categoria</option><option value="preco">Preço</option></select></section><section class="pos-grid" id="pos-grid">${initialCatalog()}</section><div class="pos-summary-overlay" data-sale-cart-overlay hidden></div><section class="pos-summary" id="pos-summary" role="dialog" aria-modal="true" aria-labelledby="sale-summary-title" aria-hidden="true" hidden><div class="pos-summary-head"><div><h3 id="sale-summary-title">Carrinho</h3><p>Revise os itens, cliente e pagamento.</p></div><button class="icon-btn" id="close-sale-summary" aria-label="Fechar carrinho"><i data-lucide="x"></i></button></div><div id="cart"></div><div class="discount-grid"><div class="field"><label>Desconto em R$</label><input id="discount-value" type="number" inputmode="decimal" min="0" step=".01" value="0"></div><div class="field"><label>Desconto em %</label><input id="discount-percent" type="number" inputmode="decimal" min="0" max="100" step=".01" value="0"></div></div><div class="field"><label>Valor final da venda</label><input id="manual-total" type="number" inputmode="decimal" min="0" step=".01" value="0"></div><div id="sale-totals"></div><div class="pos-client-card" id="selected-client-card"></div><select id="sale-client" class="visually-hidden" data-deferred-customers="true"><option value="">Venda avulsa</option></select><button class="btn btn-light pos-client-select" id="open-client-picker"><i data-lucide="users"></i><span>Selecionar cliente ou venda avulsa</span></button><div class="field sale-payment-method-field"><label>Forma de pagamento</label><select id="sale-payment-method"><option value="pix">Pix</option><option value="dinheiro">Dinheiro</option><option value="cartao">Cartão</option><option value="cartao_presencial" hidden disabled>Maquininha integrada</option><option value="fiado">Fiado</option>${window.AdiFestaBuild?.installmentCreationPaused||window.OperationalReadPolicy?.restricted?.()?'':'<option value="crediario">Parcelado</option>'}</select></div>${window.InstallmentCredit?.fields()||''}<select id="sale-status" class="visually-hidden" aria-hidden="true" tabindex="-1"><option value="pago">Pago agora</option><option value="fiado">Fiado</option></select><div id="debt-preview"></div><div class="field"><label>Observação</label><textarea id="sale-note" placeholder="Opcional"></textarea></div><div class="sale-submit-feedback" id="sale-submit-feedback" role="status" aria-live="polite" hidden></div><button class="btn btn-primary" id="finish-sale" data-sale-state="normal"><i data-lucide="check"></i> Concluir venda</button></section><button class="pos-bag is-empty" id="open-sale-summary" aria-controls="pos-summary" aria-expanded="false" aria-label="Sacola vazia"><i data-lucide="shopping-bag"></i><span class="visually-hidden" id="pos-bag-label">Nenhum item selecionado</span><b class="visually-hidden" id="pos-bag-total">${dinheiro(0)}</b></button></div>`;
   }
-  const state = () =>
-    [...document.querySelectorAll("[data-item-qty]")].reduce(
-      (a, x) => ((a[x.dataset.itemQty] = Number(x.value || 0)), a),
-      {},
-    );
+  const updateText = (node, value) => {
+    if (node && node.textContent !== value) node.textContent = value;
+  };
   function refresh({catalogQuantities = true, currentTotals = totals()} = {}) {
-    const st = state(),
-      items = Object.values(st).reduce((a, b) => a + b, 0),
-      rawTotal = [...document.querySelectorAll(".editable-cart")].reduce(
-        (s, row) =>
-          s +
-          Number(row.querySelector("[data-item-qty]")?.value || 0) *
-            Number(row.querySelector("[data-item-price]")?.value || 0),
-        0,
-      ),
-      total = Number(document.querySelector("#manual-total")?.value || rawTotal);
+    const items = cartCount(),
+      total = Number(document.querySelector("#manual-total")?.value || currentTotals.final);
     if (catalogQuantities) paintCatalogQuantities(document);
     const bagLabel = document.querySelector("#pos-bag-label"),
       bagTotal = document.querySelector("#pos-bag-total"),
-      cartCount = document.querySelector("#desktop-cart-count"),
+      cartCountLabel = document.querySelector("#desktop-cart-count"),
       ctaTotal = document.querySelector("#desktop-cta-total"),
       finishTotal = document.querySelector("#desktop-finish-total"),
       cartBadge = document.querySelector("[data-desktop-cart-badge]"),
       discountPreview = document.querySelector("#desktop-discount-preview");
-    if (bagLabel)
-      bagLabel.textContent = items
-        ? `${items} ${items === 1 ? "item" : "itens"} · ${dinheiro(total)}`
-        : "Nenhum item selecionado";
-    if (bagTotal) bagTotal.textContent = dinheiro(total);
-    if (cartBadge) cartBadge.textContent = items > 99 ? "99+" : String(items);
-    if (cartCount)
-      cartCount.textContent = `${items} ${items === 1 ? "item" : "itens"}`;
-    if (ctaTotal) ctaTotal.textContent = `• ${dinheiro(currentTotals.final)}`;
-    if (finishTotal)
-      finishTotal.textContent = `• ${dinheiro(currentTotals.final)}`;
-    if (discountPreview)
-      discountPreview.textContent = dinheiro(currentTotals.generalDiscount ?? currentTotals.discount);
+    const count = items + (items === 1 ? " item" : " itens");
+    updateText(bagLabel, items ? count + " · " + dinheiro(total) : "Nenhum item selecionado");
+    if (bagTotal) updateText(bagTotal, dinheiro(total));
+    updateText(cartBadge, items > 99 ? "99+" : String(items));
+    updateText(cartCountLabel, count);
+    if (ctaTotal || finishTotal) {
+      const totalLabel = "• " + dinheiro(currentTotals.final);
+      updateText(ctaTotal, totalLabel);
+      updateText(finishTotal, totalLabel);
+    }
+    if (discountPreview) updateText(discountPreview, dinheiro(currentTotals.generalDiscount ?? currentTotals.discount));
     selectedClient();
   }
+  const selectedClientMarkup = new WeakMap();
   function selectedClient() {
     const sel = document.querySelector("#sale-client"),
       box = document.querySelector("#selected-client-card"),
@@ -179,8 +168,12 @@ window.Checkout = (() => {
     if (!sel || !box || !label) return;
     box.classList.toggle('has-service-beneficiary', Boolean(document.querySelector('#sale-beneficiary')?.value.trim()));
     if (!c) {
-      label.textContent = "Selecionar cliente ou venda avulsa";
-      box.innerHTML = '<span class="muted">Venda avulsa selecionada</span>';
+      updateText(label, "Selecionar cliente ou venda avulsa");
+      const html = '<span class="muted">Venda avulsa selecionada</span>';
+      if (selectedClientMarkup.get(box) !== html) {
+        box.innerHTML = html;
+        selectedClientMarkup.set(box, html);
+      }
       return;
     }
     const total = Number(document.querySelector("#manual-total")?.value || 0),
@@ -190,8 +183,11 @@ window.Checkout = (() => {
     const preview = parcelado
       ? '<div data-installment-checkout-preview aria-live="polite">Consultando o saldo no servidor…</div>'
       : `<p>${balance(c)}</p>${fiado ? `<p class="pos-fiado-preview">${window.SpaceContext?.scopesCustomers?.() ? `Fiado desta venda: <b>${dinheiro(total)}</b>. Consulte o saldo na conta deste espaço.` : `Após esta venda: <b>${dinheiro(deve + total)} em aberto</b>`}</p>` : ""}`;
-    label.textContent = c.nome;
-    box.innerHTML = `<div><small>${document.querySelector('#sale-beneficiary')?.value.trim() ? 'Responsável pelo pagamento' : 'Cliente'}</small><b>${escapar(c.nome)}</b>${preview}</div><div><button class="icon-btn" data-change-client><i data-lucide="repeat-2"></i></button>${somenteNumeros(c.telefone).length >= 10 ? `<button class="icon-btn" data-client-wa="${c.id}"><i data-lucide="message-circle"></i></button>` : ""}</div>`;
+    updateText(label, c.nome);
+    const html = `<div><small>${document.querySelector('#sale-beneficiary')?.value.trim() ? 'Responsável pelo pagamento' : 'Cliente'}</small><b>${escapar(c.nome)}</b>${preview}</div><div><button class="icon-btn" data-change-client><i data-lucide="repeat-2"></i></button>${somenteNumeros(c.telefone).length >= 10 ? `<button class="icon-btn" data-client-wa="${c.id}"><i data-lucide="message-circle"></i></button>` : ""}</div>`;
+    if (!parcelado && selectedClientMarkup.get(box) === html) return;
+    box.innerHTML = html;
+    selectedClientMarkup.set(box, html);
     if(parcelado)window.InstallmentCredit.mountCheckoutPreview(box.querySelector('[data-installment-checkout-preview]'),c,total);
     window.lucide?.createIcons();
   }
@@ -355,15 +351,38 @@ window.Checkout = (() => {
       if (sort === "favoritos" && favorites.has(a.id) !== favorites.has(b.id)) return favorites.has(b.id) ? 1 : -1;
       return a.nome.localeCompare(b.nome);
     });
-    catalog.filtered = true;
     const focusedFavorite = grid.contains(document.activeElement) && document.activeElement.dataset.fav;
     const preserve = keepLimit || event?.detail?.favoriteIds;
     const limit = preserve ? Math.max(CATALOG_BATCH, catalog.shown) : CATALOG_BATCH;
+    const shown = Math.min(limit, matches.length), emptyRecent = onlyRecent && !q;
+    const sameCards = catalog.filtered && !event?.detail?.favoriteIds &&
+      shown === catalog.shown && (shown < matches.length) === (shown < catalog.matches.length) &&
+      (shown ? matches.slice(0, shown).every((product, index) => product === catalog.matches[index]) :
+        emptyRecent === catalog.emptyRecent);
+    catalog.filtered = true;
+    catalog.emptyRecent = emptyRecent;
     catalog.matches = matches;
-    catalog.shown = Math.min(limit, matches.length);
-    renderCatalog(grid, true, onlyRecent && !q);
-    if (focusedFavorite) grid.querySelector(`[data-fav="${CSS.escape(focusedFavorite)}"]`)?.focus({ preventScroll: true });
+    catalog.shown = shown;
+    if (!sameCards) renderCatalog(grid, true, emptyRecent);
+    if (!sameCards && focusedFavorite) grid.querySelector(`[data-fav="${CSS.escape(focusedFavorite)}"]`)?.focus({ preventScroll: true });
     dispatchEvent(new CustomEvent("sale-products-filtered", { detail: { query: q, visible: matches.length } }));
+  }
+
+  function bindCatalogSearch(search) {
+    let frame;
+    search.oninput = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (search.isConnected && control("product-search") === search &&
+            catalog?.scope === catalogViewScope() && window.Router?.atual?.() === "vender") filter();
+      });
+    };
+    control("clear-product-search").onclick = () => {
+      cancelAnimationFrame(frame);
+      search.value = "";
+      filter();
+      search.focus();
+    };
   }
 
   const catalogViewScope = () => JSON.stringify([draftKey(), draftPrincipal()]);
@@ -448,8 +467,13 @@ window.Checkout = (() => {
     selectedClient();
     return true;
   }
+  const pickerDate = new Intl.DateTimeFormat("pt-BR");
+  const formatPickerDate = value => {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? date.toLocaleDateString("pt-BR") : pickerDate.format(date);
+  };
   const row = (c) =>
-    `<button class="client-choice" data-choose-client="${c.id}"><div><b>${escapar(c.nome)}</b><small>${escapar(c.telefone) || "Sem telefone"}${c.ultimaCompra ? ` · Última compra: ${new Date(c.ultimaCompra).toLocaleDateString("pt-BR")}` : ""}</small></div>${balance(c)}</button>`;
+    `<button class="client-choice" data-choose-client="${c.id}"><div><b>${escapar(c.nome)}</b><small>${escapar(c.telefone) || "Sem telefone"}${c.ultimaCompra ? ` · Última compra: ${formatPickerDate(c.ultimaCompra)}` : ""}</small></div>${balance(c)}</button>`;
   function setSaleCustomer(id, select = document.querySelector("#sale-client")) {
     if (!select) return false;
     if (id && select.dataset?.deferredCustomers) {
@@ -467,6 +491,7 @@ window.Checkout = (() => {
       principal: DB.getPrincipal(),
       generation: DB.getWorkspaceGeneration(),
       spaceId: selectedSalesSpaceId(),
+      hash: location.hash,
     };
     const all = availableCustomers()
         .sort((a, b) => a.nome.localeCompare(b.nome)),
@@ -482,8 +507,8 @@ window.Checkout = (() => {
     const input = document.querySelector("#client-picker-search"),
       results = document.querySelector("#client-result-list"),
       more = document.querySelector("#client-result-more");
-    let timer, closed = false;
-    const currentPicker = () => !closed &&
+    let frame, searchEntries, closed = false, lastResults = results.innerHTML;
+    const currentPicker = () => !closed && pickerOrigin.hash === location.hash &&
       pickerOrigin.businessId === DB.getBusinessId() &&
       pickerOrigin.principal === DB.getPrincipal() &&
       pickerOrigin.generation === DB.getWorkspaceGeneration() &&
@@ -495,14 +520,15 @@ window.Checkout = (() => {
     const close = () => {
       const ownsModal = modal.querySelector('#client-picker-search') === input;
       closed = true;
-      clearTimeout(timer);
+      cancelAnimationFrame(frame);
       window.removeEventListener('veconi-space-context-changed', close);
       window.removeEventListener('business-context-changed', close);
       window.removeEventListener('firebase-session-cleared', close);
+      window.removeEventListener('hashchange', close);
       if (ownsModal) modal.innerHTML = "";
       if (ownsModal) document.querySelector('#open-client-picker')?.focus({preventScroll:true});
     };
-    ['veconi-space-context-changed','business-context-changed','firebase-session-cleared'].forEach(event => window.addEventListener(event, close));
+    ['veconi-space-context-changed','business-context-changed','firebase-session-cleared','hashchange'].forEach(event => window.addEventListener(event, close));
     modal.querySelector('.checkout-customer-bg').onclick = event => { if (event.target === event.currentTarget) close(); };
     modal.querySelector('.client-picker').onkeydown = event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } };
     document
@@ -510,26 +536,25 @@ window.Checkout = (() => {
       .forEach((x) => (x.onclick = close));
     input.oninput = () => {
       if (!currentPicker()) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
         if (!currentPicker()) return;
-        const q = norm(input.value),
-          d = somenteNumeros(input.value),
-          found = all.filter(
-            (c) =>
-              !q ||
-              norm(
-                `${c.nome} ${c.telefone} ${c.telefone2} ${c.observacoes}`,
-              ).includes(q) ||
-              (d && somenteNumeros(`${c.telefone}${c.telefone2}`).includes(d)),
-          );
-        results.innerHTML =
-          found.slice(0, 60).map(row).join("") ||
-          '<p class="empty">Nenhum cliente encontrado</p>';
-        more.textContent =
-          found.length > 60 ? "Mostrando 60 resultados. Refine a busca." : "";
-        window.lucide?.createIcons();
-      }, 130);
+        const q = norm(input.value), d = somenteNumeros(input.value), limit = 60;
+        if (q && !searchEntries) searchEntries = all.map(client => ({
+          client,
+          text: norm(client.nome + " " + client.telefone + " " + client.telefone2 + " " + client.observacoes),
+          digits: somenteNumeros(String(client.telefone) + client.telefone2),
+        }));
+        const found = q ? [] : all.slice(0, limit + 1);
+        if (q) for (const entry of searchEntries) {
+          if (!entry.text.includes(q) && !(d && entry.digits.includes(d))) continue;
+          found.push(entry.client);
+          if (found.length > limit) break;
+        }
+        const html = found.slice(0, limit).map(row).join("") || '<p class="empty">Nenhum cliente encontrado</p>';
+        if (html !== lastResults) results.innerHTML = lastResults = html;
+        updateText(more, found.length > limit ? "Mostrando 60 resultados. Refine a busca." : "");
+      });
     };
     modal.onclick = (e) => {
       if (!currentPicker()) return;
@@ -545,7 +570,6 @@ window.Checkout = (() => {
         sel.dispatchEvent(new Event("change"));
         if (sel.value) DB.rememberRecentClient(sel.value);
         close();
-        refresh();
         if (onSelected && sel.value) onSelected(clients().getById(sel.value));
       }
       if (e.target.closest("#quick-new-client")) { close(); quickClient(); }
@@ -717,18 +741,8 @@ window.Checkout = (() => {
     };
   }
   function enhance() {
-    let t;
     const search = document.querySelector("#product-search");
-    search.oninput = () => {
-      clearTimeout(t);
-      t = setTimeout(() => { if (search.isConnected) filter(); }, 120);
-    };
-    document.querySelector("#clear-product-search").onclick = () => {
-      clearTimeout(t);
-      search.value = "";
-      filter();
-      search.focus();
-    };
+    bindCatalogSearch(search);
     ["#pos-category", "#pos-filter", "#pos-sort"].forEach(
       (s) => (document.querySelector(s).onchange = filter),
     );
@@ -977,6 +991,7 @@ window.Checkout = (() => {
     };
     feedback.append(' ',button);
   }
+  const completedSaleViews = new WeakMap();
   function finishSavedSale(sale,{usingExchangeCredit=false,tracking}={}) {
     if(tracking==='review')return holdOriginalSale(undefined,sale);
     activeConflict=null;
@@ -991,14 +1006,34 @@ window.Checkout = (() => {
     if(usingExchangeCredit)window.ExchangeCreditCheckout?.reset?.();
     const pending=!usingExchangeCredit&&(tracking?tracking==='pending':navigator.onLine===false||window.SyncFirebase?.isSalePending?.(sale));
     setSubmissionState('success',pending?'Venda salva no aparelho e aguardando sincronização.':'Venda concluída com sucesso.');
+    const button = document.querySelector("#finish-sale");
+    if (button) completedSaleViews.set(button, {
+      id: sale.id, scope: catalogViewScope(), access: window.SpaceContext?.viewScope?.(),
+    });
     refreshClients();
     closeCartSurface({immediate:true});
     traceSale('[SALE] completed',{operationId:sale.operationId,saleId:sale.id,spaceId:sale.spaceId});
     queueMicrotask(() => {
       if (window.Router?.atual?.() === "vender") window.Checkout?.refreshProducts?.();
     });
-    try{Recibos.mostrar(sale,sale.clienteId?clients().getById(sale.clienteId):null);}
+    try{Recibos.mostrar(sale,sale.clienteId?clients().getById(sale.clienteId):null,{ nextSale:true });}
     catch{toast('Venda concluída. O recibo não pôde ser aberto, mas a venda foi salva.',true);}
+  }
+  function prepareNextSale(sale) {
+    const button = control("finish-sale");
+    const completed = button && completedSaleViews.get(button);
+    if (window.Router?.atual?.() !== "vender" || !completed || completed.id !== sale?.id ||
+        completed.scope !== catalogViewScope() || completed.access !== window.SpaceContext?.viewScope?.() ||
+        finishing || activeAttempt || cart.length) return false;
+    completedSaleViews.delete(button);
+    applyDraftDetails();
+    setSubmissionState("normal");
+    if (window.DesktopSales?.isDesktop?.()) {
+      button.insertAdjacentHTML("beforeend", ' <span id="desktop-finish-total"></span>');
+      control("desktop-back-to-cart")?.click();
+    }
+    drawCart();
+    return true;
   }
   async function resumeCheckoutSale() {
     if(!activeAttempt?.saleId)return false;
@@ -1376,7 +1411,8 @@ window.Checkout = (() => {
       `<div class="summary-row"><span>Subtotal original</span><b>${dinheiro(t.original)}</b></div>${discountRows}<div class="summary-row total-row"><span>Valor final</span><b>${dinheiro(t.final)}</b></div><div class="summary-row private-value"><span>Custo total</span><b>${dinheiro(t.cost)}</b></div><div class="summary-row private-value"><span>Lucro estimado</span><b>${dinheiro(t.profit)}</b></div>`;
     document.querySelector("#manual-total").value = t.final.toFixed(2);
     drawCampaignBenefits();
-    refresh({catalogQuantities,currentTotals:quote?t:totals()});
+    refresh({catalogQuantities,currentTotals:quote || !clientId || manual || window.PriorSales?.active?.() ? t : totals()});
+    dispatchEvent(new Event("sale-cart-rendered"));
     saveDraft();
     if(!window.PriorSales?.active?.())void window.ExchangeCreditCheckout?.mount?.({
       clientId, spaceId: selectedSalesSpaceId(), totalCents: Math.round(t.final * 100),
@@ -1409,7 +1445,7 @@ window.Checkout = (() => {
     }
     const clientId = document.querySelector("#sale-client")?.value || null;
     const status = document.querySelector("#sale-status")?.value || "pago";
-    const summaries = window.Campanhas?.resumoCarrinho?.(cart, clientId, [...selectedCampaignIds], status) || [];
+    const summaries = clientId ? window.Campanhas?.resumoCarrinho?.(cart, clientId, [...selectedCampaignIds], status) || [] : [];
     const visible = summaries;
     host.innerHTML = !clientId || !visible.length
       ? ""
@@ -1604,17 +1640,7 @@ window.Checkout = (() => {
     window.SpaceContext?.bind?.(document);
     const search = document.querySelector("#product-search");
     if (!search) return;
-    let timer;
-    search.oninput = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => { if (search.isConnected) filter(); }, 120);
-    };
-    document.querySelector("#clear-product-search").onclick = () => {
-      clearTimeout(timer);
-      search.value = "";
-      filter();
-      search.focus();
-    };
+    bindCatalogSearch(search);
     ["#pos-category", "#pos-filter", "#pos-sort"].forEach(
       (s) => (document.querySelector(s).onchange = filter),
     );
@@ -2276,6 +2302,7 @@ window.Checkout = (() => {
     enhance,
     mount,
     prepareClientSale,
+    prepareNextSale,
     prepareRenewal,
     resetSession,
     openVariantPicker: variablePicker,
