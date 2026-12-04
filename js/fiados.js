@@ -273,6 +273,24 @@ window.Fiados = (() => {
     no_debt:'Este cliente não possui dívida em aberto.'
   };
   let receiptRouteRequest=0;
+  // V242.20: a route read when the form opened may be reused at the tap for ROUTE_REUSE_MS, only while
+  // this device still shows the same financial version, the queue for the client is clear, the screen,
+  // space and session are unchanged and the device is online. The commit revalidates the quote in its
+  // transaction, so reuse never turns a stale balance into a confirmation.
+  const ROUTE_REUSE_MS=15000,routeReadAt=new WeakMap();
+  const writerCheck=route=>window.SyncFirebase.assertFiadoReceiptWriter(route.businessId,route.workspaceGeneration,route.scopedReceiptVersion,{reuse:true});
+  function reusableRoute(route,clientId,scope,session){
+    const at=routeReadAt.get(route),age=Date.now()-at;
+    if(!Number.isFinite(age)||age<0||age>ROUTE_REUSE_MS||navigator.onLine===false||typeof window.FirebaseCallable!=='function')return false;
+    try{
+      assertRouteScope(scope,session);
+      window.SyncFirebase.assertFiadoReceiptQueueClear(clientId);
+      if(route.businessId!==DB.getBusinessId()||route.workspaceGeneration!==(DB.getWorkspaceGeneration?.()??0)||
+        route.spaceId!==window.SpaceContext.requireSalesSpace())return false;
+      const client=(DB.carregar().clientes||[]).find(row=>row.id===clientId);
+      return !!client&&paymentContext(client).expectedFinancialVersion===route.financialVersion;
+    }catch{return false;}
+  }
 
   function assertRouteScope(scope,session) {
     window.TeamAccess.assertSession(session);
@@ -315,13 +333,18 @@ window.Fiados = (() => {
       (route.scopedReceiptVersion!==1&&!Number.isSafeInteger(route.bookBalanceCents)))
       throw Error(routeMessages.history_review);
     if(route.scopedReceiptVersion===1)assertScopedAccount(route,spaceId);
+    routeReadAt.set(route,Date.now());
     return route;
   }
 
   async function prepareReceiptRoute(clientId,scope,session) {
+    const businessId=DB.getBusinessId(),workspaceGeneration=DB.getWorkspaceGeneration?.()??0;
+    const pendingWriter=window.SyncFirebase.assertFiadoReceiptWriter(businessId,workspaceGeneration,1,{reuse:true}).then(value=>({value}),error=>({error}));
     const route=await readReceiptRoute(clientId,scope,session,2);
     if(route.receiptProofVersion!==2)return route;
-    const writer=await window.SyncFirebase.assertFiadoReceiptWriter(route.businessId,route.workspaceGeneration,route.scopedReceiptVersion);
+    // Same company and generation as the route (both checked against this device); the version is re-checked below.
+    let writer=await pendingWriter;
+    writer=route.scopedReceiptVersion===1&&!writer.error?writer.value:await writerCheck(route);
     assertRouteScope(scope,session);
     window.SyncFirebase.assertFiadoReceiptQueueClear(clientId);
     if(writer?.fiadoReceiptProofVersion===2)return route;
@@ -365,10 +388,12 @@ window.Fiados = (() => {
           const scheduled=window.InstallmentCredit?.has(clientId);
           if(receiptRoute){
             const scope=originalScope||spaceScope;
-            const current=await readReceiptRoute(clientId,scope,session,receiptRoute.receiptProofVersion??1);
-            if(current.mode!==receiptRoute.mode||current.quoteHash!==receiptRoute.quoteHash)
+            const [current,writer]=await Promise.all([
+              reusableRoute(receiptRoute,clientId,scope,session)?receiptRoute:readReceiptRoute(clientId,scope,session,receiptRoute.receiptProofVersion??1),
+              writerCheck(receiptRoute)]);
+            if(current.mode!==receiptRoute.mode||current.quoteHash!==receiptRoute.quoteHash||current.scopedReceiptVersion!==receiptRoute.scopedReceiptVersion||
+              current.businessId!==receiptRoute.businessId||current.workspaceGeneration!==receiptRoute.workspaceGeneration)
               throw Error('O saldo ou a origem mudou. Reabra a conta antes de confirmar.');
-            const writer=await window.SyncFirebase.assertFiadoReceiptWriter(current.businessId,current.workspaceGeneration,current.scopedReceiptVersion);
             if(current.receiptProofVersion===2&&writer?.fiadoReceiptProofVersion!==2)
               throw Error('O servidor mudou desde a conferência. Reabra o recebimento antes de confirmar.');
             assertRouteScope(scope,session);

@@ -31,6 +31,13 @@
     if(!confirmed){ctx.fillStyle='#9a5700';ctx.font='bold 23px Arial';ctx.fillText('NÃO COMPROVA PAGAMENTO OU QUITAÇÃO.',45,600);ctx.font='19px Arial';ctx.fillText('Aguarde o recibo remoto autorizado antes de comunicar ao cliente.',45,640);}
     const a=document.createElement('a');a.download=`${confirmed?'recibo-confirmado':'registro-provisorio'}-${local.id}.png`;a.href=canvas.toDataURL('image/png');a.click();
   }
+  const STAGES=Object.freeze({
+    queued:'Registrado neste aparelho. Enviando ao servidor… Ainda não está confirmado; não registre outro pagamento.',
+    offline:'Registrado neste aparelho, sem conexão. Será enviado quando a conexão voltar. Ainda não está confirmado; não registre outro pagamento.',
+    sending:'Enviado ao servidor. Aguardando a confirmação; não registre outro pagamento.',
+    retrying:'A conexão oscilou. O registro está salvo neste aparelho e a confirmação está sendo conferida; não registre outro pagamento.',
+    server_accepted:'O servidor recebeu o pagamento. Conferindo o recibo e o saldo…'
+  });
   function open(local,client,{onClose}={}){
     const token=ReceiptMessages.scope(),root=$('#modal'),identity={paymentId:String(local.id||''),operationId:String(local.operationId||local.id||''),clientId:String(client.id||local.clienteId||'')};
     let receipt=null,dialog=null,busy=false,content='',selected='',draftKind='',pendingPhone='',render=0,closed=false,controller=null,awaiting=true,lateHintUsed=false,stopHints=()=>{},lifecycle=null;
@@ -43,7 +50,7 @@
     function model(){const kind=ReceiptMessages.kind(receipt),models=ReceiptMessages.list(receipt.templates).filter(t=>t.receiptKind===kind),chosen=models.find(t=>t.id===selected)||ReceiptMessages.defaultTemplate(kind,receipt.templates);if(draftKind!==kind){content='';selected='';}draftKind=kind;selected=chosen.id;if(!content)content=chosen.content;return{models,chosen};}
     function message(){model();return ReceiptMessages.resolve(content,receipt);}
     function pending(note=''){
-      mount('Aguardando confirmação',`<div class="receipt-pending-notice" role="status"><span aria-hidden="true">◷</span><p>Estamos conferindo o recibo deste recebimento. Não registre outro pagamento.</p></div><p class="muted">${esc(note)}</p>`,
+      mount('Aguardando confirmação',`<div class="receipt-pending-notice" role="status"><span aria-hidden="true">◷</span><p data-receipt-stage>Estamos conferindo o recibo deste recebimento. Não registre outro pagamento.</p></div><p class="muted">${esc(note)}</p>`,
         '<button class="btn btn-primary" type="button" data-receipt-check>Consultar novamente</button><button class="btn btn-light" type="button" id="whatsapp-payment" disabled>Enviar pelo WhatsApp</button><div class="receipt-secondary-actions"><button class="btn btn-light" type="button" id="download-payment">Baixar provisório</button><button class="btn btn-light" type="button" data-receipt-done>Concluir</button></div>');
       $('[data-receipt-done]',root).onclick=close;$('[data-receipt-check]',root).onclick=check;$('#download-payment',root).onclick=()=>{if(current())void download(local,null,current);};
     }
@@ -55,6 +62,14 @@
       $('[data-receipt-done]',root).onclick=close;$('[data-receipt-edit]',root).onclick=composer;$('[data-receipt-copy]',root).onclick=()=>share('copy');$('#whatsapp-payment',root).onclick=()=>share('phone');$('#download-payment',root).onclick=()=>share('download');
       if(window.AdiFestaBuild?.receiptSharingPaused===true){$('#whatsapp-payment',root).disabled=true;feedback('O compartilhamento está temporariamente pausado. O pagamento e o recibo foram preservados.');}
     }
+    // V242.20: what this device knows about the send, shown while the server confirmation is pending.
+    // It never replaces the server read: only ready() presents the payment as received.
+    function showStage(stage){
+      const text=STAGES[stage];if(!text||!current())return;
+      const node=$('[data-receipt-stage]',root),title=$('#receipt-message-title',root);
+      if(node)node.textContent=text;
+      if(title)title.textContent=['queued','offline'].includes(stage)?'Registrado neste aparelho':'Aguardando confirmação';
+    }
     async function check(){
       if(!current()){retired();return false;}if(busy)return false;busy=true;controller?.abort();controller=new AbortController();const stamp=render,signal=controller.signal;
       // A canonical read never holds navigation hostage. Closing only aborts
@@ -62,9 +77,9 @@
       $('[data-receipt-check]',root).disabled=true;
       feedback('Confirmando recebimento…');
       try{
-        const result=await ReceiptMessages.confirm(identity,{signal,isCurrent:()=>current()&&stamp===render,onAttempt:()=>feedback('Confirmando recebimento…')});
-        if(!current()){retired();return false;}if(stamp!==render)return false;receipt=result.confirmed?result:null;awaiting=!receipt&&result.status==='awaiting_confirmation';busy=false;
-        if(receipt)ready();else pending(({requires_review:'Este registro precisa de conferência. Consulte o Histórico; não registre outro pagamento.',balance_unconfirmed:'O saldo atualizado ainda não foi confirmado. Consulte novamente mais tarde.',identity_unconfirmed:'Os dados do recibo precisam de conferência pelo gestor.'})[result.status]||'A confirmação ainda não chegou. Você pode consultar novamente mais tarde.');
+        const result=await ReceiptMessages.confirm(identity,{signal,isCurrent:()=>current()&&stamp===render,onAttempt:()=>feedback('Confirmando recebimento…'),onStage:showStage});
+        if(!current()){retired();return false;}if(stamp!==render)return false;receipt=result.confirmed?result:null;awaiting=!receipt&&['awaiting_confirmation','saved_locally'].includes(result.status);busy=false;
+        if(receipt)ready();else if(result.status==='saved_locally'){pending();showStage('offline');}else pending(({requires_review:'Este registro precisa de conferência. Consulte o Histórico; não registre outro pagamento.',balance_unconfirmed:'O saldo atualizado ainda não foi confirmado. Consulte novamente mais tarde.',identity_unconfirmed:'Os dados do recibo precisam de conferência pelo gestor.'})[result.status]||'A confirmação ainda não chegou. Você pode consultar novamente mais tarde.');
         return !!receipt;
       }catch(error){if(!current()){retired();return false;}if(stamp===render&&error.code!=='receipt-read-cancelled'){awaiting=['receipt-offline','receipt-read-timeout','unavailable','deadline-exceeded','network-request-failed'].includes(String(error.code||'').replace(/^functions\//,''));busy=false;pending();feedback(error.message||'Não foi possível consultar agora. O registro foi preservado.',true);}return false;}
       finally{busy=false;}

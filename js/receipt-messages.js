@@ -71,10 +71,36 @@
   }
   function wait(ms,signal,setWake){return new Promise((resolve,reject)=>{let settled=false;const finish=(fn,value)=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);setWake(()=>{});fn(value);},abort=()=>finish(reject,code('receipt-read-cancelled','Consulta encerrada.')),timer=setTimeout(()=>finish(resolve),ms);setWake(()=>finish(resolve));if(signal?.aborted)return abort();signal?.addEventListener('abort',abort,{once:true});});}
   function boundedRead(identity,signal,ms){return new Promise((resolve,reject)=>{let settled=false;const finish=(fn,value)=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);fn(value);},abort=()=>finish(reject,code('receipt-read-cancelled','Consulta encerrada.')),timer=setTimeout(()=>finish(reject,code('receipt-read-timeout','A consulta demorou mais que o esperado. O registro foi preservado; consulte novamente.')),ms);if(signal?.aborted)return abort();signal?.addEventListener('abort',abort,{once:true});read(identity).then(value=>finish(resolve,value),error=>finish(reject,error));});}
-  async function confirm(identity,{signal,isCurrent=()=>true,onAttempt=()=>{}}={}){
-    const token=scope(),deadline=Date.now()+10000;let lastError,revision=0,readRevision=0,wake=()=>{};
+  // V242.20: while this device still holds the receipt (queued or being sent), a server read cannot
+  // confirm it and would compete with the commit on a slow link. The stage comes from the local queue
+  // and is only shown; the payment is confirmed only by the server read below. A send that stays open
+  // longer than SENDING_GRACE_MS, or one waiting to be retried, may already be applied (lost response),
+  // so the server is read then.
+  const DELIVERY_WAIT_MS=30000,SENDING_GRACE_MS=4000;
+  async function delivered(identity,{token,signal,isCurrent,onStage,pause}){
+    if(typeof window.SyncFirebase?.receiptDeliveryState!=='function')return null;
+    const until=Date.now()+DELIVERY_WAIT_MS;
+    for(;;){
+      assertScope(token);if(signal?.aborted||!isCurrent())throw code('receipt-read-cancelled','Consulta encerrada.');
+      const seen=pause.revision(),state=window.SyncFirebase.receiptDeliveryState(identity.operationId)||{},stage=state.stage||'unknown';
+      onStage(stage);
+      if(stage==='offline')return{confirmed:false,status:'saved_locally'};
+      if(stage==='review')return{confirmed:false,status:'requires_review'};
+      const since=Number(state.since),left=until-Date.now();
+      if(!['queued','sending'].includes(stage)||stage==='sending'&&Number.isFinite(since)&&Date.now()-since>=SENDING_GRACE_MS||left<=0)return null;
+      if(seen===pause.revision())await pause.wait(Math.min(left,1000,stage==='sending'&&Number.isFinite(since)?Math.max(50,since+SENDING_GRACE_MS-Date.now()):1000));
+    }
+  }
+  async function confirm(identity,{signal,isCurrent=()=>true,onAttempt=()=>{},onStage=null}={}){
+    const token=scope();let deadline=Date.now()+10000,lastError,revision=0,readRevision=0,wake=()=>{};
     const stop=window.AdiFestaBuild?.receiptSyncHintsPaused===true?()=>{}:observeConfirmation(identity,()=>{revision++;wake();},{signal});
+    const hint=event=>{if(String(event?.detail?.operationId||'')===identity.operationId){revision++;wake();}};
+    window.addEventListener('sync-operation-state',hint);
     try{
+    // Only the confirmation screen tracks delivery (onStage); a re-read of a confirmed receipt reads the server at once.
+    const early=typeof onStage==='function'?await delivered(identity,{token,signal,isCurrent,onStage,pause:{revision:()=>revision,wait:ms=>wait(ms,signal,fn=>wake=fn)}}):null;
+    if(early)return early;
+    deadline=Date.now()+10000;readRevision=revision;
     for(let attempt=0;attempt<=RETRY_DELAYS.length;attempt++){
       assertScope(token);if(signal?.aborted||!isCurrent())throw code('receipt-read-cancelled','Consulta encerrada.');
       if(attempt&&revision===readRevision)await wait(Math.min(RETRY_DELAYS[attempt-1],Math.max(0,deadline-Date.now())),signal,fn=>wake=fn);
@@ -88,7 +114,7 @@
       if(result?.confirmed||result&&result.status!=='awaiting_confirmation')return result;
       if(attempt===RETRY_DELAYS.length){if(lastError)throw lastError;return result;}
     }
-    }finally{stop();}
+    }finally{stop();window.removeEventListener('sync-operation-state',hint);}
   }
   function paymentState(payment={}){
     const status=String(payment.applicationStatus||payment.status||'');

@@ -200,6 +200,7 @@ let currentUser = null,
   quickTimer = null,
   queueRetryTimer = null,
   queueRetryWakes = new Map(),
+  queueWriteSequence = 0,
   syncConnectionAttempts = 0,
   unsubscribers = [],
   subscribers = new Set(),
@@ -1116,13 +1117,31 @@ function financialDiagnosticFields(name,item,held){
     archivedLegacyFiado:archivedFiadoAuditItem(name,item,new Set()),heldByQueue:held.has(String(item.id)),
     serverRegularization:item.spaceRegularizationVersion===1};
 }
-async function assertFiadoReceiptWriter(businessId,workspaceGeneration,scopedReceiptVersion) {
+// V242.20: the writer capability says the deployed commitOperationalSync accepts the receipt proof.
+// It is a server-version fact, not a balance (the commit revalidates the quote in its transaction), so
+// it may be reused for FIADO_WRITER_REUSE_MS within the same user, company, generation and release.
+// Concurrent callers share one request. Callers that need a fresh answer omit {reuse:true}.
+const FIADO_WRITER_REUSE_MS=60*1000;
+let fiadoWriterProof=null,fiadoWriterFlight=null;
+async function assertFiadoReceiptWriter(businessId,workspaceGeneration,scopedReceiptVersion,{reuse=false}={}) {
   if(navigator.onLine===false||typeof window.FirebaseCallable!=='function')
     throw Error('Conecte-se para confirmar o recebimento com segurança.');
   assertSyncProtocolBundle();
-  const reply=await window.FirebaseCallable('commitOperationalSync',{kind:'sync_protocol',businessId,workspaceGeneration,
-    syncProtocolVersion:1,clientRelease:Number(window.AdiFestaBuild.release)});
-  const result=reply.data??reply;
+  const release=Number(window.AdiFestaBuild.release),
+    key=JSON.stringify([currentUser?.uid||'',auth.currentUser?.uid||'',businessId,workspaceGeneration,release]),at=Date.now();
+  let result;
+  if(reuse&&fiadoWriterProof?.key===key&&at>=fiadoWriterProof.at&&at-fiadoWriterProof.at<=FIADO_WRITER_REUSE_MS)result=fiadoWriterProof.result;
+  else{
+    let flight=fiadoWriterFlight?.key===key?fiadoWriterFlight:null;
+    if(!flight){
+      flight={key,promise:window.FirebaseCallable('commitOperationalSync',{kind:'sync_protocol',businessId,workspaceGeneration,
+        syncProtocolVersion:1,clientRelease:release}).then(reply=>reply.data??reply)};
+      fiadoWriterFlight=flight;
+      flight.promise.then(value=>{fiadoWriterProof={key,at:Date.now(),result:value};},()=>{})
+        .finally(()=>{if(fiadoWriterFlight===flight)fiadoWriterFlight=null;});
+    }
+    result=await flight.promise;
+  }
   if(result?.fiadoReceiptRouteVersion!==1||scopedReceiptVersion===1&&result.fiadoScopedReceiptVersion!==1||result.businessId!==businessId||result.workspaceGeneration!==workspaceGeneration)
     throw Object.assign(Error('O servidor ainda não confirmou a versão segura de recebimentos. Tente novamente mais tarde.'),{code:'fiado-writer-unavailable'});
   return result;
@@ -2861,7 +2880,9 @@ function queueWrites(
     queuedWrites += part.length;
   }
   saveQueue(queue);
-  if (queuedWrites && options.schedule !== false) scheduleImmediate();
+  if (queuedWrites && typeof queueWriteSequence === "number") queueWriteSequence++;
+  // V242.20: a receipt is sent at once; other writes keep the 500 ms grouping.
+  if (queuedWrites && options.schedule !== false) scheduleImmediate(eventKind === "payment" ? 0 : undefined);
   return queuedWrites;
 }
 function migrateOwnerBusinessQueue() {
@@ -3392,7 +3413,7 @@ async function commitQueueItem(item, { checkingPreviousAttempt = false } = {}) {
   if(!preflight.ok)throw Object.assign(Error(preflight.message),{code:preflight.code,
     ...(queueSettingsDiagnostic(item) ? {syncDetail:{...queueSettingsDiagnostic(item),service:"Firestore",request:"queue_preflight"}} : {})});
   if(item.payload?.fiadoReceiptRoute!==undefined){
-    await assertFiadoReceiptWriter(item.businessId,item.workspaceGeneration??0,item.payload.fiadoReceiptRoute?.scopedReceiptVersion);
+    await assertFiadoReceiptWriter(item.businessId,item.workspaceGeneration??0,item.payload.fiadoReceiptRoute?.scopedReceiptVersion,{reuse:true});
     assertSession();
     window.WorkspaceRuntime.capture();
   }
@@ -4426,6 +4447,9 @@ async function processSyncQueue(options = {}) {
   const generation=syncSessionGeneration,uid=currentUser?.uid,businessId=state.userProfile?.businessId;
   const current=()=>generation===syncSessionGeneration&&uid===currentUser?.uid&&uid===auth.currentUser?.uid&&businessId===state.userProfile?.businessId;
   const assertSession=()=>{if(!current())throw Object.assign(Error('A sessão da fila foi substituída. Nenhuma confirmação foi aplicada na nova conta.'),{code:'sync-session-retired'});};
+  // Writes queued after this pass reads the queue are sent by a follow-up pass.
+  const writeMark = () => typeof queueWriteSequence === "number" ? queueWriteSequence : 0;
+  let passSequence = writeMark();
   processingPromise = (async () => {
     await DB.flush?.();
     if (!currentUser)
@@ -4461,7 +4485,7 @@ async function processSyncQueue(options = {}) {
       financialConflicts = 0,
       financialAdjustments = 0,
       index = 0,
-      queue = readQueue(),
+      queue = (passSequence = writeMark(), readQueue()),
       changedCollections = new Set();
     for (const queued of [...queue]) {
       assertSession();
@@ -4563,6 +4587,7 @@ async function processSyncQueue(options = {}) {
       saveQueue(live);
       await DB.flush?.();
       assertSession();
+      if (typeof operationStateHint === "function") operationStateHint(queued.operationId);
       emit({
         status: "syncing",
         message: `Sincronizando ${index + 1} de ${queue.length}…`,
@@ -4587,6 +4612,7 @@ async function processSyncQueue(options = {}) {
           (item) => item.queueId !== queued.queueId,
         );
         saveQueue(after);
+        if (typeof operationStateHint === "function") operationStateHint(queued.operationId);
         if(state.syncFailure?.operationId===queued.operationId&&state.syncFailure.businessId===queued.businessId&&
           state.syncFailure.actorUid===queued.userId&&needsQueuedReceipt(beforeAttempt)&&
           ['server_operational_commit','Queue operation'].includes(state.syncFailure.stage)&&
@@ -4724,7 +4750,7 @@ async function processSyncQueue(options = {}) {
   try {
     return await task;
   } finally {
-    if(processingPromise===task){processingPromise=null;scheduleQueueRetry();}
+    if(processingPromise===task){processingPromise=null;scheduleQueueRetry();if(writeMark()!==passSequence)scheduleImmediate(0);}
   }
 }
 function scheduleQueueRetry(){
@@ -4803,6 +4829,31 @@ function markLocalSaleConfirmed(item, confirmedAt = now()) {
   } finally {
     applyingCloud = false;
   }
+}
+// V242.20: wake-up hint for screens waiting on one operation. The detail carries only the id;
+// the screen re-reads local state and the server receipt.
+function operationStateHint(operationId) {
+  try { dispatchEvent(new CustomEvent("sync-operation-state", {detail: {operationId: String(operationId || "")}})); } catch { /* hint only */ }
+}
+// Delivery stage of a local receipt, read from this device's queue and records. It never proves the
+// financial result: "server_accepted" means the commit answered; the receipt still needs the server read.
+function receiptDeliveryState(operationId) {
+  const id=String(operationId||"");
+  if(!id||!currentUser?.uid)return {stage:"unknown"};
+  let queue;
+  try { queue=readQueueStrict({readOnly:true}); } catch { return {stage:"unknown"}; }
+  const item=queue.find(row=>row&&String(row.operationId)===id&&row.businessId===activeBusinessId()&&row.userId===currentUser.uid);
+  if(item){
+    if(item.status==="syncing")return {stage:"sending",since:Date.parse(item.lastAttemptAt)||null};
+    if(item.status==="pending"&&!classifyQueueOperation(item).replayBlocked)
+      return {stage:navigator.onLine===false?"offline":item.lastAttemptAt?"retrying":"queued"};
+    return {stage:"review"};
+  }
+  const payment=(DB.carregar().pagamentos||[]).find(p=>String(p.operationId||p.id)===id);
+  if(!payment)return {stage:"unknown"};
+  const status=String(payment.applicationStatus||payment.status||"");
+  if(["conflict","error","cancelled","reversed","not_applied"].includes(status))return {stage:"review"};
+  return status==="applied"?{stage:"server_accepted"}:{stage:"unknown"};
 }
 function markLocalPaymentConfirmed(item, confirmedAt = now()) {
   const write = (item.payload?.writes || []).find((entry) =>
@@ -7480,9 +7531,11 @@ async function runAutomaticSync() {
   }
 }
 function automaticSync() {
-  if (automaticSyncPromise) return automaticSyncPromise;
+  if (automaticSyncPromise) { automaticSyncPromise.rerun = true; return automaticSyncPromise; }
   const task = runAutomaticSync().finally(() => {
     if(automaticSyncPromise===task)automaticSyncPromise = null;
+    // V242.20: a write queued during this pass (for example during the pull) runs next, not at the next trigger.
+    if(task.rerun)scheduleImmediate(0);
   });
   automaticSyncPromise=task;
   return task;
@@ -7972,6 +8025,7 @@ async function readOnlineOrderSale(order,{flush=false}={}){
 }
 window.SyncFirebase = {
   getInstallationId: deviceId,
+  receiptDeliveryState,
   updateSafetyBusy: () => Boolean(processingPromise || manualSyncPromise || automaticSyncPromise),
   getPermissionProtocol: () => verifiedProtocolSession===JSON.stringify([syncSessionGeneration,currentUser?.uid,activeBusinessId(),DB.getWorkspaceGeneration?.()??0])&&currentUser?.uid===auth.currentUser?.uid
     ? structuredClone(state.operationalProtocol||{status:'not_verified'}) : {status:'not_verified'},
