@@ -15,15 +15,13 @@ function assertTruthful(result) {
   } else assert.equal(result.tapToConfirmedOnScreen, null);
 }
 
-test('internet rápida e lenta: registro imediato, commit sem chamadas antes e confirmação lida do servidor', async () => {
+test('internet rápida e lenta: rota relida no toque, um commit e o recibo do servidor na mesma resposta', async () => {
   for (const profile of ['rapida', 'lenta']) {
     const r = await scenario({name: profile, profile});
     assertTruthful(r);
     assert.equal(r.screen, 'confirmado');
-    assert.equal(r.tapToRecorded, 0);
-    assert.equal(r.callsBeforeCommit, 0, 'rota recente e versão do servidor reaproveitadas');
-    assert.deepEqual(r.byKind, {commit: 1, payment_confirmation: 1});
-    assert.deepEqual(r.stages, ['sending', 'server_accepted']);
+    assert.equal(r.callsBeforeCommit, 1, 'só a rota é relida; a versão do servidor é reaproveitada');
+    assert.deepEqual(r.byKind, {fiado_receipt_route: 1, commit: 1}, 'sem leitura separada do recibo');
     assert.equal(r.openCalls, 2);
   }
 });
@@ -70,12 +68,22 @@ test('rota antiga ou saldo local alterado: a rota é lida de novo antes de grava
   assert.match(updated.errors.join(' '), /saldo ou a origem mudou/);
 });
 
-test('saldo alterado só no servidor dentro da validade: o servidor recusa e a tela pede revisão, sem confirmar', async () => {
+test('saldo alterado em outro aparelho depois de abrir: recusado no toque, nada gravado nem pendente', async () => {
   const r = await scenario({name: 'mudou no servidor', routeChangedAfterOpen: true});
   assertTruthful(r);
-  assert.equal(r.paymentsApplied, 0);
-  assert.equal(r.serverRejected, 1);
-  assert.equal(r.screen, 'requer revisão');
+  assert.equal(r.localPayments, 0);
+  assert.equal(r.byKind.commit, undefined);
+  assert.equal(r.screen, 'erro');
+  assert.match(r.errors.join(' '), /saldo ou a origem mudou/);
+});
+
+test('servidor anterior (sem recibo no commit): o app lê o recibo como antes', async () => {
+  const {execFileSync} = require('node:child_process');
+  const out = execFileSync(process.execPath, ['scripts/audit-receipt-latency-v24220.cjs', '.', '--servidor-antigo', '--json'], {encoding: 'utf8'});
+  const fast = JSON.parse(out)[0];
+  assertTruthful(fast);
+  assert.equal(fast.screen, 'confirmado');
+  assert.deepEqual(fast.byKind, {fiado_receipt_route: 1, commit: 1, payment_confirmation: 1});
 });
 
 test('internet instável: nunca duplica nem confirma sem o servidor', async () => {
@@ -138,6 +146,11 @@ test('versão do servidor: falha não fica guardada e resposta incompatível con
 
 test('fila: recebimento sai sem a espera de 500 ms e a verificação da fila reaproveita a versão recente', () => {
   assert.match(source, /scheduleImmediate\(eventKind === "payment" \? 0 : undefined\)/);
+  // The real receipt path queues as local_preparing and is promoted here.
+  assert.match(section('function resumePreparedSales(', 'function createPaymentOperation('),
+    /paymentPromoted = true;[\s\S]*scheduleImmediate\(paymentPromoted \? 0 : undefined\)/);
+  assert.match(section('async function commitQueueItem(', 'async function verifySaleQueueCommit('),
+    /some\(write=>write\?\.entityType==='payments'&&write\.operation==='create'\)\?\{paymentConfirmationVersion:1\}:\{\}/, 'só recebimentos pedem o recibo');
   assert.match(section('async function commitQueueItem(', 'async function verifySaleQueueCommit('),
     /assertFiadoReceiptWriter\(item\.businessId,item\.workspaceGeneration\?\?0,item\.payload\.fiadoReceiptRoute\?\.scopedReceiptVersion,\{reuse:true\}\)/);
 });
@@ -183,4 +196,52 @@ test('estado de envio vem da fila e do registro local, sem afirmar confirmação
   payments[0].status = 'error'; assert.equal(state('op'), 'review');
   queue.push({operationId: 'op', businessId: 'outra', userId: 'qa', status: 'syncing'});
   assert.equal(state('op'), 'review', 'item de outra empresa é ignorado');
+});
+
+test('recibo do commit: só em memória, uso único, 60 s, mesma pessoa, empresa e geração', () => {
+  let t = 1_000_000;
+  const c = {JSON, String, Map, Date: {now: () => t}, currentUser: {uid: 'qa-dono'}, activeBusinessId: () => 'qa-empresa', DB: {getWorkspaceGeneration: () => 0}};
+  vm.createContext(c);
+  vm.runInContext(section('const PAYMENT_CONFIRMATION_TTL_MS', 'function markLocalPaymentConfirmed('), c);
+  const item = {operationId: 'op', businessId: 'qa-empresa', workspaceGeneration: 0};
+  const receipt = {confirmed: true, operationId: 'op', businessId: 'qa-empresa', workspaceGeneration: 0, amount: 10};
+  const keep = reply => c.keepPaymentConfirmation(item, reply), take = () => c.takePaymentConfirmation('op');
+  keep({paymentConfirmation: receipt}); assert.equal(take(), null, 'sem versão');
+  for (const wrong of [{confirmed: false}, {operationId: 'outra'}, {businessId: 'outra'}, {workspaceGeneration: 1}]) {
+    keep({paymentConfirmationVersion: 1, paymentConfirmation: {...receipt, ...wrong}});
+    assert.equal(take(), null, JSON.stringify(wrong));
+  }
+  keep({paymentConfirmationVersion: 1, paymentConfirmation: receipt});
+  assert.equal(JSON.stringify(take()), JSON.stringify(receipt));
+  assert.equal(take(), null, 'uso único');
+  keep({paymentConfirmationVersion: 1, paymentConfirmation: receipt}); t += 60_001;
+  assert.equal(take(), null, 'vencido');
+  keep({paymentConfirmationVersion: 1, paymentConfirmation: receipt}); c.currentUser.uid = 'qa-outra';
+  assert.equal(take(), null, 'outra pessoa'); c.currentUser.uid = 'qa-dono';
+  keep({paymentConfirmationVersion: 1, paymentConfirmation: receipt}); c.activeBusinessId = () => 'qa-outra';
+  assert.equal(take(), null, 'outra empresa');
+});
+
+test('tela: o recibo do commit confirma sem nova leitura; compartilhar e recibo divergente leem o servidor', async () => {
+  const {harness} = require('./helpers/receipt-messages-v220.cjs');
+  const h = harness({confirmed: true});
+  try {
+    const identity = {paymentId: 'qa-payment', operationId: 'qa-operation', clientId: 'qa-client'};
+    let held = null;
+    h.w.SyncFirebase = {...(h.w.SyncFirebase || {}), takePaymentConfirmation: id => { const r = id === identity.operationId ? held : null; held = null; return r; }};
+    const reads = h.calls();
+    held = structuredClone(h.source);
+    const confirmed = await h.w.ReceiptMessages.confirm(identity, {onStage() {}});
+    assert.equal(confirmed.confirmed, true);
+    assert.equal(h.calls(), reads, 'confirmado pelo recibo do commit, sem leitura');
+    held = structuredClone(h.source);
+    await h.w.ReceiptMessages.confirm(identity);
+    assert.equal(h.calls(), reads + 1, 'compartilhar sempre relê o servidor');
+    for (const wrong of [{clientId: 'outro'}, {businessId: 'outra'}, {workspaceGeneration: 1}, {paymentId: 'outro'}, {confirmed: false}]) {
+      held = {...structuredClone(h.source), ...wrong};
+      const before = h.calls();
+      await h.w.ReceiptMessages.confirm(identity, {onStage() {}});
+      assert.equal(h.calls(), before + 1, 'recibo divergente é ignorado: ' + JSON.stringify(wrong));
+    }
+  } finally { h.close(); }
 });

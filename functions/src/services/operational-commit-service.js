@@ -182,7 +182,7 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
    if(!numeric(p.valor,true)||!same(p.valor,p.requestedAmount)||!same(p.valor,p.effectiveAmount)||p.paymentMode!=='partial'||!['pix','cash'].includes(p.paymentMethod)||allocations.length!==1||allocations[0].data.saleId!==p.installmentSaleId||!same(allocations[0].data.amount,p.valor))fail('Envelope de recebimento parcelado inconsistente.','invalid-argument');
   }
   const originalPayload=JSON.stringify(item.payload),requestHash=digest(item.payload);
-  return db.runTransaction(async tx=>{
+  const committed=await db.runTransaction(async tx=>{
    // Firestore can retry this callback. Derived canonical/concurrency fields
    // from an earlier attempt must never change the original request hash.
    item.payload=JSON.parse(originalPayload);
@@ -405,6 +405,24 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
    }
    return{operationId:item.operationId,outcome,replayed:false};
   });
+  return paymentRecovery||brandRecovery||priorSale?committed:withPaymentConfirmation(request,item,committed);
+ }
+ // V242.20: a client that sends paymentConfirmationVersion:1 gets the receipt of the payment it just
+ // committed in the same reply, so it does not need another round trip. The receipt comes from the
+ // same read-only payment_confirmation read (its own transaction, after the commit, with the same
+ // session, permission and financial checks); it is never part of the commit. A read that fails or
+ // does not confirm leaves the reply unchanged and the client reads the receipt as before. Older
+ // clients do not send the field and get the reply unchanged.
+ async function withPaymentConfirmation(request,item,reply){
+  if(request.data?.paymentConfirmationVersion!==1||!reply||typeof reply!=='object'||reply.operationId!==item.operationId)return reply;
+  const payments=(item.payload?.writes||[]).filter(w=>w?.entityType==='payments'&&w.operation==='create');
+  const payment=payments.length===1?payments[0]:null,clientId=payment?.data?.clienteId||payment?.data?.customerId;
+  if(!payment||typeof clientId!=='string')return reply;
+  try{
+   const confirmation=await receipt({auth:request.auth,data:{kind:'payment_confirmation',businessId:request.data.businessId,
+    workspaceGeneration:gen(item),paymentId:payment.entityId,operationId:item.operationId,clientId,fiadoHistoryVersion:1}});
+   return confirmation?.confirmed===true?{...reply,paymentConfirmationVersion:1,paymentConfirmation:confirmation}:reply;
+  }catch{return reply;}
  }
  async function validate(tx,c,item,writes,plan,get,originalWrites,historyAccount){
   const planned=(col,id)=>plan.get(ref(c.bid,col,id).path)?.data;

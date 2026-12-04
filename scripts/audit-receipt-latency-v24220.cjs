@@ -12,7 +12,8 @@
 //     custa PULL_MS (2,2 s, como a sincronização de 03/12);
 //   - a rede: atraso de ida e volta por perfil e tempo de servidor por tipo de chamada.
 // Dados fictícios. Uso:
-//   node scripts/audit-receipt-latency-v24220.cjs <pasta-do-repositório | git:<commit>> [--json]
+//   node scripts/audit-receipt-latency-v24220.cjs <pasta-do-repositório | git:<commit>> [--servidor-antigo] [--json]
+// --servidor-antigo: a Function não devolve o recibo junto do commit (como na V242.19).
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const {execFileSync} = require('node:child_process');
 
@@ -20,8 +21,9 @@ const target = process.argv[2] || '.';
 const read = file => target.startsWith('git:')
   ? execFileSync('git', ['show', `${target.slice(4)}:${file}`], {encoding: 'utf8', maxBuffer: 64 << 20})
   : fs.readFileSync(path.join(target, file), 'utf8');
-const noReuse = process.argv.includes('--sem-reuso');
-const syncSource = read('js/firebase/sync.js'), fiadosSource = read('js/fiados.js').replace(noReuse ? 'ROUTE_REUSE_MS=15000' : 'NAO-REUSAR', 'ROUTE_REUSE_MS=0'), messagesSource = read('js/receipt-messages.js');
+// --servidor-antigo: the server does not return the receipt with the commit (V242.19 Function).
+const serverCarries = !process.argv.includes('--servidor-antigo');
+const syncSource = read('js/firebase/sync.js'), fiadosSource = read('js/fiados.js'), messagesSource = read('js/receipt-messages.js');
 const section = (start, end) => {
   const i = syncSource.indexOf(start), j = syncSource.indexOf(end, i);
   if (i < 0 || j < 0) throw Error('Trecho não encontrado: ' + start);
@@ -80,7 +82,13 @@ async function scenario({name, profile = 'rapida', unstable = false, seed = 4242
       const item = data.item, replayed = applied.has(item.operationId);
       if (routeChangedAfterOpen && !replayed) throw Object.assign(Error('A conta ou a origem do recebimento mudou.'), {code: 'functions/failed-precondition'});
       if (!replayed) { applied.set(item.operationId, {at: now, amount: item.payload.writes[0].data.valor}); commitBodies++; }
-      return {operationId: item.operationId, replayed, outcome: {status: 'financial_payment_applied'}};
+      const reply = {operationId: item.operationId, replayed, outcome: {status: 'financial_payment_applied'}};
+      // V242.20 server: the receipt read after the commit comes in the same reply when the client asks.
+      if (data.paymentConfirmationVersion === 1 && serverCarries) {
+        const write = item.payload.writes.find(w => w.entityType === 'payments'), receipt = respond('payment_confirmation', {operationId: item.operationId, paymentId: write.entityId, clientId: write.data.clienteId});
+        if (receipt.confirmed) Object.assign(reply, {paymentConfirmationVersion: 1, paymentConfirmation: receipt});
+      }
+      return reply;
     }
     throw Error('Chamada inesperada: ' + kind);
   }
@@ -103,7 +111,7 @@ async function scenario({name, profile = 'rapida', unstable = false, seed = 4242
           if (kind === 'fiado_receipt_route') lastRoute = payload;   // the object the screen keeps
           resolve({data: payload});
         }, down);
-      }, up + (SERVER_MS[kind] || 50));
+      }, up + (SERVER_MS[kind] || 50) + (kind === 'commit' && data.paymentConfirmationVersion === 1 && serverCarries ? SERVER_MS.payment_confirmation : 0));
     });
   }
   // ---- Device state ---------------------------------------------------------------------------
@@ -161,6 +169,7 @@ async function scenario({name, profile = 'rapida', unstable = false, seed = 4242
     assertFiadoReceiptWriter: (...args) => ctx.assertFiadoReceiptWriter(...args),
     assertPaymentTracked() {}, assertCustomerPaymentReview() {},
     ...(tracksDelivery ? {receiptDeliveryState: id => ctx.receiptDeliveryState(id)} : {}),
+    ...(typeof ctx.takePaymentConfirmation === 'function' ? {takePaymentConfirmation: id => ctx.takePaymentConfirmation(id)} : {}),
   };
   // Queue pass (model): commitQueueItem real, then the pull; same for both versions.
   const timeline = {};
@@ -208,7 +217,8 @@ async function scenario({name, profile = 'rapida', unstable = false, seed = 4242
     timeline.recorded ??= now;
     if (offlineAfterRecordMs && online) { online = false; setTimeout_(() => { online = true; ctx.scheduleImmediate(); }, offlineAfterRecordMs); }
     // queueWrites: the version's own scheduling of a payment.
-    if (syncSource.includes('scheduleImmediate(eventKind === "payment" ? 0 : undefined)')) ctx.scheduleImmediate(0); else ctx.scheduleImmediate();
+    // The version's own scheduling of a promoted receipt (resumePreparedSales).
+    if (syncSource.includes('scheduleImmediate(paymentPromoted ? 0 : undefined)')) ctx.scheduleImmediate(0); else ctx.scheduleImmediate();
     return payment;
   };
   vm.runInContext(fiadosSource.replace(RECORD, 'payment=window.__record(clientId,value,note,{...options,operationId,receiptRoute});'), ctx);

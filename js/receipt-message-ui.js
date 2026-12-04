@@ -32,7 +32,7 @@
     const a=document.createElement('a');a.download=`${confirmed?'recibo-confirmado':'registro-provisorio'}-${local.id}.png`;a.href=canvas.toDataURL('image/png');a.click();
   }
   const STAGES=Object.freeze({
-    queued:'Registrado neste aparelho. Enviando ao servidor… Ainda não está confirmado; não registre outro pagamento.',
+    queued:'Registrado neste aparelho. Aguardando envio ao servidor. Ainda não está confirmado; não registre outro pagamento.',
     offline:'Registrado neste aparelho, sem conexão. Será enviado quando a conexão voltar. Ainda não está confirmado; não registre outro pagamento.',
     sending:'Enviado ao servidor. Aguardando a confirmação; não registre outro pagamento.',
     retrying:'A conexão oscilou. O registro está salvo neste aparelho e a confirmação está sendo conferida; não registre outro pagamento.',

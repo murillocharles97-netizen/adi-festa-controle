@@ -51,6 +51,17 @@
     if(receipt.businessId!==businessId||receipt.workspaceGeneration!==workspaceGeneration||receipt.paymentId!==paymentId||receipt.operationId!==operationId||receipt.clientId!==clientId)throw code('receipt-origin-mismatch','A confirmação não corresponde a este recebimento.');
     variables(receipt);return Object.freeze({...receipt});
   }
+  // V242.20: the receipt the server returned with the commit of this payment (held by Sync in memory,
+  // one use). Same checks as read(); one that does not match is ignored and the server is read instead.
+  function carried(identity,token){
+    const receipt=window.SyncFirebase?.takePaymentConfirmation?.(identity.operationId);
+    if(receipt?.confirmed!==true)return null;
+    assertScope(token);
+    if(receipt.businessId!==DB.getBusinessId()||receipt.workspaceGeneration!==(DB.getWorkspaceGeneration?.()??0)||receipt.paymentId!==identity.paymentId||
+      receipt.operationId!==identity.operationId||receipt.clientId!==identity.clientId)return null;
+    try{variables(receipt);}catch{return null;}
+    return Object.freeze({...receipt});
+  }
   const RETRY_DELAYS=Object.freeze([800,1600,3200]);
   // Existing Sync events are wake-up hints only. Never release a message using
   // local status, event.detail, a queue count or a cached balance as proof.
@@ -106,6 +117,8 @@
       if(attempt&&revision===readRevision)await wait(Math.min(RETRY_DELAYS[attempt-1],Math.max(0,deadline-Date.now())),signal,fn=>wake=fn);
       assertScope(token);if(signal?.aborted||!isCurrent())throw code('receipt-read-cancelled','Consulta encerrada.');
       readRevision=revision;
+      // Only the confirmation screen (onStage) uses the commit's receipt; sharing always reads again.
+      if(typeof onStage==='function'){const receipt=carried(identity,token);if(receipt)return receipt;}
       onAttempt(attempt+1);let result;
       const remaining=deadline-Date.now();if(remaining<=0)throw lastError||code('receipt-read-timeout','A confirmação ainda não chegou. Consulte novamente mais tarde.');
       try{result=await boundedRead(identity,signal,Math.min(3000,remaining));lastError=null;}

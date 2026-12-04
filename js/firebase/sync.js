@@ -2899,7 +2899,7 @@ function resumePreparedSales(operationId = "") {
       (!operationId || String(item.operationId) === String(operationId)));
   if (!prepared.length) return 0;
   const data = DB.carregar();
-  let promoted = 0;
+  let promoted = 0, paymentPromoted = false;
   for (const item of prepared) {
     if (queueManualReviewReason(item)) continue;
     if (item.source === "payment-write-ahead") {
@@ -2914,6 +2914,7 @@ function resumePreparedSales(operationId = "") {
         Number(payment.expectedFinancialVersion || 0) + 1) {
         item.status = "pending";
         promoted++;
+        paymentPromoted = true;
       } else {
         item.status = "error";
         item.lastErrorCode = "local-operation-missing";
@@ -2938,7 +2939,8 @@ function resumePreparedSales(operationId = "") {
     }
   }
   saveQueue(queue);
-  if (promoted) scheduleImmediate();
+  // V242.20: a receipt is sent at once (the pass flushes local data first); sales keep the 500 ms grouping.
+  if (promoted) scheduleImmediate(paymentPromoted ? 0 : undefined);
   return promoted;
 }
 function createPaymentOperation(before, after, payment, fiadoReceiptRoute) {
@@ -3445,6 +3447,8 @@ async function commitQueueItem(item, { checkingPreviousAttempt = false } = {}) {
       syncProtocolVersion:1,clientRelease:Number(window.AdiFestaBuild?.release)||202,
       appVersion:String(window.AdiFestaBuild?.appVersion||""),
       ...(checkingPreviousAttempt?{queueRecoveryVersion:1}:{}),
+      // V242.20: ask for the receipt of a payment in the same reply (older servers ignore it).
+      ...(item.payload?.writes?.some(write=>write?.entityType==='payments'&&write.operation==='create')?{paymentConfirmationVersion:1}:{}),
       item: {...item, operationId:stableLegacyOperationId(item),
         workspaceGeneration:item.workspaceGeneration??DB.getWorkspaceGeneration?.()??0},
     }); } catch(error) {
@@ -3461,6 +3465,7 @@ async function commitQueueItem(item, { checkingPreviousAttempt = false } = {}) {
         throw Object.assign(Error('A resposta não confirmou o identificador da operação.'),{code:'unavailable'});
       if(result.data.replayed&&await readQueuedOperationStatus(item)!=='applied')throw queuedReceiptReview();
     }
+    if (typeof keepPaymentConfirmation === "function") keepPaymentConfirmation(item, result.data);
     return result.data?.outcome || null;
   }
   const businessId = activeBusinessId(),
@@ -4854,6 +4859,25 @@ function receiptDeliveryState(operationId) {
   const status=String(payment.applicationStatus||payment.status||"");
   if(["conflict","error","cancelled","reversed","not_applied"].includes(status))return {stage:"review"};
   return status==="applied"?{stage:"server_accepted"}:{stage:"unknown"};
+}
+// V242.20: receipt the server returned with the commit of a payment (paymentConfirmationVersion 1).
+// It is the server's own payment_confirmation read, done after the commit. Kept only in memory, for one
+// use by the receipt screen of the same user, company and generation, for at most one minute.
+const PAYMENT_CONFIRMATION_TTL_MS=60*1000,paymentConfirmations=new Map();
+function keepPaymentConfirmation(item,reply){
+  const at=Date.now(),receipt=reply?.paymentConfirmation;
+  for(const [id,entry] of paymentConfirmations)if(at-entry.at>PAYMENT_CONFIRMATION_TTL_MS||entry.at>at)paymentConfirmations.delete(id);
+  if(reply?.paymentConfirmationVersion!==1||receipt?.confirmed!==true||receipt.operationId!==item?.operationId||
+    receipt.businessId!==item.businessId||receipt.workspaceGeneration!==(item.workspaceGeneration??0))return;
+  paymentConfirmations.set(String(item.operationId),{key:JSON.stringify([currentUser?.uid||'',item.businessId,item.workspaceGeneration??0]),at,
+    receipt:JSON.parse(JSON.stringify(receipt))});
+}
+function takePaymentConfirmation(operationId){
+  const id=String(operationId||''),entry=paymentConfirmations.get(id),at=Date.now();
+  paymentConfirmations.delete(id);
+  if(!entry||at-entry.at>PAYMENT_CONFIRMATION_TTL_MS||entry.at>at)return null;
+  if(entry.key!==JSON.stringify([currentUser?.uid||'',activeBusinessId(),DB.getWorkspaceGeneration?.()??0]))return null;
+  return entry.receipt;
 }
 function markLocalPaymentConfirmed(item, confirmedAt = now()) {
   const write = (item.payload?.writes || []).find((entry) =>
@@ -8026,6 +8050,7 @@ async function readOnlineOrderSale(order,{flush=false}={}){
 window.SyncFirebase = {
   getInstallationId: deviceId,
   receiptDeliveryState,
+  takePaymentConfirmation,
   updateSafetyBusy: () => Boolean(processingPromise || manualSyncPromise || automaticSyncPromise),
   getPermissionProtocol: () => verifiedProtocolSession===JSON.stringify([syncSessionGeneration,currentUser?.uid,activeBusinessId(),DB.getWorkspaceGeneration?.()??0])&&currentUser?.uid===auth.currentUser?.uid
     ? structuredClone(state.operationalProtocol||{status:'not_verified'}) : {status:'not_verified'},
