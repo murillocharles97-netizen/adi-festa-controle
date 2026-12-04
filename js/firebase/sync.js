@@ -889,7 +889,7 @@ const untypedUnknownFailure = (item) => item.status === 'error' && item.syncProt
   !item.favoriteRejectedWithoutEffect;
 const needsQueuedReceipt = item => item.syncConfirmationPending === true ||
   Number(item.attempts||0)>0 && transientSyncCodes.has(item.lastErrorCode);
-// Desfazer/vendas presos (V242.18.2): an operation that used its six dispatches while the server
+// Desfazer/vendas presos (V242.18.3): an operation that used its six dispatches while the server
 // receipt answered "absent" was provably not applied. It is renewed for exactly ONE more dispatch
 // at a time:
 // - at once, on a manual Sync or after the connection returns;
