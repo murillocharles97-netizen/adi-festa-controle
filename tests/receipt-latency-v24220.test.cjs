@@ -276,3 +276,17 @@ test('recebimento retido segura só o mesmo cliente, a mesma venda e o estoque; 
   const heldSale = {...sale('q9', 'qa-a'), status: 'syncing'};
   assert.equal(context.hasUnconfirmedPredecessor(sale('q10', 'qa-b'), [heldSale, sale('q10', 'qa-b')]), true, 'ordem de estoque entre vendas preservada');
 });
+
+test('recusa no toque por conexão: orientação clara quando nada foi gravado; mensagens do servidor preservadas', () => {
+  const fiados = fs.readFileSync('js/fiados.js', 'utf8'), start = fiados.indexOf('  // V242.20: a connection lost while');
+  const context = {window: {DB: {carregar: () => ({pagamentos: [{operationId: 'qa-op-gravada'}]})}}};
+  vm.createContext(context);
+  vm.runInContext(fiados.slice(start, fiados.indexOf('  function receiptAttempt(', start)) + ';this.receiptTapMessage=receiptTapMessage;', context);
+  const message = context.receiptTapMessage;
+  for (const code of ['functions/internal', 'functions/unavailable', 'functions/deadline-exceeded'])
+    assert.match(message(Object.assign(Error('internal'), {code}), 'qa-op-nova'), /Nada foi registrado\. Verifique a conexão/);
+  assert.equal(message(Object.assign(Error('internal'), {code: 'functions/internal'}), 'qa-op-gravada'), 'internal', 'gravado: não afirma que nada foi registrado');
+  assert.equal(message(Object.assign(Error('O saldo ou a origem mudou. Reabra a conta antes de confirmar.'), {code: 'functions/failed-precondition'}), 'qa-op-nova'),
+    'O saldo ou a origem mudou. Reabra a conta antes de confirmar.');
+  assert.equal(message(Object.assign(Error('Motivo do servidor'), {code: 'functions/internal', details: {reason: 'qa'}}), 'qa-op-nova'), 'Motivo do servidor');
+});

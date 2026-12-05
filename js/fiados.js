@@ -359,6 +359,15 @@ window.Fiados = (() => {
     }
   }
 
+  // V242.20: a connection lost while the balance is checked at the tap surfaces as a bare transport code
+  // ("internal"). When this attempt recorded nothing, say so plainly and how to proceed.
+  const TAP_TRANSPORT_CODES=new Set(["internal","unavailable","deadline-exceeded","unknown","cancelled","network-request-failed"]);
+  function receiptTapMessage(error,operationId){
+    const code=String(error?.code||"").replace(/^functions\//,"");
+    if(!TAP_TRANSPORT_CODES.has(code)||typeof error?.details?.reason==="string")return error?.message||"Não foi possível registrar o recebimento.";
+    if((window.DB?.carregar?.().pagamentos||[]).some(p=>String(p?.operationId||"")===String(operationId)))return error.message;
+    return "Não foi possível conferir o saldo com o servidor. Nada foi registrado. Verifique a conexão e toque em Confirmar recebimento novamente.";
+  }
   function receiptAttempt(clientId, {spaceScope, originalScope, receiptRoute} = {}) {
     assertCanReceive();const session=window.TeamAccess?.captureSession?.(),operationId=Utils.uuid();let flight=null,payment=null,inputKey='';
     const basis = originalScope ? paymentContext(assertOriginal(clientId, originalScope, !!receiptRoute)) : null;
@@ -499,7 +508,7 @@ window.Fiados = (() => {
       try{const data=new FormData(form),amount=Number(data.get('valor')),payment=await attempt.confirm(amount,String(data.get('observacao')||''),{saleId,allowAdvance:data.get('advance')==='on',paymentMode:account?'partial':target?'partial':Math.round(amount*100)===Math.round(due*100)?'total':'partial',paymentMethod:String(data.get('paymentMethod')||'other'),spaceId:target?.spaceId||String(data.get('paymentSpaceId')||'')});
         if(!form.isConnected||!root.contains(form))return;
         if(onRecorded)onRecorded(payment,client);else{window.Modais?.fechar?.();Utils.toast(payment.financialAppliedAt?'Recebimento confirmado na nuvem.':'Recebimento salvo neste aparelho. Aguardando confirmação na nuvem.');}
-      }catch(error){if(form.isConnected&&root.contains(form)){feedback.textContent=error.message;feedback.focus();restore.hidden=!['permission-session-invalid','permission-session-retired','permission-access-error'].includes(error.code);}}
+      }catch(error){if(form.isConnected&&root.contains(form)){feedback.textContent=receiptTapMessage(error,attempt.operationId);feedback.focus();restore.hidden=!['permission-session-invalid','permission-session-retired','permission-access-error'].includes(error.code);}}
       finally{busy=false;if(form.isConnected){button.disabled=false;button.textContent='Confirmar recebimento';}}
     };
     value.focus();return {operationId:attempt.operationId};

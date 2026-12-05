@@ -4714,6 +4714,8 @@ async function processSyncQueue(options = {}) {
             lastErrorPaths: error.syncDetail?.transactionPaths || [],
           };
           saveQueue(failed);
+          // A send that left the automatic retries tells an open receipt screen (hint only).
+          if (!retryable && typeof operationStateHint === "function") operationStateHint(queued.operationId);
           retryScheduled=retryable&&state.operationalProtocol?.queueRecoveryVersion===1;
           try { restoreRejectedProductFavorites(failed[failedIndex],failed); }
           catch (restoreError) { console.warn("[Favoritos] Estado anterior indisponível.", {code:errorCode(restoreError)}); }

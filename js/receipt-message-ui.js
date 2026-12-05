@@ -136,6 +136,14 @@
     // One late, matching Sync transition can resume reads after the initial
     // bounded window. Repeated/global events cannot create a polling loop.
     if(window.AdiFestaBuild?.receiptSyncHintsPaused!==true)stopHints=ReceiptMessages.observeConfirmation(identity,()=>{if(current()&&!busy&&!receipt&&awaiting&&!lateHintUsed){lateHintUsed=true;check();}});
+    // V242.20: when the queue stops this send for review, the screen says so once, from the local queue
+    // (the check returns before any server read). Other transitions do not wake it.
+    if(window.AdiFestaBuild?.receiptSyncHintsPaused!==true){
+      const review=event=>{if(String(event?.detail?.operationId||'')!==identity.operationId||!current()||busy||receipt||!awaiting)return;
+        if(window.SyncFirebase?.receiptDeliveryState?.(identity.operationId)?.stage==='review'){awaiting=false;check();}};
+      window.addEventListener('sync-operation-state',review);
+      const observer=stopHints;stopHints=()=>{observer();window.removeEventListener('sync-operation-state',review);};
+    }
     lifecycle=new MutationObserver(()=>{if(!root.contains(dialog)){closed=true;stop();}});lifecycle.observe(root,{childList:true,subtree:true});
     check();return{close};
   }

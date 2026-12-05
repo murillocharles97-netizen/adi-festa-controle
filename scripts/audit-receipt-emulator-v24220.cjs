@@ -20,7 +20,10 @@ for (const name of ['FIRESTORE_EMULATOR_HOST', 'FIREBASE_AUTH_EMULATOR_HOST'])
 const appRoot = path.resolve(arg('app', '.')), label = String(arg('label', 'qa')).replace(/[^a-z0-9-]/gi, '').toLowerCase();
 const plan = String(arg('cenarios', 'rapida:3,lenta:2,instavel:5')).split(',').map(x => x.split(':')).map(([name, n]) => [name, Number(n || 1)]);
 // --produto-por-cliente: each client's debt uses its own product (isolates product-footprint holds).
-const productFor = id => process.argv.includes('--produto-por-cliente') ? 'qa-servico-' + id : 'qa-servico';
+// --com-estoque: every sale uses one stock-controlled product (100 units), checked at the end.
+// --venda-apos: after the receipts, a new credit sale for another client with the same product.
+const STOCK = process.argv.includes('--com-estoque'), STOCK_START = 100;
+const productFor = id => process.argv.includes('--produto-por-cliente') ? 'qa-servico-' + id : STOCK ? 'qa-produto' : 'qa-servico';
 const puppeteer = require(process.env.PUPPETEER_MODULE || 'puppeteer');
 const admin = require(path.resolve(__dirname, '../functions/node_modules/firebase-admin'));
 admin.initializeApp({projectId: PROJECT});
@@ -73,7 +76,9 @@ async function seed(clients) {
     ownerUid: uid, active: true, status: 'active', capabilities: {sales: true, products: true, inventory: true, finance: true}});
   batch.set(db.doc(`businesses/${BID}/products/qa-servico`), {id: 'qa-servico', businessId: BID, nome: 'Serviço QA', preco: SALE, custo: 0, ativo: true, active: true,
     itemKind: 'service', semControleEstoque: true, controlaEstoque: false, estoqueAtual: 0, spaceAccessMode: 'all_spaces', allowedSpaceIds: [], defaultSpaceId: null});
-  for (const id of clients) if (productFor(id) !== 'qa-servico') batch.set(db.doc(`businesses/${BID}/products/${productFor(id)}`), {id: productFor(id), businessId: BID, nome: 'Serviço QA ' + id.slice(-3), preco: SALE, custo: 0, ativo: true, active: true,
+  if (STOCK) batch.set(db.doc(`businesses/${BID}/products/qa-produto`), {id: 'qa-produto', businessId: BID, nome: 'Produto QA', preco: SALE, custo: 0, ativo: true, active: true,
+    estoqueAtual: STOCK_START, estoque: STOCK_START, totalStock: STOCK_START, spaceAccessMode: 'selected_spaces', allowedSpaceIds: [SPACE], defaultSpaceId: SPACE, spaceScopeVersion: 1});
+  for (const id of clients) if (!['qa-servico', 'qa-produto'].includes(productFor(id))) batch.set(db.doc(`businesses/${BID}/products/${productFor(id)}`), {id: productFor(id), businessId: BID, nome: 'Serviço QA ' + id.slice(-3), preco: SALE, custo: 0, ativo: true, active: true,
     itemKind: 'service', semControleEstoque: true, controlaEstoque: false, estoqueAtual: 0, spaceAccessMode: 'all_spaces', allowedSpaceIds: [], defaultSpaceId: null});
   for (const id of clients) batch.set(db.doc(`businesses/${BID}/clients/${id}`), {id, businessId: BID, nome: 'Pessoa QA ' + id.slice(-3), nomeNormalizado: 'pessoa qa',
     telefone: '11900000000', saldo: 0, financialVersion: 1, ativo: true, active: true, customerSpaceIds: [SPACE], spaceId: SPACE, createdAt: at, updatedAt: at});
@@ -135,17 +140,25 @@ async function main() {
     const version = await a.page.evaluate(() => window.AdiFestaBuild?.appVersion);
     let next = 0;
     // Debt created by the real credit sale path (server commit), without throttling.
-    async function debt(page, id) {
+    async function creditSale(page, id) {
       const queue = await page.evaluate(() => { try { return SyncFirebase.exportLocalDiagnostic?.().queueCounts; } catch (error) { return error.message; } });
       if (queue && Object.values(queue).some(Boolean)) console.error('fila antes da venda de ' + id + ': ' + JSON.stringify(queue));
-      await page.evaluate(async ({id, space, sale, product}) => {
-        await SyncFirebase.prepareCustomerForSale(id);
-        const s = Vendas.registrar({id: 'qa-venda-' + id, operationId: 'qa-venda-op-' + id, spaceId: space, clienteId: id, status: 'fiado', formaPagamento: 'fiado',
-          itens: [{produtoId: product, quantidade: 1, precoOriginal: sale, precoFinalUnitario: sale}]});
-        await DB.flush(); await SyncFirebase.confirmCreditSale(s); await SyncFirebase.synchronizeNow();
+      const t = Date.now();
+      const local = await page.evaluate(async ({id, space, sale, product}) => {
+        try {
+          await SyncFirebase.prepareCustomerForSale(id);
+          const s = Vendas.registrar({id: 'qa-venda-' + id, operationId: 'qa-venda-op-' + id, spaceId: space, clienteId: id, status: 'fiado', formaPagamento: 'fiado',
+            itens: [{produtoId: product, quantidade: 1, precoOriginal: sale, precoFinalUnitario: sale}]});
+          await DB.flush(); await SyncFirebase.confirmCreditSale(s); await SyncFirebase.synchronizeNow();
+          return {ok: true};
+        } catch (error) { return {ok: false, erro: String(error?.message || error).slice(0, 300)}; }
       }, {id, space: SPACE, sale: SALE, product: productFor(id)});
       const server = (await db.doc(`businesses/${BID}/clients/${id}`).get()).data();
-      assert.equal(server.saldo, -SALE, 'dívida criada pelo servidor');
+      return {...local, ms: Date.now() - t, saldoServidor: server.saldo, saldoEsperado: -SALE};
+    }
+    async function debt(page, id) {
+      const result = await creditSale(page, id);
+      assert.equal(result.saldoServidor, -SALE, 'dívida criada pelo servidor: ' + JSON.stringify(result));
     }
     async function openClients(page) {
       await page.evaluate(() => { document.querySelector('#modal').innerHTML = ''; Router.ir('clientes'); });
@@ -247,6 +260,7 @@ async function main() {
       if (kind === 'perdida' || kind === 'ida-perdida') { await cdp.send('Fetch.disable'); cdp.off('Fetch.requestPaused', onPaused); }
       page.off('request', onRequest); page.off('response', onResponse);
       await page.evaluate(() => clearInterval(window.__qaRun.timer));
+      const telaFinal = await page.evaluate(() => (document.querySelector('#modal')?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 500));
       // Settle: the queue drains without throttling, then the server is the reference.
       await page.evaluate(() => SyncFirebase.synchronizeNow()).catch(() => {});
       const payments = await serverPayments(id), client = (await db.doc(`businesses/${BID}/clients/${id}`).get()).data();
@@ -256,7 +270,7 @@ async function main() {
       const resultado = state.confirmed ? 'confirmado' : state.error && !state.recorded ? 'recusado no toque' : 'sem confirmação (conferência/revisão)';
       const row = {cenario: kind, execucao: run + 1, resultado, openMs, tapToRecorded: state.recorded ? state.recorded - timeline.tap : null, tapToCommitSent: timeline.commitSent ?? null,
         tapToServerApplied: timeline.serverApplied ?? null, tapToConfirmedOnScreen: state.confirmed ? state.confirmed - timeline.tap : null,
-        chamadasAposToque: calls.length, porTipo: byKind, sequencia: calls.map(c => c.kind + (c.detail ? '(' + c.detail + ')' : '') + '@' + c.at), reciboNoCommit: carried, telas: state.stages, erro: state.error,
+        chamadasAposToque: calls.length, porTipo: byKind, sequencia: calls.map(c => c.kind + (c.detail ? '(' + c.detail + ')' : '') + '@' + c.at), reciboNoCommit: carried, telas: state.stages, erro: state.error, telaFinal,
         ...(stopNet.log ? {rede: stopNet.log.filter(x => x.includes('falhou')).length + ' falhas em ' + stopNet.log.length} : {}), pagamentosNoServidor: payments.length, aplicados: applied.length, saldoServidor: client.saldo, saldoEsperado: expected};
       // Never a confirmation without the server, never two payments, balance always consistent.
       if (row.tapToConfirmedOnScreen !== null) assert.ok(applied.length === 1 && row.tapToServerApplied !== null && row.tapToConfirmedOnScreen >= row.tapToServerApplied - 60, 'confirmação sem o servidor: ' + JSON.stringify(row));
@@ -271,6 +285,32 @@ async function main() {
     // one run cannot affect the sale of the next one.
     for (const id of clients.slice(0, total)) await debt(a.page, id);
     for (const [kind, n] of plan) for (let run = first; run < first + n; run++) await receipt(kind, run);
+    let vendaApos = null;
+    if (process.argv.includes('--venda-apos')) { vendaApos = await creditSale(a.page, clients[total]); console.log(JSON.stringify({vendaApos})); }
+    // Integrity against the server: one payment per operation, balances = sales − applied payments, stock = start − sales.
+    const integridade = {};
+    {
+      const all = async name => (await db.collection(`businesses/${BID}/${name}`).get()).docs.map(d => ({id: d.id, ...d.data()}));
+      const pays = await all('payments'), sales = (await all('sales')).filter(s => s.active !== false), ops = pays.map(p => p.operationId || p.id);
+      integridade.pagamentos = pays.length; integridade.pagamentosDuplicados = ops.length - new Set(ops).size;
+      integridade.vendas = sales.length;
+      const wrong = [];
+      for (const id of clients) {
+        const c = (await db.doc(`businesses/${BID}/clients/${id}`).get()).data();
+        const expected = -SALE * sales.filter(s => s.clienteId === id).length + PAY * pays.filter(p => p.clienteId === id && p.applicationStatus === 'applied').length;
+        if (c.saldo !== expected) wrong.push({id, saldo: c.saldo, esperado: expected});
+      }
+      integridade.saldosDivergentes = wrong;
+      if (STOCK) {
+        const product = (await db.doc(`businesses/${BID}/products/qa-produto`).get()).data();
+        const moves = (await all('stockMovements')).filter(m => m.produtoId === 'qa-produto'), bySale = moves.map(m => m.vendaId).filter(Boolean);
+        integridade.estoque = {inicial: STOCK_START, atual: product.estoqueAtual, esperado: STOCK_START - sales.length, movimentos: moves.length,
+          movimentosDuplicados: bySale.length - new Set(bySale).size};
+      }
+      integridade.filaLocal = await a.page.evaluate(() => { try { return SyncFirebase.exportLocalDiagnostic?.().queueCounts; } catch (error) { return error.message; } });
+      integridade.pagamentosLocais = await a.page.evaluate(() => (DB.carregar().pagamentos || []).reduce((acc, p) => { const k = p.applicationStatus || p.status || 'sem_status'; acc[k] = (acc[k] || 0) + 1; return acc; }, {}));
+      console.log(JSON.stringify({integridade}));
+    }
     const median = xs => { const v = xs.filter(x => x !== null).sort((x, y) => x - y); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
     const summary = {};
     for (const [kind] of plan) {
