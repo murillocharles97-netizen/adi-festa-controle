@@ -5,6 +5,7 @@ const {assertWritable,validId}=require('./workspace-reset-policy');
 const {computeAccess}=require('./subscription-service');
 const Model=require('../shared/online-store');
 const {readLayout,publicLayout}=require('./storefront-layout');
+const {loyaltyPlanAllows,projectPublishedOffers}=require('./online-loyalty-config');
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const fail=(code,message)=>{throw new HttpsError(code,message)};
 const storeId=spaceId=>`store_${hash(spaceId).slice(0,32)}`;
@@ -165,16 +166,18 @@ function onlineStoreService(db){
       }
       if(action==='publish')store.published=input.published!==false;
       if(Buffer.byteLength(JSON.stringify(store),'utf8')>850000)fail('resource-exhausted','Esta loja excede o limite seguro de configuração. Nada foi truncado; reduza a publicação ou use paginação.');
+      const items=action==='publish'?products.map(p=>Model.product(p,variants,presentation)).sort((a,b)=>a.displayOrder-b.displayOrder):null;
+      const loyaltyCampaignId=items&&c.space.capabilities?.sales===true&&loyaltyPlanAllows(c.business)
+        ?await projectPublishedOffers(tx,c.root,c,items,products,variants):null;
       // All reads precede writes. Only V2 aliases are retained.
       tx.set(c.ref,store);
       tx.set(slugRef,{businessId:c.businessId,storeId:c.ref.id,catalogToken:store.publicToken,workspaceGeneration:c.workspaceGeneration});
       if(action==='publish'){
         tx.set(db.doc(`catalogStoreBindings/${store.publicToken}`),{businessId:c.businessId,spaceId:c.spaceId,storeId:c.ref.id,workspaceGeneration:c.workspaceGeneration,status:'completed'},{merge:true});
-        const items=products.map(p=>Model.product(p,variants,presentation)).sort((a,b)=>a.displayOrder-b.displayOrder);
         const publicPresentation=Model.publicPresentation(presentation);
         if(presentation.storefrontLayout)publicPresentation.banners=[];
         else if(settings.bannerUrl)publicPresentation.banners.unshift({id:'store-brand-banner',title:settings.publicName,subtitle:settings.welcomeText,imageUrl:settings.bannerUrl,active:true,order:-1});
-        tx.set(db.doc(`publicCatalogs/${store.publicToken}`),{catalogToken:store.publicToken,documentId:store.publicToken,schemaVersion:6,catalogType:'space_store',businessId:c.businessId,spaceId:c.spaceId,visitId:store.id,publicName:settings.publicName,...settings,publicSettings:settings,items,...publicPresentation,...(presentation.storefrontLayout?{storefrontLayout:publicLayout(presentation.storefrontLayout)}:{}),active:store.published,catalogVisible:store.published,acceptingOrders:store.published&&store.checkoutEnabled,serviceModes:[...(settings.pickupEnabled?[{id:'pickup',type:'pickup',label:'Retirada',active:true}]:[]),...(settings.deliveryEnabled?[{id:'delivery',type:'delivery',label:'Entrega',active:true}]:[])],closedBehavior:'view_only',status:store.checkoutEnabled?'active':'paused',workspaceGeneration:c.workspaceGeneration,revision:store.revision,updatedAt:timestamp});
+        tx.set(db.doc(`publicCatalogs/${store.publicToken}`),{catalogToken:store.publicToken,documentId:store.publicToken,schemaVersion:6,catalogType:'space_store',businessId:c.businessId,spaceId:c.spaceId,visitId:store.id,publicName:settings.publicName,...settings,publicSettings:settings,items,...publicPresentation,...(loyaltyCampaignId?{loyaltyCampaignId}:{}),...(presentation.storefrontLayout?{storefrontLayout:publicLayout(presentation.storefrontLayout)}:{}),active:store.published,catalogVisible:store.published,acceptingOrders:store.published&&store.checkoutEnabled,serviceModes:[...(settings.pickupEnabled?[{id:'pickup',type:'pickup',label:'Retirada',active:true}]:[]),...(settings.deliveryEnabled?[{id:'delivery',type:'delivery',label:'Entrega',active:true}]:[])],closedBehavior:'view_only',status:store.checkoutEnabled?'active':'paused',workspaceGeneration:c.workspaceGeneration,revision:store.revision,updatedAt:timestamp});
       }
       return {store,replayed:false};
     });
