@@ -9,7 +9,7 @@ const {readLoyaltyLedger}=require('./online-loyalty-ledger');
 const {prepareReservation,stockKey}=require('./online-stock-reservation');
 const {RESERVATION_MS,prepareExpiry}=require('./online-order-expiry');
 const {writeOnlineSignal}=require('../shared/online-order-signal');
-const {Timestamp,serialize}=require('../shared/online-time');
+const {Timestamp,millis,serialize}=require('../shared/online-time');
 const Model=require('../shared/online-store');
 const engagement=require('../shared/engagement-domain');
 
@@ -25,12 +25,19 @@ const tenant=(row,s)=>row&&(!row.businessId||row.businessId===s.businessId)&&(ro
 const isRedeemable=p=>p?.itemKind!=='service'&&p?.productType!=='recurring'&&!p?.semControleEstoque&&p?.controlaEstoque!==false;
 const orderItems=items=>items.map(({productId,variantId,catalogItemId,name,quantity,unitPoints,offerRevision})=>
   ({productId,variantId,catalogItemId,name,quantity,unitPoints,pointsCost:unitPoints*quantity,offerRevision}));
-const shopperOrder=o=>serialize({id:o.id,kind:o.kind,orderStatus:o.orderStatus,revision:o.revision,
+function stockHoldState(o,now){
+  if(o.expiryEligibility==='review_required')return 'review_required';
+  if(o.reservationStatus==='released')return 'released';
+  if(o.reservationStatus==='consumed')return 'consumed';
+  return millis(o.reservationExpiresAt)<=now?'elapsed':'held';
+}
+const shopperOrder=(o,now)=>serialize({id:o.id,kind:o.kind,orderStatus:o.orderStatus,revision:o.revision,
+  stockHoldState:stockHoldState(o,now),reservationReleasedAt:o.reservationReleasedAt||null,
   items:o.items,pointsTotal:o.pointsTotal,createdAt:o.createdAt,reservationExpiresAt:o.reservationExpiresAt,
   confirmedAt:o.confirmedAt||null,campaignId:o.loyaltyCampaignId});
-const adminOrder=o=>serialize({...shopperOrder(o),businessId:o.businessId,workspaceGeneration:o.workspaceGeneration,
+const adminOrder=(o,now)=>serialize({...shopperOrder(o,now),businessId:o.businessId,workspaceGeneration:o.workspaceGeneration,
   spaceId:o.spaceId,spaceName:o.spaceName,storeId:o.storeId,source:o.source,schemaVersion:o.schemaVersion,
-  publicOrderNumber:o.publicOrderNumber,customerName:o.customerName,reservationStatus:o.reservationStatus,
+  publicOrderNumber:o.publicOrderNumber,customerName:o.customerName,reservationStatus:o.reservationStatus,expiryEligibility:o.expiryEligibility,
   serviceModeType:o.serviceModeType,finalizationStatus:o.finalizationStatus,
   paymentStatus:o.paymentStatus,deliveredAt:o.deliveredAt||null,statusHistory:o.statusHistory,updatedAt:o.updatedAt});
 const safeWallet=({availablePoints,pendingPoints,asOf})=>({status:'confirmed',availablePoints,pendingPoints,asOf});
@@ -94,14 +101,25 @@ async function resolveItems(tx,c,s,rows,{forReservation=false}={}){
     if(forReservation&&quantityAvailable<row.quantity)fail('failed-precondition','Estoque disponível insuficiente.');
     const name=String(variantId?(projected.displayName||'Variação'):item.productName||'Produto');
     result.push({...row,productId,variantId,unitPoints:offer.unitPoints,offerRevision:offer.revision,
-      name:variantId?(String(item.productName||'Produto')+' — '+name):name,quantityAvailable,ref,before});
+      name:variantId?(String(item.productName||'Produto')+' — '+name):name,quantityAvailable,ref,before,reserved});
   }
   if(new Set(result.map(stockKey)).size!==result.length)fail('invalid-argument','Itens repetidos.');
   return result;
 }
 
 async function planStock(tx,c,s,order,resolved,release,at,uid){
-  const quantityAfterRelease=new Map(release.changes.map(entry=>[stockKey(entry.row),entry.quantity]));
+  const quantityAfterRelease=new Map((release?.changes||[]).map(entry=>[stockKey(entry.row),entry.quantity]));
+  if(!release){
+    const refs=resolved.map(row=>c.root.collection('onlineStockReservations').doc(stockKey(row)));
+    const counters=await tx.getAll(...refs);
+    for(const [index,doc] of counters.entries()){
+      const row=resolved[index],counter=doc.data();
+      if((counter?.quantity??0)!==row.reserved||counter&&(!tenant(counter,s)||
+        counter.productId!==row.productId||(counter.variantId??null)!==row.variantId))
+        fail('failed-precondition','Reserva de estoque precisa de conferência.');
+      quantityAfterRelease.set(stockKey(row),row.reserved);
+    }
+  }
   const variantsByProduct=new Map();
   const changes=resolved.map(row=>{
     const next=row.before-row.quantity,remaining=quantityAfterRelease.get(stockKey(row));
@@ -190,20 +208,27 @@ function onlineLoyaltyOrders(db,{catalogContext,actorContext,consumerIdentity,cl
   function cancelPending(tx,c,s,order,at,release,marker,uid){
     const next={...order,orderStatus:'cancelado',expiryEligibility:'cancelled',reservationStatus:'released',
       revision:order.revision+1,updatedAt:at,statusHistory:[...order.statusHistory,{status:'cancelado',at,actorUid:uid}]};
-    release.commit(tx,s.workspaceGeneration);
-    tx.update(marker,{status:'released',releasedAt:at,releaseReason:'points_order_cancelled'});
+    if(release){
+      release.commit(tx,s.workspaceGeneration);
+      tx.update(marker,{status:'released',releasedAt:at,releaseReason:'points_order_cancelled'});
+    }
     tx.set(orderRef(c.root,order.id),next);
-    writeOnlineSignal(tx,c.root,at,{stock:true});
+    writeOnlineSignal(tx,c.root,at,{stock:!!release,collections:release?['productVariants']:[]});
     return next;
   }
   async function reserved(tx,c,s,order){
     const marker=c.root.collection('onlineOrderReservations').doc(order.id),hold=(await tx.get(marker)).data();
-    if(!hold||!matchesScope(hold,s)||hold.status!=='reserved'||order.reservationStatus!=='reserved'||
+    if(!hold||!matchesScope(hold,s)||hold.status!==order.reservationStatus||
        hold.operationId!==order.operationId||!Array.isArray(hold.items)||hold.items.length!==order.items.length)
       fail('failed-precondition','Reserva de estoque precisa de conferência.');
     const expected=new Map(order.items.map(row=>[stockKey(row),row.quantity]));
     if(new Set(hold.items.map(stockKey)).size!==expected.size||hold.items.some(row=>expected.get(stockKey(row))!==row.quantity))
       fail('failed-precondition','Itens da reserva precisam de conferência.');
+    if(hold.status==='released'&&order.expiryEligibility==='expired'&&hold.releaseReason==='reservation_timeout'&&
+       order.reservationReleasedAt&&hold.expirationOperationId===order.expirationOperationId)
+      return {marker,release:null};
+    if(hold.status!=='reserved'||order.expiryEligibility!=='automatic')
+      fail('failed-precondition','Reserva de estoque precisa de conferência.');
     return {marker,release:await prepareReservation(tx,c.root,{spaceId:s.spaceId},hold.items,{release:true})};
   }
   const scopeMatchesOrder=(order,s)=>order?.kind===POINTS_ORDER&&matchesScope(order,s);
@@ -225,20 +250,20 @@ function onlineLoyaltyOrders(db,{catalogContext,actorContext,consumerIdentity,cl
         const result=await tx.get(query.limit(PAGE_SIZE+1));
         const page=result.docs.slice(0,PAGE_SIZE);
         if(page.some(d=>!scopeMatchesOrder(d.data(),s)))fail('failed-precondition','Histórico precisa de conferência.');
-        return {orders:page.map(d=>shopperOrder(d.data())),nextCursor:result.size>PAGE_SIZE?page.at(-1).id:null};
+        return {orders:page.map(d=>shopperOrder(d.data(),now)),nextCursor:result.size>PAGE_SIZE?page.at(-1).id:null};
       }
       if(action==='status'||action==='cancel'){
         const order=(await tx.get(orderRef(c.root,validId(data.id,'Pedido')))).data();
         if(!scopeMatchesOrder(order,s)||order.loyaltyPrincipalKey!==customer.principalKey)fail('not-found','Pedido indisponível.');
-        if(action==='status')return {order:shopperOrder(order)};
-        if(['cancelado','expirado'].includes(order.orderStatus))return {order:shopperOrder(order),replayed:true};
+        if(action==='status')return {order:shopperOrder(order,now)};
+        if(['cancelado','expirado'].includes(order.orderStatus))return {order:shopperOrder(order,now),replayed:true};
         if(order.orderStatus!=='recebido')fail('failed-precondition','Resgate confirmado exige revisão do lojista.');
         assertWritable(c.business,s.workspaceGeneration);
         const expiry=await prepareExpiry(tx,c.root,c.business,order,{now});
-        if(expiry){expiry.commit();return {order:shopperOrder(expiry.order),expired:!expiry.review,review:!!expiry.review};}
+        if(expiry){expiry.commit();return {order:shopperOrder(expiry.order,now),reservationExpired:!expiry.review,review:!!expiry.review};}
         assertRevision(data,order);
         const {marker,release}=await reserved(tx,c,s,order);
-        return {order:shopperOrder(cancelPending(tx,c,s,order,timestamp,release,marker,null)),replayed:false};
+        return {order:shopperOrder(cancelPending(tx,c,s,order,timestamp,release,marker,null),now),replayed:false};
       }
       if(!['offers','wallet','statement','preview','submit'].includes(action))fail('invalid-argument','Ação de resgate inválida.');
       let ref,fingerprint,rows,operationId;
@@ -256,7 +281,7 @@ function onlineLoyaltyOrders(db,{catalogContext,actorContext,consumerIdentity,cl
         if(previous){
           if(!scopeMatchesOrder(previous,s)||previous.loyaltyPrincipalKey!==customer.principalKey||previous.requestFingerprint!==fingerprint)
             fail('already-exists','Esta tentativa pertence a outro pedido.');
-          return {order:shopperOrder(previous),replayed:true};
+          return {order:shopperOrder(previous,now),replayed:true};
         }
       }
       if(['offers','preview','submit'].includes(action))assertCatalog(c,s,true);
@@ -315,7 +340,7 @@ function onlineLoyaltyOrders(db,{catalogContext,actorContext,consumerIdentity,cl
         items:reservation.changes.map(change=>change.row),createdAt:timestamp});
       tx.create(ref,order);
       writeOnlineSignal(tx,c.root,timestamp,{stock:true,collections:['productVariants']});
-      return {order:shopperOrder(order),replayed:false};
+      return {order:shopperOrder(order,now),replayed:false};
     });
   }
 
@@ -334,18 +359,18 @@ function onlineLoyaltyOrders(db,{catalogContext,actorContext,consumerIdentity,cl
         if(data.action==='cancel')fail('failed-precondition','Estorno de resgate confirmado exige revisão.');
         if(prior?.redemptionId!==order.redemptionId||!order.redemptionId||prior.orderId!==order.id||
            prior.businessId!==root.id||prior.workspaceGeneration!==order.workspaceGeneration)fail('failed-precondition','Confirmação precisa de conferência.');
-        return {order:adminOrder(order),replayed:true};
+        return {order:adminOrder(order,now),replayed:true};
       }
       if(prior)fail('failed-precondition','Confirmação precisa de conferência.');
-      if(['cancelado','expirado'].includes(order.orderStatus))return {order:adminOrder(order),replayed:true};
+      if(['cancelado','expirado'].includes(order.orderStatus))return {order:adminOrder(order,now),replayed:true};
       if(order.orderStatus!=='recebido')fail('failed-precondition','Pedido indisponível para confirmação.');
       const expiry=await prepareExpiry(tx,root,business,order,{now});
-      if(expiry){expiry.commit();return {order:adminOrder(expiry.order),expired:!expiry.review,review:!!expiry.review};}
+      if(expiry){expiry.commit();return {order:adminOrder(expiry.order,now),reservationExpired:!expiry.review,review:!!expiry.review};}
       assertRevision(data,order);
       const orderScope={businessId:root.id,spaceId:order.spaceId,storeId:order.storeId,workspaceGeneration:order.workspaceGeneration};
       const {marker,release}=await reserved(tx,actor,orderScope,order);
       if(data.action==='cancel')
-        return {order:adminOrder(cancelPending(tx,actor,orderScope,order,timestamp,release,marker,uid)),replayed:false};
+        return {order:adminOrder(cancelPending(tx,actor,orderScope,order,timestamp,release,marker,uid),now),replayed:false};
       const bridge=identityBridge(),c=await catalogContext(tx,{catalogToken:order.catalogToken}),s=scopeOf(c);
       if(!matchesScope(order,s))fail('failed-precondition','A loja do pedido mudou.');
       assertCatalog(c,s,true);
@@ -363,10 +388,10 @@ function onlineLoyaltyOrders(db,{catalogContext,actorContext,consumerIdentity,cl
       const debit=account.planDebit({orderId:order.id,operationId,spaceId:s.spaceId,items:order.items,
         totalPoints:order.pointsTotal,stockMovementIds:stock.ids,actorUid:uid});
       const redemptionId=debit.redemption.id;
-      const next={...order,orderStatus:'entregue',finalizationStatus:'completed',reservationStatus:'consumed',
+      const next={...order,orderStatus:'entregue',finalizationStatus:'completed',reservationStatus:'consumed',expiryEligibility:'completed',
         redemptionId,confirmedAt:timestamp,deliveredAt:timestamp,updatedAt:timestamp,revision:order.revision+1,
         statusHistory:[...order.statusHistory,{status:'entregue',at:timestamp,actorUid:uid}]};
-      release.commit(tx,s.workspaceGeneration);
+      release?.commit(tx,s.workspaceGeneration);
       stock.commit(operationId,redemptionId);
       debit.commit();
       tx.update(marker,{status:'consumed',redemptionId,consumedAt:timestamp});
@@ -374,7 +399,7 @@ function onlineLoyaltyOrders(db,{catalogContext,actorContext,consumerIdentity,cl
       tx.create(receipt,{id:operationId,operationId,businessId:root.id,userId:uid,workspaceGeneration:s.workspaceGeneration,
         eventKind:'campaign_redemption',schemaVersion:2,processedAt:timestamp,redemptionId,orderId:order.id});
       writeOnlineSignal(tx,root,timestamp,{stock:true,collections:['productVariants','stockMovements','campaignProgress','campaignEvents','campaignRedemptions']});
-      return {order:adminOrder(next),replayed:false};
+      return {order:adminOrder(next,now),replayed:false};
     });
   }
   return {consumer,manage};

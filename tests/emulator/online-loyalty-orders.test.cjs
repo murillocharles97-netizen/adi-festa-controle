@@ -7,6 +7,8 @@ const {createRequire}=require('node:module');
 const admin=createRequire(require('node:path').resolve('functions/package.json'));
 const {initializeApp,deleteApp}=admin('firebase-admin/app');
 const {getFirestore}=admin('firebase-admin/firestore');
+const {onlineLoyaltyConfig}=require('../../functions/src/services/online-loyalty-config');
+const {onlineStoreService}=require('../../functions/src/services/online-store-service');
 const {onlineOrderService}=require('../../functions/src/services/online-order-service');
 const {onlineOrderExpiry,RESERVATION_MS}=require('../../functions/src/services/online-order-expiry');
 const engine=require('../../functions/src/shared/engagement-domain')({}).campaigns;
@@ -16,12 +18,13 @@ const app=initializeApp({projectId:'demo-veconi-loyalty-orders'},'loyalty-orders
 const db=getFirestore(app);
 test.after(()=>deleteApp(app));
 
-async function fixture({balance=100,stock=3,expiryDays=null,legacy=false,variable=false,spaceRestricted=false}={}){
+async function fixture({balance=100,stock=3,expiryDays=null,legacy=false,variable=false,spaceRestricted=false,publishThroughApp=false}={}){
   const id=randomUUID(),bid='qa-company-'+id,shopper='qa-shopper-'+id,owner='qa-owner-'+id;
   const spaceId='qa-space-'+id,storeId='qa-store',campaignId='qa-campaign',clientId='qa-client';
   const productId='qa-product',variantId=variable?'qa-variant':null;
-  const itemId='catalog-'+productId+(variantId?'::'+variantId:'');
-  const token=id.replaceAll('-','')+'qa',bindingId='qa-binding',root=db.doc('businesses/'+bid);
+  let itemId='catalog-'+productId+(variantId?'::'+variantId:'');
+  let token=id.replaceAll('-','')+'qa';
+  const bindingId='qa-binding',root=db.doc('businesses/'+bid);
   const get=(collection,key)=>root.collection(collection).doc(key);
   const read=async(collection,key)=>(await get(collection,key).get()).data();
   const set=(collection,key,value)=>get(collection,key).set(value);
@@ -44,21 +47,35 @@ async function fixture({balance=100,stock=3,expiryDays=null,legacy=false,variabl
   progress.workspaceGeneration=0;
   if(legacy)progress.ledgerBaseline={availablePoints:balance};
   const writes=[
-    root.set(business),set('members',owner,{status:'active',role:'owner'}),
-    db.doc('financialSpaces/'+spaceId).set({id:spaceId,businessId:bid,active:true,capabilities:{sales:true,inventory:true,products:true}}),
-    db.doc('catalogStoreBindings/'+token).set({businessId:bid,spaceId,storeId,status:'completed',workspaceGeneration:0}),
+    root.set(business),db.doc('users/'+owner).set({businessId:bid,active:true,role:'owner'}),set('members',owner,{status:'active',role:'owner'}),
+    db.doc('financialSpaces/'+spaceId).set({id:spaceId,businessId:bid,linkedBusinessId:bid,active:true,capabilities:{sales:true,inventory:true,products:true}}),
+    ...(!publishThroughApp? [db.doc('catalogStoreBindings/'+token).set({businessId:bid,spaceId,storeId,status:'completed',workspaceGeneration:0}),
     db.doc('publicCatalogs/'+token).set(catalog),
     set('onlineStores',storeId,{id:storeId,businessId:bid,spaceId,publicToken:token,workspaceGeneration:0,v2Enabled:true,published:true,checkoutEnabled:true}),
-    root.collection('settings').doc('onlineLoyalty').collection('server').doc('config').set({businessId:bid,campaignId,workspaceGeneration:0}),
+    root.collection('settings').doc('onlineLoyalty').collection('server').doc('config').set({businessId:bid,campaignId,workspaceGeneration:0})]:[]),
     set('campaigns',campaignId,campaign),
     set('clients',clientId,{id:clientId,businessId:bid,workspaceGeneration:0,active:true,nome:'Cliente de teste',customerSpaceIds:[spaceId],saldo:-19}),
     set('products',productId,{id:productId,businessId:bid,workspaceGeneration:0,itemKind:'product',
-      productType:variable?'variable':'simple',estoqueAtual:stock,estoque:stock,totalStock:stock,preco:15}),
+      productType:variable?'variable':'simple',ativo:true,nome:'Produto de teste',estoqueAtual:stock,estoque:stock,totalStock:stock,preco:15}),
     set('campaignProgress',progress.id,progress),
   ];
   if(!legacy)writes.push(set('campaignEvents',event.id,event));
   if(variable)writes.push(set('productVariants',variantId,{id:variantId,parentProductId:productId,businessId:bid,workspaceGeneration:0,active:true,stock,price:16}));
   await Promise.all(writes);
+  if(publishThroughApp){
+    const req=data=>({auth:{uid:owner},data:{businessId:bid,workspaceGeneration:0,...data}});
+    const config=onlineLoyaltyConfig(db),store=onlineStoreService(db);
+    await config.manage(req({action:'setCampaign',campaignId}));
+    await config.manage(req({action:'setOffer',productId,variantId,unitPoints:60}));
+    const params={spaceId,slug:'qa-'+id.slice(0,12),confirmed:true,productIds:[productId],
+      settings:{publicName:'Loja fictícia',checkoutEnabled:true,pickupEnabled:true}};
+    const activated=await store.save(req({...params,action:'activate'}));
+    token=activated.store.publicToken;
+    assert.equal((await db.doc('publicCatalogs/'+token).get()).exists,false);
+    await store.save(req({...params,action:'publish',published:true,revision:activated.store.revision}));
+    const live=(await db.doc('publicCatalogs/'+token).get()).data();
+    itemId=live.items[0].id+(variantId?'::'+variantId:'');
+  }
   const consumerIdentity={
     async resolve(_tx,request){return !revoked&&request.auth?.uid===shopper?identity:null;},
     async revalidate(_tx,key){return !revoked&&key===bindingId?identity:null;},
@@ -80,7 +97,9 @@ async function fixture({balance=100,stock=3,expiryDays=null,legacy=false,variabl
 }
 
 test('published quote, variant reservation and durable approval affect stock and loyalty once',async()=>{
-  const f=await fixture({variable:true});
+  const f=await fixture({variable:true,publishThroughApp:true});
+  assert.equal((await f.shopperCall('context')).spaceId,f.spaceId);
+  assert.equal((await f.shopperCall('wallet')).wallet.availablePoints,100);
   const {offers}=await f.shopperCall('offers');
   assert.equal(offers[0].quantityAvailable,3);
   assert.equal(offers[0].unitPoints,60);
@@ -113,6 +132,7 @@ test('published quote, variant reservation and durable approval affect stock and
   assert.equal((await f.read('clients',f.clientId)).saldo,-19);
   assert.equal((await f.shopperCall('statement')).events.filter(e=>e.transition==='redeemed').length,1);
   assert.equal((await f.shopperCall('history')).orders[0].id,order.id);
+  assert.equal((await f.read('catalogOrders',order.id)).orderStatus,'entregue');
   await assert.rejects(f.manage(order,'cancel'),{code:'failed-precondition'});
 });
 
@@ -144,7 +164,12 @@ test('last available unit is reserved once, cancellation is idempotent and expir
   const expired=await onlineOrderExpiry(db,{clock:f.clock}).expire(f.bid,second.id);
   assert.equal(expired.expired,true);
   assert.equal((await f.read('products',f.productId)).onlineReservedStock,0);
-  assert.equal((await f.manage(second,'confirm')).order.orderStatus,'expirado');
+  const {order:released}=await f.shopperCall('status',{id:second.id});
+  assert.equal(released.orderStatus,'recebido');
+  assert.equal(released.stockHoldState,'released');
+  await assert.rejects(f.manage(second,'confirm'),{code:'aborted'});
+  assert.equal((await f.manage(released,'cancel')).order.orderStatus,'cancelado');
+  assert.equal((await f.read('products',f.productId)).onlineReservedStock,0);
   assert.equal((await f.root.collection('stockMovements').get()).size,0);
 });
 
@@ -189,4 +214,64 @@ test('legacy balance, foreign consumer and foreign merchant cannot authorize red
   await assert.rejects(f.shopperCall('preview',{items:f.items,expectedTotal:1}),{code:'invalid-argument'});
   const unbound=onlineOrderService(db);
   await assert.rejects(unbound.loyalty.consumer({data:{action:'wallet',catalogToken:f.token}}),{code:'failed-precondition'});
+});
+
+
+test('more than two hours later the original order can be confirmed once with available points and stock',async()=>{
+  const f=await fixture({stock:1});
+  const {order}=await f.submit();
+  f.advance(2*60*60*1000);
+  const elapsed=(await f.shopperCall('status',{id:order.id})).order;
+  assert.equal(elapsed.orderStatus,'recebido');
+  assert.equal(elapsed.stockHoldState,'elapsed');
+  const release=await f.manage(order,'confirm');
+  assert.equal(release.reservationExpired,true);
+  assert.equal(release.order.orderStatus,'recebido');
+  assert.equal(release.order.stockHoldState,'released');
+  assert.equal((await f.root.collection('processedOperations').get()).size,0);
+  const results=await Promise.all([f.manage(release.order,'confirm'),f.manage(release.order,'confirm')]);
+  assert.ok(results.every(response=>response.order.stockHoldState==='consumed'));
+  assert.equal(results.filter(response=>response.replayed).length,1);
+  assert.equal((await f.shopperCall('history')).orders[0].orderStatus,'entregue');
+  assert.equal((await f.read('campaignProgress',f.progressId)).availablePoints,40);
+  assert.equal((await f.read('products',f.productId)).onlineReservedStock,0);
+  assert.equal(await f.quantity(),0);
+  assert.equal((await f.root.collection('stockMovements').get()).size,1);
+});
+
+test('confirmation after expiry respects new reservations, balance and published price',async()=>{
+  const f=await fixture({stock:1});
+  const {order:original}=await f.submit();
+  f.advance(RESERVATION_MS+1);
+  await onlineOrderExpiry(db,{clock:f.clock}).expire(f.bid,original.id);
+  const {order:released}=await f.shopperCall('status',{id:original.id});
+  const second=(await f.submit()).order;
+  await assert.rejects(f.manage(released,'confirm'),{code:'failed-precondition'});
+  await f.manage(second,'confirm');
+  await f.get('products',f.productId).update({estoqueAtual:1,estoque:1,totalStock:1});
+  await assert.rejects(f.manage(released,'confirm'),{code:'failed-precondition'});
+  const quote=await f.preview();
+  assert.equal(quote.eligible,false);
+  await assert.rejects(f.submit(quote),{code:'failed-precondition'});
+  await db.doc('publicCatalogs/'+f.token).update({items:[{...f.projected,onlineLoyaltyOffer:{revision:'qa-new-offer',unitPoints:40}}]});
+  await assert.rejects(f.manage(released,'confirm'),{code:'aborted'});
+  assert.equal((await f.read('catalogOrders',original.id)).orderStatus,'recebido');
+  assert.equal((await f.root.collection('stockMovements').get()).size,1);
+});
+
+test('scheduled release and consumer cancellation preserve one release',async()=>{
+  const f=await fixture({stock:1});
+  const {order}=await f.submit();
+  f.advance(RESERVATION_MS+1);
+  const job=onlineOrderExpiry(db,{clock:f.clock});
+  await Promise.allSettled([job.expire(f.bid,order.id),f.shopperCall('cancel',{id:order.id,revision:order.revision})]);
+  const {order:released}=await f.shopperCall('status',{id:order.id});
+  assert.equal(released.stockHoldState,'released');
+  assert.equal(released.orderStatus,'recebido');
+  const cancelled=await f.shopperCall('cancel',{id:order.id,revision:released.revision});
+  assert.equal(cancelled.order.orderStatus,'cancelado');
+  assert.equal((await job.expire(f.bid,order.id)).expired,false);
+  assert.equal((await f.read('products',f.productId)).onlineReservedStock,0);
+  assert.equal(await f.quantity(),1);
+  assert.equal((await f.root.collection('stockMovements').get()).size,0);
 });

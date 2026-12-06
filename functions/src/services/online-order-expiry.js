@@ -1,6 +1,6 @@
 'use strict';
 const {assertWritable}=require('./workspace-reset-policy');
-const {prepareReservation}=require('./online-stock-reservation');
+const {prepareReservation,stockKey}=require('./online-stock-reservation');
 const {isV2}=require('../shared/online-order');
 const {Timestamp,millis}=require('../shared/online-time');
 const {writeOnlineSignal}=require('../shared/online-order-signal');
@@ -8,10 +8,12 @@ const {HttpsError}=require('firebase-functions/v2/https');
 const RESERVATION_MS=30*60*1000;
 // All reads precede writes. Confirmation and expiry contend on the same order.
 async function prepareExpiry(tx,root,business,order,{now=Date.now()}={}){
-  if(!isV2(order)||order.orderStatus!=='recebido'||order.expiryEligibility==='review_required'||!order.reservationExpiresAt||millis(order.reservationExpiresAt)>now)return null;
+  const points=order.kind==='points_redemption';
+  if(!isV2(order)||order.orderStatus!=='recebido'||order.expiryEligibility==='review_required'||
+     points&&order.expiryEligibility!=='automatic'||!order.reservationExpiresAt||millis(order.reservationExpiresAt)>now)return null;
   assertWritable(business,order.workspaceGeneration??0);
   // Points requests have no monetary payment. Their stock hold uses the same expiry.
-  const unpaid=order.kind==='points_redemption'?order.paymentStatus==='not_applicable':order.paymentStatus==='pendente';
+  const unpaid=points?order.paymentStatus==='not_applicable':order.paymentStatus==='pendente';
   // Never free a unit tied to a sale, claim or uncertain/real integrated payment.
   if(order.finalizationStatus!=='none'||order.saleId||order.convertedSaleId||order.paymentIntentId||order.paymentIntentIds?.length||!unpaid){
     const at=Timestamp.fromMillis(now),next={...order,expiryEligibility:'review_required',expiryReviewRequiredAt:at,expiryReviewReason:'payment_or_finalization_pending',updatedAt:at,revision:order.revision+1};
@@ -19,8 +21,18 @@ async function prepareExpiry(tx,root,business,order,{now=Date.now()}={}){
   }
   const marker=root.collection('onlineOrderReservations').doc(order.id),held=(await tx.get(marker)).data();
   if(order.reservationStatus!=='reserved'||held?.status!=='reserved'||held.workspaceGeneration!==(order.workspaceGeneration??0)||held.spaceId!==order.spaceId)throw new HttpsError('failed-precondition','Reserva inconsistente; expiração não aplicada.');
+  if(points&&(held.businessId!==root.id||held.storeId!==order.storeId||held.operationId!==order.operationId||
+    !Array.isArray(held.items)||!held.items.length||held.items.length!==order.items?.length||
+    new Set(held.items.map(stockKey)).size!==held.items.length||
+    held.items.some(item=>!order.items.some(row=>stockKey(row)===stockKey(item)&&row.quantity===item.quantity))))
+    throw new HttpsError('failed-precondition','Itens da reserva precisam de conferência.');
   const release=held.items.length?await prepareReservation(tx,root,{spaceId:order.spaceId},held.items,{release:true}):null;
-  const at=Timestamp.fromMillis(now),operationId=`online-expire:${order.id}`,next={...order,orderStatus:'expirado',expiryEligibility:'expired',reservationStatus:'released',expiredAt:at,expirationReason:'reservation_timeout',expirationOperationId:operationId,updatedAt:at,revision:order.revision+1,statusHistory:[...(order.statusHistory||[]),{status:'expirado',at,actorUid:null,reason:'reservation_timeout',operationId}]};
+  const at=Timestamp.fromMillis(now),operationId=`online-expire:${order.id}`;
+  const status=points?'recebido':'expirado';
+  const expiryFields=points?{reservationReleasedAt:at}:{expiredAt:at,expirationReason:'reservation_timeout'};
+  const next={...order,...expiryFields,orderStatus:status,expiryEligibility:'expired',reservationStatus:'released',
+    expirationOperationId:operationId,updatedAt:at,revision:order.revision+1,
+    statusHistory:[...(order.statusHistory||[]),{status,at,actorUid:null,reason:'reservation_timeout',operationId}]};
   return {order:next,commit(){if(release)release.commit(tx,order.workspaceGeneration);tx.update(marker,{status:'released',releasedAt:at,releaseReason:'reservation_timeout',expirationOperationId:operationId});tx.set(root.collection('catalogOrders').doc(order.id),next);writeOnlineSignal(tx,root,at,{stock:true,collections:order.kind==='points_redemption'?['productVariants']:[]});}};
 }
 function onlineOrderExpiry(db,{clock=()=>Date.now()}={}){

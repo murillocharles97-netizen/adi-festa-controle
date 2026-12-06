@@ -138,3 +138,25 @@ test("o cancelamento exige confirmação e não aplica uma resposta de geração
   assert.equal(f.applied.length,0);
   assert.match(f.element("[data-points-order-feedback]").textContent,/sessão da empresa mudou/);
 });
+
+test("a liberação da reserva mantém o resgate aberto e a nova ação usa a revisão devolvida", async t => {
+  const f = orderFixture(t);
+  const released = {...f.order, revision:2, orderStatus:"recebido", reservationStatus:"released", expiryEligibility:"expired"};
+  f.callable((_, data) => data.revision===1 ? {order:released,reservationExpired:true} : {
+    order:{...released, revision:3, orderStatus:"entregue", reservationStatus:"consumed"},
+  });
+  f.element('[data-points-action="confirm"]').click();
+  await nextTask();
+  assert.equal(f.applied[0].orderStatus,"recebido");
+  assert.match(f.element("[data-points-order-feedback]").textContent,/Revise o pedido/);
+  assert.match(f.element("[data-points-order-detail]").textContent,/Estoque, pontos e preço serão conferidos novamente/);
+  assert.doesNotMatch(f.element("#orders-feedback").textContent,/Resgate confirmado/);
+  f.element('[data-points-action="confirm"]').click();
+  await nextTask();
+  assert.deepEqual(f.calls.map(call=>call.data.revision),[1,2]);
+  assert.equal(f.applied[1].orderStatus,"entregue");
+  const orderFilter=f.element("#orders-status");
+  orderFilter.value="points";
+  orderFilter.dispatchEvent(new f.w.Event("change"));
+  assert.match(f.element(".online-v2-grid").textContent,/Resgate em pontos/);
+});
