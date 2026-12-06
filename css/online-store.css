@@ -423,3 +423,71 @@ html[data-theme="dark"] .lo-toast.is-error { color: #2a0608; }
 @media(min-width:1000px){.lo-layout-layout{grid-template-columns:minmax(0,1fr) 360px}}
 @media(max-width:999px){.lo-layout-layout .lo-side{display:none}}
 @media(max-width:500px){#store-v2 .lo-tabs button{font-size:12px;white-space:normal}.lo-banners .lo-banner-stage{height:245px}.lo-template-library{grid-template-columns:repeat(4,minmax(0,1fr))}}
+#store-v2 .lo-points-dialog {
+  width: min(940px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--vf-line);
+  border-radius: 20px;
+  background: var(--vf-surface);
+  color: var(--vf-text);
+  box-shadow: var(--vf-shadow-2);
+}
+.lo-points-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.lo-points-dialog::backdrop { background: rgba(5, 17, 26, .58); }
+.lo-points-head, .lo-points-foot { padding: 14px 18px; background: var(--vf-surface); }
+.lo-points-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; border-bottom: 1px solid var(--vf-line); }
+.lo-points-head .lo-points-space { font-size: 13px; font-weight: 650; color: var(--vf-text-3); overflow-wrap: anywhere; }
+.lo-points-head h2 { font-size: 21px; }
+.lo-points-head .lo-icon-btn { width: 44px; height: 44px; font-size: 24px; }
+.lo-points-body { display: block; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 18px; }
+.lo-points-edit, .lo-points-review { display: grid; gap: 14px; min-width: 0; }
+.lo-points-filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: end; gap: 10px; }
+.lo-points-filters label, .lo-points-tools label, .lo-points-unit { display: grid; gap: 4px; min-width: 0; font-weight: 650; }
+.lo-points-dialog :is(input:not([type="checkbox"]), select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 9px;
+  border: 1px solid var(--vf-line-strong);
+  border-radius: 10px;
+  background: var(--vf-surface-2);
+  color: var(--vf-text);
+  font: inherit;
+}
+.lo-points-dialog input[aria-invalid="true"] { border-color: var(--vf-neg); }
+.lo-points-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(115px, .4fr) auto; align-items: end; gap: 8px; }
+.lo-points-tools > small { grid-column: 1 / -1; }
+.lo-points-selection, .lo-points-pagination, .lo-points-footer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lo-points-dialog .lo-btn { max-width: 100%; white-space: normal; }
+.lo-points-lines ul, .lo-points-review ul { list-style: none; padding: 0; margin: 0; }
+.lo-points-line, .lo-points-review li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(100px, .28fr) minmax(125px, .32fr);
+  align-items: center;
+  gap: 14px;
+  padding: 10px;
+  border-bottom: 1px solid var(--vf-line);
+  background: var(--vf-surface);
+}
+.lo-points-item { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.lo-points-item input { inline-size: 22px; block-size: 22px; flex: 0 0 22px; margin: 3px 0 0; accent-color: var(--vf-brand); }
+.lo-points-item span, .lo-points-money, .lo-points-unit { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.lo-points-line small { color: var(--vf-text-3); }
+.lo-points-lines .lo-note { margin-top: 8px; }
+.lo-points-review li { grid-template-columns: minmax(0, 1fr) minmax(150px, .75fr); overflow-wrap: anywhere; }
+.lo-points-pagination { justify-content: space-between; font-variant-numeric: tabular-nums; }
+.lo-points-foot { border-top: 1px solid var(--vf-line); padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+.lo-points-foot [role="status"]:not(:empty) { margin-bottom: 8px; color: var(--vf-text); }
+.lo-points-footer-actions { justify-content: flex-end; }
+@media (max-width: 650px) {
+  .lo-points-head, .lo-points-body, .lo-points-foot { padding-inline: 12px; }
+  .lo-points-filters, .lo-points-tools { grid-template-columns: minmax(0, 1fr); }
+  .lo-points-tools { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+  .lo-points-selection { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .lo-points-selection .lo-btn { padding-inline: 8px; }
+  .lo-points-line, .lo-points-review li { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 6px 10px; padding-inline: 4px; }
+  .lo-points-line .lo-points-item, .lo-points-review li strong { grid-column: 1 / -1; }
+  .lo-points-footer-actions > * { flex: 1 1 auto; }
+}

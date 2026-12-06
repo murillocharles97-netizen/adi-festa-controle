@@ -84,11 +84,11 @@ test("o preço da variação usa a oferta dedicada e não participa do formulár
   }});
 });
 
-function orderFixture(t) {
+function orderFixture(t, fields = {}) {
   const f = fixture(t), {w, element} = f;
   const order = {id:"test-order",businessId:"test-company",workspaceGeneration:3,spaceId:"test-space",
     orderStatus:"recebido",kind:"points_redemption",source:"online_store",pointsTotal:123,revision:1,
-    items:[{name:"Produto fictício",quantity:1,unitPoints:123}]};
+    items:[{name:"Produto fictício",quantity:1,unitPoints:123}],...fields};
   let data = {catalogOrders:[order]};
   const applied = [], legacy = [];
   w.DB = {readForView:()=>data};
@@ -139,6 +139,81 @@ test("o cancelamento exige confirmação e não aplica uma resposta de geração
   assert.match(f.element("[data-points-order-feedback]").textContent,/sessão da empresa mudou/);
 });
 
+function bulkFixture(t) {
+  const f = fixture(t), {w,element} = f;
+  w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  w.HTMLDialogElement.prototype.close = function () { this.open = false; };
+  const rows = [
+    {productId:"test-simple",name:"Café fictício",category:"Bebidas",price:2.99},
+    {productId:"test-variable",variantId:"test-large",name:"Kit fictício",variant:"Grande",category:"Kits",price:9.99},
+  ];
+  let saves = 0;
+  return {
+    ...f,
+    start() {
+      w.OnlineLoyaltyAdmin.openBulkOffers({root:element("#app"),spaceId:"test-space",spaceName:"Espaço fictício",
+        offers:rows,current:()=>true,onSaved:()=>saves++});
+    },
+    input(selector,value,event="input") { const field=element(selector);field.value=value;field.dispatchEvent(new w.Event(event,{bubbles:true})); },
+    button(action) { return element(`[data-points-bulk="${action}"]`); },
+    saves:()=>saves,
+  };
+}
+
+test("a tabela retém seleção ao filtrar, sugere pontos e salva o lote revisado", async t => {
+  const f = bulkFixture(t);
+  f.callable((_,data)=>({items:data.items.map(item=>({
+    ...item,variantId:item.variantId??null,editable:true,
+    revision:data.action==="setOffers"?"test-saved":item.productId==="test-simple"?"test-tombstone":null,
+    offer:data.action==="setOffers"&&item.unitPoints!==null?{unitPoints:item.unitPoints,revision:"test-saved"}:null,
+  }))}));
+  f.start();
+  await nextTask();
+  f.element("[data-points-pick='0']").click();
+  f.input("[data-points-category]","Kits","change");
+  f.element("[data-points-pick='1']").click();
+  f.input("[data-points-multiplier]","2,5");
+  f.button("suggest").click();
+  f.button("review").click();
+  assert.match(f.element("[data-points-review]").textContent,/Café fictício.*8 pontos.*Kit fictício · Grande.*25 pontos/s);
+  assert.equal(f.calls.some(call=>call.data.action==="setOffers"),false);
+  f.button("save").click();
+  await nextTask();
+  assert.equal(f.saves(),1);
+  assert.deepEqual(f.calls.at(-1),{name:"manageOnlineLoyaltyConfig",data:{
+    action:"setOffers",businessId:"test-company",workspaceGeneration:3,spaceId:"test-space",items:[
+      {productId:"test-simple",variantId:null,unitPoints:8,expectedRevision:"test-tombstone"},
+      {productId:"test-variable",variantId:"test-large",unitPoints:25,expectedRevision:null},
+    ],
+  }});
+});
+
+test("a remoção com resposta perdida pede consulta e não repete a gravação", async t => {
+  const f = bulkFixture(t);
+  let removed = false;
+  f.callable((_,data)=>{
+    if(data.action==="setOffers"){removed=true;throw Error("Sem resposta do servidor.");}
+    return {items:data.items.map(item=>({
+      ...item,variantId:item.variantId??null,editable:true,revision:removed?"test-removed":"test-existing",
+      offer:removed?null:{unitPoints:100,revision:"test-existing"},
+    }))};
+  });
+  f.start();
+  await nextTask();
+  f.input("[data-points-price='0']","");
+  f.button("review").click();
+  f.button("save").click();
+  await nextTask();
+  assert.equal(f.saves(),0);
+  assert.equal(f.button("save").disabled,true);
+  f.button("retry").click();
+  await nextTask();
+  assert.equal(f.saves(),1);
+  const writes=f.calls.filter(call=>call.data.action==="setOffers");
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].data.items,[{productId:"test-simple",variantId:null,unitPoints:null,expectedRevision:"test-existing"}]);
+});
+
 test("a liberação da reserva mantém o resgate aberto e a nova ação usa a revisão devolvida", async t => {
   const f = orderFixture(t);
   const released = {...f.order, revision:2, orderStatus:"recebido", reservationStatus:"released", expiryEligibility:"expired"};
@@ -159,4 +234,27 @@ test("a liberação da reserva mantém o resgate aberto e a nova ação usa a re
   orderFilter.value="points";
   orderFilter.dispatchEvent(new f.w.Event("change"));
   assert.match(f.element(".online-v2-grid").textContent,/Resgate em pontos/);
+});
+
+test("o estorno apresenta prévia, exige declaração integral e espera confirmação do servidor", async t => {
+  const f=orderFixture(t,{orderStatus:"entregue",refundEligibility:"full_return"});
+  const refundButton=f.element('[data-points-action="refundPreview"]');
+  refundButton.click();
+  assert.equal(f.calls.length,0);
+  assert.match(f.element('[data-points-order-feedback]').textContent,/todos os itens/);
+  f.element('[data-refund-reusable]').checked=true;
+  f.element('[data-refund-reason]').value='Devolução fictícia';
+  f.callable((_, data) => data.action==='refundPreview'
+    ? {order:f.order,previewVersion:'a'.repeat(64),pointsTotal:123,itemCount:1}
+    : {order:{...f.order,orderStatus:'cancelado',refundStatus:'completed',revision:2}});
+  refundButton.click();
+  await nextTask();
+  assert.match(f.element('[data-points-order-feedback]').textContent,/123 pontos serão devolvidos/);
+  assert.equal(f.applied.length,0);
+  f.element('[data-points-action="refund"]').click();
+  await nextTask();
+  assert.equal(f.calls[1].data.previewVersion,'a'.repeat(64));
+  assert.equal(f.applied[0].refundStatus,'completed');
+  assert.equal(f.legacy.length,0);
+  assert.match(f.element("#orders-feedback").textContent,/Estorno integral confirmado/);
 });

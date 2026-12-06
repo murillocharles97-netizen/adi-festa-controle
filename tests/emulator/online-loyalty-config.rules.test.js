@@ -25,6 +25,9 @@ const request=(data,uid=owner)=>({auth:{uid},data:{businessId,workspaceGeneratio
 const get=(data={},uid)=>manage(request({action:'get',...data},uid));
 const setCampaign=(campaignId,uid)=>manage(request({action:'setCampaign',campaignId},uid));
 const setOffer=(productId,unitPoints,options={},uid)=>manage(request({action:'setOffer',productId,unitPoints,...options},uid));
+const table=(action,items,options={},uid)=>manage(request({action,spaceId:spaceA,items,...options},uid));
+const simpleKey={productId:simple};
+const variantKey={productId:variable,variantId:variant};
 
 test.before(async()=>{
   env=await initializeTestEnvironment({projectId,firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
@@ -141,4 +144,77 @@ test('a projeção só publica o preço do espaço autorizado e mantém o últim
   const catalog=(await db.doc(`publicCatalogs/${draft.store.publicToken}`).get()).data();
   assert.equal(catalog.loyaltyCampaignId,undefined);
   assert.equal(catalog.items[0].variants[0].onlineLoyaltyOffer,undefined);
+});
+
+test('a tabela consulta referências autorizadas e informa ofertas inelegíveis e compartilhadas sem edição',async()=>{
+  await setOffer(simple,20);
+  await setOffer(variable,25,{variantId:variant});
+  const {items}=await table('listOffers',[simpleKey,variantKey,{productId:service}],{},manager);
+  assert.deepEqual(items.map(row=>[row.productId,row.variantId,row.editable,row.offer?.unitPoints??null]),[
+    [simple,null,true,20],[variable,variant,false,25],[service,null,false,null]
+  ]);
+  await assert.rejects(table('listOffers',[simpleKey],{spaceId:spaceB},manager),{code:'permission-denied'});
+  await assert.rejects(table('listOffers',[simpleKey],{},seller),{code:'permission-denied'});
+  await assert.rejects(table('listOffers',[simpleKey],{},other),{code:'permission-denied'});
+  await assert.rejects(table('listOffers',[simpleKey],{workspaceGeneration:0}),{code:'failed-precondition'});
+  await assert.rejects(table('listOffers',[simpleKey,simpleKey]),{code:'invalid-argument'});
+  await assert.rejects(table('listOffers',Array.from({length:51},(_,index)=>({productId:`qa-row-${index}`}))),{code:'invalid-argument'});
+  const outside=(await table('listOffers',[simpleKey],{spaceId:spaceB})).items[0];
+  assert.deepEqual(outside,{productId:simple,variantId:null,offer:null,revision:null,editable:false});
+  await root.update({subscription:{planId:'internal',status:'inactive'}});
+  try{
+    const expired=(await table('listOffers',[simpleKey])).items[0];
+    assert.equal(expired.offer.unitPoints,20);
+    assert.equal(expired.editable,false);
+    await assert.rejects(table('setOffers',[{...simpleKey,unitPoints:21,expectedRevision:expired.revision}]),{code:'permission-denied'});
+  }finally{
+    await root.update({subscription:{planId:'internal',status:'active'}});
+  }
+});
+
+test('gravação da tabela é atômica, exige revisões e mantém a publicação em vigor',async()=>{
+  await setOffer(simple,20);
+  await setOffer(variable,25,{variantId:variant});
+  const {items:before}=await table('listOffers',[variantKey,simpleKey]);
+  const changed=before.map(row=>({
+    productId:row.productId,variantId:row.variantId,unitPoints:row.offer.unitPoints+5,expectedRevision:row.revision
+  }));
+  const liveRef=db.collection('publicCatalogs').doc('qa-live-prices');
+  const live={businessId,spaceId:spaceA,workspaceGeneration,items:[
+    {productId:simple,onlineLoyaltyOffer:before[1].offer},
+    {productId:variable,variants:[{variantId:variant,onlineLoyaltyOffer:before[0].offer}]}
+  ]};
+  await liveRef.set(live);
+  await assert.rejects(table('setOffers',changed,{},manager),{code:'permission-denied'});
+  await assert.rejects(table('setOffers',[changed[0],{...changed[1],expectedRevision:null}]),{code:'aborted'});
+  await assert.rejects(table('setOffers',[changed[0],{...changed[1],expectedRevision:undefined}]),{code:'invalid-argument'});
+  assert.deepEqual((await table('listOffers',[variantKey,simpleKey])).items,before);
+
+  const {items:saved}=await table('setOffers',changed);
+  assert.deepEqual(saved.map(row=>row.offer.unitPoints),[30,25]);
+  assert.notEqual(saved[0].revision,before[0].revision);
+  assert.notEqual(saved[1].revision,before[1].revision);
+  assert.deepEqual((await liveRef.get()).data(),live);
+  assert.equal((await root.collection('products').doc(simple).get()).data().estoqueAtual,6);
+});
+
+test('edições concorrentes e uma remoção de preço invalidam prévias antigas sem perder a revisão de retirada',async()=>{
+  await setOffer(simple,20);
+  const old=(await table('listOffers',[simpleKey])).items[0];
+  const results=await Promise.allSettled([31,32].map(unitPoints=>table('setOffers',[
+    {...simpleKey,unitPoints,expectedRevision:old.revision}
+  ])));
+  assert.equal(results.filter(result=>result.status==='fulfilled').length,1);
+  assert.equal(results.find(result=>result.status==='rejected').reason.code,'aborted');
+  const price=(await table('listOffers',[simpleKey])).items[0];
+  const removed=(await table('setOffers',[{...simpleKey,unitPoints:null,expectedRevision:price.revision}])).items[0];
+  assert.equal(removed.offer,null);
+  assert.notEqual(removed.revision,price.revision);
+  assert.deepEqual((await table('listOffers',[simpleKey])).items[0],removed);
+  for(const expectedRevision of [null,price.revision]){
+    await assert.rejects(table('setOffers',[{...simpleKey,unitPoints:41,expectedRevision}]),{code:'aborted'});
+  }
+  const restored=(await table('setOffers',[{...simpleKey,unitPoints:41,expectedRevision:removed.revision}])).items[0];
+  assert.equal(restored.offer.unitPoints,41);
+  assert.notEqual(restored.revision,removed.revision);
 });
