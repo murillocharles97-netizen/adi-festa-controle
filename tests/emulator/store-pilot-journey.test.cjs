@@ -245,3 +245,43 @@ test('painel master: dependências, revisão e pausa da liberação', async () =
   await f.root.update({ workspaceGeneration: 1 });
   assert.equal((await pilotGrants.readStorePilot(db, f.bid, 1)).features.storefront, false, 'outra geração começa desligada');
 });
+
+test('rollback na ordem corrigida: pausa, liquida com a publicação vigente, só então desliga e republica; contenção se a liquidação falhar', async () => {
+  const start = now;
+  try {
+    const f = await company({ granted: ALL });
+    const token = await publishPilot(f), { shop, points } = shopper(f, token), c = await activate(f, shop);
+    const live = async () => (await db.doc('publicCatalogs/' + token).get()).data(), revision = async () => (await f.store.load(f.req({ spaceId: f.spaceId }))).store.revision;
+    const items = [{ catalogItemId: (await points(c, 'offers')).offers[0].catalogItemId, quantity: 1 }];
+    const ask = async () => (await points(c, 'submit', { items, quoteVersion: (await points(c, 'preview', { items })).quoteVersion, operationId: randomUUID() })).order;
+    const a = await ask(), b = await ask(), stuck = await ask();
+    const manage = (order, action) => f.orders.loyalty.manage(f.req({ id: order.id, revision: order.revision, action }));
+    const hold = async order => (await f.root.collection('onlineOrderReservations').doc(order.id).get()).data().status;
+    // 1. Pausa só os resgates: nada novo, a conta do cliente segue aberta e a publicação vigente não muda.
+    const paused = await grant(f, { storefront: true, bannerEditor: true, consumerAccess: true }, 1);
+    await assert.rejects(points(c, 'submit', { items, quoteVersion: 'qa', operationId: randomUUID() }), https('failed-precondition'));
+    assert.ok((await points(c, 'history')).orders.some(o => o.id === stuck.id));
+    assert.equal((await live()).loyaltyCampaignId, 'qa-campanha');
+    // 2. Liquida os pendentes com essa publicação: confirma um e cancela outro.
+    assert.equal((await manage(a, 'confirm')).order.orderStatus, 'entregue');
+    assert.equal((await manage(b, 'cancel')).order.orderStatus, 'cancelado');
+    // 3. Só então desliga as demais chaves e republica: visual anterior, sem pontos, nada apagado.
+    await grant(f, {}, paused.revision);
+    await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
+    const back = await live();
+    assert.equal(back.loyaltyCampaignId, undefined); assert.ok(back.items.every(item => !item.onlineLoyaltyOffer));
+    assert.equal((await f.store.load(f.req({ spaceId: f.spaceId }))).store.presentation.storefrontLayout.banners.length, 2, 'os banners novos ficam guardados');
+    assert.ok((await f.root.collection('storeCustomerAccounts').doc(f.clientId).get()).exists, 'a conta do cliente fica guardada');
+    // Contenção: um pendente que ficou para trás não confirma mais (a campanha saiu da publicação), mas não prende nada.
+    await assert.rejects(manage(stuck, 'confirm'), { code: 'failed-precondition', message: /Campanha indisponível/ });
+    now += 31 * 60 * 1000;
+    await require('../../functions/src/services/online-order-expiry').onlineOrderExpiry(db, { clock }).sweep();
+    const expired = (await f.root.collection('catalogOrders').doc(stuck.id).get()).data();
+    assert.equal(expired.reservationStatus, 'released'); assert.equal(await hold(stuck), 'released');
+    assert.equal((await manage(expired, 'cancel')).order.orderStatus, 'cancelado', 'cancelar não depende da campanha publicada');
+    // Só o pedido confirmado debitou pontos e consumiu estoque.
+    assert.deepEqual([await hold(a), await hold(b)], ['consumed', 'released']);
+    assert.equal((await f.root.collection('campaignRedemptions').get()).size, 1);
+    assert.equal((await f.root.collection('catalogOrders').get()).size, 3);
+  } finally { now = start; }
+});

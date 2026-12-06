@@ -53,10 +53,11 @@ mesmo editor, mesmos banners e nenhuma chamada nova.
 
 **Estorno integral**: está implementado pelo Codex e foi validado no emulador com a chave `VECONI_ONLINE_POINTS_REFUNDS_ENABLED` ligada só lá. No piloto, essa chave não é configurada, então o estorno fica desligado. Ligar depois exige autorização própria e, antes, a publicação dos leitores compatíveis (`commitOperationalSync` e o espelho de campanhas).
 
-**Fica para decisão**: limite próprio de chamadas dos pontos (hoje vale o limite de instâncias da Function e a sessão com senha).
+**Limite de chamadas dos pontos**: o responsável aceitou o risco de custo e disponibilidade para o piloto de uma única empresa, com acompanhamento. Acompanhar leituras, erros, latência e uso das Functions novas no console do Firebase. A chave Resgates em pontos pausa na hora. Antes de liberar mais empresas, definir um limite por conta e por loja.
 
 ## Testes desta correção
 
+- Rollback na ordem corrigida (após a validação do Codex): 1 teste novo no emulador cobre pausa, liquidação com a publicação vigente, desligamento com nova publicação e contenção (pendente que vence e é cancelado sem a campanha). Jornada do piloto: 8 de 8.
 - Emulador: 53 testes em 8 arquivos (jornada do piloto, acesso do cliente, resgates e configuração do Codex, layout, Loja Online V3 e pedidos online). Todos passaram.
   - Novos casos: código UNAUTHENTICATED, data ilegível, sessão vencida, outra geração, cadastro sem Espaço, pausa na transação, desligamento e retorno ao visual anterior, e nova senha por Espaço.
 - Unidade: suíte completa 1.376 testes, 65 falhas, as mesmas de antes (vendas e painel, sem relação com a loja). Painel de pontos 27 de 27, com o caso sem liberação.
@@ -64,7 +65,14 @@ mesmo editor, mesmos banners e nenhuma chamada nova.
 
 ## Lista exata para a publicação piloto (só com autorização)
 
-Ordem: segredo, Functions, Rules, site e, por último, a liberação no painel master.
+Ordem, com as quatro chaves desligadas até o último passo (nenhuma empresa liberada enquanto as versões convivem):
+1. Segredo.
+2. Functions: primeiro as 3 do reset e as 6 de pedidos online (reconhecem pedidos em pontos); depois as 2 da loja,
+   as 5 novas e `manageDeviceVersions` (pelo deploy-env-guard: `prepare manageDeviceVersions preserve`, deploy e
+   `verify manageDeviceVersions`).
+3. Rules.
+4. Site, com versão e cache novos.
+5. Conferir que tudo responde e, por último, ligar as chaves da empresa no painel master.
 
 **Segredo (1)**
 - `STORE_AUTH_PEPPER`: valor aleatório longo (`firebase functions:secrets:set STORE_AUTH_PEPPER`). Trocar depois obriga todos os clientes a criar senha de novo.
@@ -98,9 +106,29 @@ Ordem: segredo, Functions, Rules, site e, por último, a liberação no painel m
 
 ## Como desfazer (rollback)
 
-1. **Painel master**, imediato e sem apagar nada: desligar as chaves. Na mesma hora, a loja não aceita pedido novo em pontos nem login. Depois, publicar a loja de novo, que volta ao visual anterior e sem preços em pontos. Banners novos, preços, contas e pedidos ficam guardados.
-2. **Pedidos em pontos pendentes**: o lojista confirma ou cancela antes de qualquer passo seguinte. As Functions antigas não conhecem pedidos em pontos.
-3. **Site**: reverter na main o commit da release (com autorização). O GitHub Pages volta à versão anterior, e o cache antigo é trocado pelo nome de cache anterior. O site antigo ignora os campos novos.
-4. **Functions**: publicar de novo, a partir de 96574b3, as 12 já existentes da lista (`manageDeviceVersions` pelo deploy-env-guard). As 5 novas ficam inertes com as chaves desligadas. Removê-las só com autorização própria e depois do passo 2.
-5. **Rules**: publicar de novo o ruleset anotado antes da publicação. O bloco novo é só negação, então manter também é seguro.
-6. **Segredo**: manter. Apagar invalida as senhas criadas.
+Revisado após a validação do Codex em 998f4ae. A ordem importa: a confirmação de um resgate pendente depende da campanha
+que está publicada na loja. Desligar tudo e republicar antes de liquidar os pendentes impede a confirmação
+("Campanha indisponível na publicação atual"). Validado no emulador pelo teste "rollback na ordem corrigida".
+
+1. **Pausar só os resgates** (painel master, chave Resgates em pontos). Na hora, ninguém pede resgate novo, nem com a sessão
+   aberta. Não publicar a loja de novo neste passo: a publicação atual continua, e o cliente ainda entra, vê saldo, extrato e
+   pedidos e cancela os dele.
+2. **Liquidar os pendentes com essa publicação**: o lojista confirma ou cancela cada resgate em Pedidos. Os pontos só saem
+   na confirmação. Quando a confirmação não for possível, cancelar.
+3. **Só então desligar as outras chaves e publicar a loja de novo.** A loja volta ao visual anterior, sem preços em pontos.
+   Banners novos, preços em pontos, contas, pedidos, extrato e recibos ficam guardados. Religar recupera tudo.
+4. **Site, só se for preciso**: novo commit na main que volta os arquivos do site, com **nome de cache novo** (nunca o
+   nome antigo). Exige autorização.
+5. **Servidor**: manter as 17 Functions desta versão, as Rules com o bloqueio das 6 coleções `storeCustomer*` e o
+   segredo `STORE_AUTH_PEPPER`. Elas reconhecem as contas de clientes, o reset da empresa, os pedidos em pontos e o
+   vencimento das reservas. Não publicar as Functions antigas de 96574b3: elas não conhecem essas estruturas, travam o
+   reset da empresa e tratariam um resgate como pedido comum. Se for preciso corrigir o servidor, publicar uma correção
+   a partir desta versão.
+
+**Contenção de emergência** (falha que impede a liquidação normal dos pendentes):
+- Desligar no painel master as chaves Resgates em pontos e Acesso de clientes, **sem publicar a loja de novo**. Nada
+  novo entra e a campanha continua publicada, para confirmar depois da correção.
+- Nenhum ponto sai sem confirmação. A reserva de estoque de cada pendente se solta sozinha em 30 minutos (rotina
+  `expireOnlineOrderReservations`, que já existe). O pedido fica aguardando, sem prender pontos nem estoque.
+- O cancelamento pelo lojista não depende da campanha publicada: funciona antes e depois de republicar.
+- Corrigir mantendo esta versão do servidor (passo 5). Nenhum dado é apagado. Depois, seguir os passos 2 e 3.
