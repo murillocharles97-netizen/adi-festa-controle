@@ -36,15 +36,15 @@ test('regra de senha: tamanho, repetição, telefone e sequências', () => {
 });
 
 test('primeiro acesso: link do lojista vale uma vez, por 24 h, e o mais novo cancela o anterior', async () => {
-  const first = await auth.issueLink({ businessId: A, clientId: 'carla', actorUid: owner });
+  const first = await auth.issueLink({ businessId: A, workspaceGeneration: 0, clientId: 'carla', actorUid: owner });
   assert.equal(first.purpose, 'activate'); assert.equal(first.maskedPhone, '(21) 9••••-1234');
-  const second = await auth.issueLink({ businessId: A, clientId: 'carla', actorUid: owner });
+  const second = await auth.issueLink({ businessId: A, workspaceGeneration: 0, clientId: 'carla', actorUid: owner });
   await reject(auth.redeemLink({ businessId: A, token: first.token, password: 'carla-2026' }), 'failed-precondition');
   const done = await auth.redeemLink({ businessId: A, token: second.token, password: 'carla-2026', device: 'celular' });
   assert.equal(done.clientId, 'carla');
   assert.equal((await auth.session({ businessId: A, sessionToken: done.sessionToken })).clientId, 'carla');
   await reject(auth.redeemLink({ businessId: A, token: second.token, password: 'outra-senha-1' }), 'failed-precondition');
-  const late = await auth.issueLink({ businessId: A, clientId: 'davi' });
+  const late = await auth.issueLink({ businessId: A, workspaceGeneration: 0, clientId: 'davi' });
   clock += 25 * HOUR;
   await reject(auth.redeemLink({ businessId: A, token: late.token, password: 'davi-senha-1' }), 'failed-precondition');
 });
@@ -83,8 +83,8 @@ test('nova senha pelo link: derruba links antigos e todas as sessões só depois
   await auth.requestReset({ businessId: A, phone: '21998761234', ip: '10.0.0.2' });
   const reqDoc = (await db.collection(`businesses/${A}/storeCustomerResetRequests`).get()).docs.map(d => d.data());
   assert.deepEqual(reqDoc.map(r => [r.clientId, r.maskedPhone]), [['carla', '(21) 9••••-1234']]);
-  const oldLink = await auth.issueLink({ businessId: A, clientId: 'carla', actorUid: owner });
-  const link = await auth.issueLink({ businessId: A, clientId: 'carla', actorUid: owner });
+  const oldLink = await auth.issueLink({ businessId: A, workspaceGeneration: 0, clientId: 'carla', actorUid: owner });
+  const link = await auth.issueLink({ businessId: A, workspaceGeneration: 0, clientId: 'carla', actorUid: owner });
   assert.equal(link.purpose, 'reset');
   assert.equal((await db.collection(`businesses/${A}/storeCustomerResetRequests`).get()).size, 0, 'o pedido atendido sai do painel');
   assert.equal((await auth.session({ businessId: A, sessionToken: before.sessionToken })).clientId, 'carla', 'antes da troca, a senha e a sessão antigas continuam valendo');
@@ -109,18 +109,18 @@ test('trocar a senha e sair de todos: as outras sessões caem, a atual recebe um
 });
 
 test('telefone repetido, telefone trocado e isolamento entre empresas', async () => {
-  const ana = await auth.issueLink({ businessId: A, clientId: 'ana' });
+  const ana = await auth.issueLink({ businessId: A, workspaceGeneration: 0, clientId: 'ana' });
   await auth.redeemLink({ businessId: A, token: ana.token, password: 'ana-senha-7' });
-  await reject(auth.issueLink({ businessId: A, clientId: 'bruno' }), 'already-exists');
+  await reject(auth.issueLink({ businessId: A, workspaceGeneration: 0, clientId: 'bruno' }), 'already-exists');
   const s = await auth.login({ businessId: A, phone: '11987654821', password: 'ana-senha-7', device: 'x', ip: '10.1.1.1' });
   await reject(auth.session({ businessId: Bz, sessionToken: s.sessionToken }), 'unauthenticated');
   await reject(auth.login({ businessId: Bz, phone: '11987654821', password: 'ana-senha-7', device: 'x', ip: '10.1.1.1' }), 'unauthenticated');
   await db.doc(`businesses/${A}/clients/ana`).update({ normalizedPhone: '5511912340000' });
   await reject(auth.login({ businessId: A, phone: '11987654821', password: 'ana-senha-7', device: 'x', ip: '10.1.1.1' }), 'unauthenticated');
-  const relink = await auth.issueLink({ businessId: A, clientId: 'ana' });
+  const relink = await auth.issueLink({ businessId: A, workspaceGeneration: 0, clientId: 'ana' });
   await auth.redeemLink({ businessId: A, token: relink.token, password: 'ana-senha-8' });
   assert.equal((await auth.login({ businessId: A, phone: '11912340000', password: 'ana-senha-8', device: 'x', ip: '10.1.1.1' })).clientId, 'ana');
-  assert.equal((await auth.issueLink({ businessId: A, clientId: 'bruno' })).purpose, 'activate', 'o telefone antigo ficou livre para o Bruno');
+  assert.equal((await auth.issueLink({ businessId: A, workspaceGeneration: 0, clientId: 'bruno' })).purpose, 'activate', 'o telefone antigo ficou livre para o Bruno');
 });
 
 test('esqueci a senha: mesma resposta para qualquer telefone, com limite por rede', async () => {

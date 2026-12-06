@@ -15,6 +15,9 @@ const OPERATIONAL_COLLECTIONS=new Set([
   'metricEvents','visits','catalogOrders','activityEvents','auditLogs','invites','teamInvites',
   'settings','syncMetadata','paymentTerminals','paymentProviderConfigs','paymentIntents',
   'paymentCheckoutLocks','paymentReceivables','productImportOperations','productImportIdentifiers',
+  // Acesso dos clientes à loja: senha, links, sessões e tentativas pertencem aos cadastros da geração que o reset apaga.
+  // Apagar encerra todas as sessões; na nova geração o lojista gera links novos.
+  'storeCustomerAccounts','storeCustomerPhones','storeCustomerLinks','storeCustomerSessions','storeCustomerThrottle','storeCustomerResetRequests',
 ]);
 const RESET_STATES=new Set(['REQUESTED','LOCKED','DELETING','VERIFYING','COMPLETED','FAILED']);
 const NEXT={REQUESTED:['LOCKED','FAILED'],LOCKED:['DELETING','FAILED'],DELETING:['VERIFYING','FAILED'],VERIFYING:['COMPLETED','FAILED'],FAILED:['LOCKED'],COMPLETED:[]};

@@ -7,6 +7,8 @@ test('reset distinguishes commerce payments/subscriptions/campaigns from SaaS bi
   for(const name of ['payments','customerSubscriptions','paymentIntents','campaigns','metricEvents'])assert.equal(policy.classifyCollection(name),'delete-operational');
   for(const name of ['billingCheckoutAttempts','subscriptionIntents'])assert.equal(policy.classifyCollection(name),'preserve-billing');
   assert.equal(policy.classifyCollection('members'),'preserve-owner-only');
+  // Acesso dos clientes à loja some junto com os cadastros da geração: o reset não fica bloqueado e as sessões terminam.
+  for(const name of ['storeCustomerAccounts','storeCustomerPhones','storeCustomerLinks','storeCustomerSessions','storeCustomerThrottle','storeCustomerResetRequests'])assert.equal(policy.classifyCollection(name),'delete-operational');
   assert.throws(()=>policy.classifyCollection('newBillingCollection'),{code:'failed-precondition'});
 });
 test('missing generation is legacy zero, never current after reset',()=>{

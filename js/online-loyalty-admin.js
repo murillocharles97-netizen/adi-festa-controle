@@ -3,8 +3,10 @@
 
   const has = permission => window.TeamAccess?.has?.(permission) === true;
   const owner = () => window.BusinessContext?.get?.().role === "owner";
-  const canSetCampaign = () => owner() || has("settings.manage") && window.BusinessContext?.get?.().spaceAccess === "all";
-  const canSetOffer = () => owner() || has("products.edit");
+  // Preços e campanha de resgate só aparecem para empresa com os resgates liberados no painel master (o servidor confere de novo).
+  const granted = () => window.StoreCustomerAccessAdmin?.features?.()?.onlineLoyalty === true;
+  const canSetCampaign = () => granted() && (owner() || has("settings.manage") && window.BusinessContext?.get?.().spaceAccess === "all");
+  const canSetOffer = () => granted() && (owner() || has("products.edit"));
   const canManageOrder = () => owner() || has("sales.create") && has("sales.viewAll");
   const canCancelOrder = () => canManageOrder() && (owner() || has("sales.cancel"));
   const esc = value => String(value ?? "").replace(/[&<>"']/g, char =>

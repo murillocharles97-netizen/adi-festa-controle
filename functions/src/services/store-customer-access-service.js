@@ -74,13 +74,15 @@ function storeCustomerAccessService(db, { now = () => Date.now(), pepper = proce
     const allowed = new Set(a.member.allowedSpaceIds || []), spaces = Array.isArray(client?.customerSpaceIds) && client.customerSpaceIds.length ? client.customerSpaceIds : [client?.spaceId];
     return spaces.some(id => id && allowed.has(id));
   }
-  async function storePath(businessId, client, token) {
+  // Loja do link: a do Espaço do cliente; o link guarda esse Espaço (o servidor escolhe, nunca a loja).
+  async function storeFor(businessId, client) {
     const stores = (await db.collection(`businesses/${businessId}/onlineStores`).where('published', '==', true).limit(20).get()).docs.map(d => d.data()).filter(s => s.slug && s.publicToken);
     const spaces = Array.isArray(client.customerSpaceIds) && client.customerSpaceIds.length ? client.customerSpaceIds : [client.spaceId];
     const store = stores.find(s => spaces.includes(s.spaceId)) || stores[0];
     if (!store) throw new HttpsError('failed-precondition', 'Publique a loja online antes de gerar o link de acesso.');
-    return { path: `catalogo.html?loja=${encodeURIComponent(store.slug)}#ativar=${token}`, storeName: String(store.catalogSettings?.publicName || '').slice(0, 120) };
+    return store;
   }
+  const storePath = (store, token) => ({ path: `catalogo.html?loja=${encodeURIComponent(store.slug)}#ativar=${token}`, storeName: String(store.catalogSettings?.publicName || '').slice(0, 120) });
 
   async function manage(request) {
     const uid = request.auth?.uid, data = request.data || {};
@@ -92,7 +94,13 @@ function storeCustomerAccessService(db, { now = () => Date.now(), pepper = proce
     if (data.workspaceGeneration !== a.generation) throw new HttpsError('aborted', 'Os dados da empresa mudaram. Atualize a página.');
     if (data.action === 'resetRequests') {
       if (!a.owner && a.member.permissions?.['customers.edit'] !== true) throw new HttpsError('permission-denied', 'Sem permissão para editar clientes.');
-      return { requests: await auth.pendingResets({ businessId }) };
+      const rows = await auth.pendingResets({ businessId });
+      if (a.owner || a.member.spaceAccess === 'all') return { requests: rows };
+      // Acesso a parte dos Espaços: só pedidos já ligados a um cliente que a pessoa pode editar.
+      const ids = [...new Set(rows.map(r => r.clientId).filter(Boolean))];
+      const snaps = ids.length ? await db.getAll(...ids.map(id => db.doc(`businesses/${businessId}/clients/${id}`))) : [];
+      const allowed = new Set(snaps.filter(s => s.exists && s.data().deleted !== true && canEdit(a, s.data())).map(s => s.id));
+      return { requests: rows.filter(r => allowed.has(r.clientId)) };
     }
     const clientId = validId(data.clientId, 'Cliente'), client = (await db.doc(`businesses/${businessId}/clients/${clientId}`).get()).data();
     if (!client || client.deleted === true) throw new HttpsError('not-found', 'Cliente não encontrado.');
@@ -102,8 +110,9 @@ function storeCustomerAccessService(db, { now = () => Date.now(), pepper = proce
         case 'status': return auth.status({ businessId, clientId });
         case 'issueLink': {
           if (client.ativo === false || client.active === false) throw new HttpsError('failed-precondition', 'Reative o cliente antes de liberar o acesso.');
-          const link = await auth.issueLink({ businessId, clientId, actorUid: uid });
-          return { ...link, ...(await storePath(businessId, client, link.token)), firstName: firstName(client) };
+          const store = await storeFor(businessId, client);
+          const link = await auth.issueLink({ businessId, clientId, actorUid: uid, workspaceGeneration: a.generation, spaceId: store.spaceId });
+          return { ...link, ...storePath(store, link.token), firstName: firstName(client) };
         }
         case 'logoutAll': return auth.logoutAll({ businessId, clientId });
         case 'revoke': return auth.revoke({ businessId, clientId });
@@ -111,7 +120,20 @@ function storeCustomerAccessService(db, { now = () => Date.now(), pepper = proce
       }
     });
   }
-  return { consumer, manage, consumerIdentity: auth.consumerIdentity, storeContext };
+  // Ponte do resgate (contrato do Codex), dentro da transação dele: liberação do painel master na geração atual, depois
+  // sessão e vínculo. Com os resgates pausados, nada novo; o cliente ainda consulta e cancela o que já pediu.
+  const NEW_POINTS = new Set(['offers', 'preview', 'submit']);
+  async function pilotFence(tx, request, scope) {
+    const pilot = (await readStorePilot(db, scope.businessId, scope.workspaceGeneration, tx)).features;
+    if (!pilot.consumerAccess) throw new HttpsError('failed-precondition', 'O acesso de clientes foi desligado nesta loja.');
+    if (!pilot.onlineLoyalty && NEW_POINTS.has(request?.data?.action))
+      throw new HttpsError('failed-precondition', 'Os resgates em pontos estão pausados nesta loja. Seus pedidos continuam na sua conta.');
+  }
+  const consumerIdentity = Object.freeze({
+    resolve: (tx, request, scope) => wrap(async () => { await pilotFence(tx, request, scope); return auth.consumerIdentity.resolve(tx, request, scope); }),
+    revalidate: (tx, bindingId, scope) => wrap(() => auth.consumerIdentity.revalidate(tx, bindingId, scope))
+  });
+  return { consumer, manage, consumerIdentity, storeContext };
 }
 
 module.exports = { storeCustomerAccessService };

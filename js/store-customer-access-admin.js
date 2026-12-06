@@ -30,6 +30,8 @@
   }
   const available = () => { const id = business(); if (pilot.businessId !== id || Date.now() - pilot.at > 600000) void refreshPilot(); return pilot.businessId === id && pilot.value?.pilot?.consumerAccess === true; };
   const generation = () => pilot.value?.workspaceGeneration ?? 0;
+  // Liberações da empresa no painel master (servidor). Sem resposta ainda: tudo desligado.
+  const features = () => { const id = business(); if (pilot.businessId !== id || Date.now() - pilot.at > 600000) void refreshPilot(); return pilot.businessId === id ? pilot.value?.pilot || null : null; };
 
   /* ---------- Janela do cliente ---------- */
   const S = { clientId: '', client: null, status: null, link: null, busy: false, error: '', copied: false, focus: null };
@@ -138,5 +140,5 @@
   addEventListener('firebase-auth-ready', () => void refreshPilot(true));
   addEventListener('business-context-changed', () => void refreshPilot(true));
   setTimeout(() => void refreshPilot(), 4000);
-  window.StoreCustomerAccessAdmin = Object.freeze({ available, refreshPilot, open, close, mountRequests });
+  window.StoreCustomerAccessAdmin = Object.freeze({ available, features, refreshPilot, open, close, mountRequests });
 })();

@@ -173,9 +173,11 @@ exports.storeCustomerAccess=onCall(STORE_ACCESS_OPTIONS,request=>storeAccess().c
 exports.manageStoreCustomerAccess=onCall(STORE_ACCESS_OPTIONS,request=>storeAccess().manage(request));
 const consumerIdentity={resolve:(...args)=>storeAccess().consumerIdentity.resolve(...args),revalidate:(...args)=>storeAccess().consumerIdentity.revalidate(...args)};
 const onlineOrders=onlineOrderService(db,{consumerIdentity,refundsEnabled:process.env.VECONI_ONLINE_POINTS_REFUNDS_ENABLED==='true'});
+// A liberação é conferida de novo dentro da transação do resgate (consumerIdentity.resolve). Pausado, o cliente ainda
+// consulta saldo, extrato e pedidos e cancela o que pediu; só não pede nada novo.
 exports.onlinePointsCheckout=onCall(STORE_ACCESS_OPTIONS,async request=>{
   const store=await storeAccess().storeContext(request.data?.catalogToken);
-  if(!store.loyalty)throw new HttpsError('failed-precondition','Resgates em pontos ainda não estão disponíveis nesta loja.');
+  if(!store.loyalty&&['offers','preview','submit'].includes(request.data?.action))throw new HttpsError('failed-precondition','Os resgates em pontos estão pausados nesta loja. Seus pedidos continuam na sua conta.');
   return onlineOrders.loyalty.consumer(request);
 });
 const loyaltyConfig=onlineLoyaltyConfig(db);

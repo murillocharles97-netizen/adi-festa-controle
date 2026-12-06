@@ -508,11 +508,14 @@
     const key = JSON.stringify([state.key, state.spaceId,scope().workspaceGeneration,v2Layout()]);
     if (layoutSession?.key !== key) {
       const saved=state.draft.presentation.storefrontLayout?JSON.parse(JSON.stringify(state.draft.presentation.storefrontLayout)):null;
-      const v1=K.storefrontLayout({...state.draft.settings, acceptingOrders:store()?.checkoutEnabled, banners:store()?.presentation?.banners, storefrontLayout:saved?.version===2?null:saved});
+      // O servidor guarda o layout da outra versão ao trocar: cada editor reabre o seu, sem perder o outro.
+      const kept=v=>{const l=store()?.presentation?.[v===2?'storefrontLayoutV2':'storefrontLayoutV1'];return l?JSON.parse(JSON.stringify(l)):null;};
+      const v1=K.storefrontLayout({...state.draft.settings, acceptingOrders:store()?.checkoutEnabled, banners:store()?.presentation?.banners, storefrontLayout:saved?.version===2?kept(1):saved});
       if(v2Layout()){
         // Os banners que a loja já tem viram banners universais, sem perder a arte própria nem o destino.
         const pick=()=>state.draft.productIds.map(id=>index?.byId.get(id)).find(p=>p?.image)?.id||null;
-        layoutSession={key,index:0,value:saved?.version===2?window.StoreBanners.layout(saved):window.StoreBanners.fromV1(v1,{pickProduct:pick})};
+        const v2=saved?.version===2?saved:kept(2);
+        layoutSession={key,index:0,value:v2?window.StoreBanners.layout(v2):window.StoreBanners.fromV1(v1,{pickProduct:pick})};
       } else {layoutSession = {key, index:0, value:v1};if(!layoutSession.value.slides.length)layoutSession.index=-1;}
     }
     return layoutSession;

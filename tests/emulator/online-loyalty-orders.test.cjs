@@ -47,7 +47,9 @@ async function fixture({balance=100,stock=3,expiryDays=null,expiryDelay=1000,leg
   progress.workspaceGeneration=0;
   if(legacy)progress.ledgerBaseline={availablePoints:balance};
   const writes=[
-    root.set(business),db.doc('users/'+owner).set({businessId:bid,active:true,role:'owner'}),set('members',owner,{status:'active',role:'owner'}),
+    root.set(business),db.doc('users/'+owner).set({businessId:bid,active:true,role:'owner'}),
+    // Empresa liberada no painel master para os resgates online (piloto).
+    db.doc('platformVersionPolicy/current/storePilotGrants/'+bid).set({businessId:bid,workspaceGeneration:0,revision:1,features:{storefront:true,bannerEditor:false,consumerAccess:true,onlineLoyalty:true}}),set('members',owner,{status:'active',role:'owner'}),
     db.doc('financialSpaces/'+spaceId).set({id:spaceId,businessId:bid,linkedBusinessId:bid,active:true,capabilities:{sales:true,inventory:true,products:true}}),
     ...(!publishThroughApp? [db.doc('catalogStoreBindings/'+token).set({businessId:bid,spaceId,storeId,status:'completed',workspaceGeneration:0}),
     db.doc('publicCatalogs/'+token).set(catalog),

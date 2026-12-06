@@ -6,6 +6,7 @@ const Campaigns=require('../shared/engagement-domain')({}).campaigns;
 const Model=require('../shared/online-store');
 const Permissions=require('../shared/permission-policy');
 const {assertWritable,belongsToWorkspace,validId}=require('./workspace-reset-policy');
+const {readStorePilot}=require('./store-pilot-grants');
 const {computeAccess}=require('./subscription-service');
 
 const fail=(code,message)=>{throw new HttpsError(code,message);};
@@ -215,6 +216,9 @@ function onlineLoyaltyConfig(db){
         (withProduct||tableAction)&&!canEditProduct){
         fail('permission-denied','Seu perfil não pode gerenciar estes resgates.');
       }
+      // Preços e campanha de resgate só com os resgates liberados no painel master, na geração atual.
+      if(!(await readStorePilot(db,businessId,workspaceGeneration,tx)).features.onlineLoyalty)
+        fail('failed-precondition','Os resgates em pontos não estão liberados para esta empresa.');
       const planAllows=loyaltyPlanAllows(business);
       if(!['get','listOffers'].includes(action)&&!planAllows)fail('permission-denied','O resgate na Loja Online requer um plano ativo com Pedidos Online e Campanhas Avançadas.');
       const settingsRef=configRef(root),settings=(await tx.get(settingsRef)).data();

@@ -38,6 +38,8 @@ test.before(async()=>{
   ({save}=onlineStoreService(db));
   const batch=db.batch();
   batch.set(root,{ownerId:owner,active:true,legacyAccessDisabled:true,workspaceGeneration,subscription:{planId:'internal',status:'active'}});
+  // Empresa liberada no painel master para os resgates online (piloto).
+  batch.set(db.doc(`platformVersionPolicy/current/storePilotGrants/${businessId}`),{businessId,workspaceGeneration,revision:1,features:{storefront:true,bannerEditor:false,consumerAccess:true,onlineLoyalty:true}});
   for(const [uid,role,spaceAccess,permissions] of [
     [owner,'owner','all',{}],
     [manager,'manager','selected',{'settings.manage':true,'products.edit':true}],
@@ -82,6 +84,10 @@ test('vínculo da campanha exige o plano, a empresa, a geração e a abrangênci
   await root.update({subscription:{planId:'internal',status:'inactive'}});
   await assert.rejects(setCampaign(campaign),{code:'permission-denied'});
   await root.update({subscription:{planId:'internal',status:'active'}});
+  const grant=db.doc(`platformVersionPolicy/current/storePilotGrants/${businessId}`);
+  await grant.update({'features.onlineLoyalty':false});
+  await assert.rejects(setCampaign(campaign),{code:'failed-precondition'});
+  await grant.update({'features.onlineLoyalty':true});
   assert.deepEqual(await setCampaign(campaign),{campaignId:campaign,offer:null});
   assert.deepEqual(await get(),{campaignId:campaign,offer:null});
   assert.equal((await root.collection('settings').doc('onlineLoyalty').get()).exists,false);

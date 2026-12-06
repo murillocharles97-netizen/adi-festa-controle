@@ -16,7 +16,7 @@ test('a loja pública só carrega o piloto quando a publicação traz storefront
 test('o código de ativação sai da barra de endereço e nada de conta funciona na prévia', () => {
   const js = read('js/loja/storefront-pilot.js');
   assert.match(js, /history\.replaceState\(history\.state, '', location\.pathname \+ location\.search\)/);
-  assert.match(js, /async function init\(\) \{\n    if \(preview \|\| !access\(\)\) return;/);
+  assert.match(js, /async function init\(\) \{\r?\n    if \(preview \|\| !access\(\)\) return;/);
   assert.doesNotMatch(js, /clientId/, 'a loja nunca lida com o id interno do cliente');
 });
 

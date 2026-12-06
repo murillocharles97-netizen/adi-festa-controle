@@ -60,6 +60,8 @@ const dummyRecord = () => (dummy ||= hashPassword('veconi-conta-inexistente'));
 const INVALID_LOGIN = () => new StoreAuthError('unauthenticated', 'Telefone ou senha não conferem.');
 const INVALID_LINK = () => new StoreAuthError('failed-precondition', 'Este link não vale mais. Peça um link novo à loja.');
 const INVALID_SESSION = () => new StoreAuthError('unauthenticated', 'Sua sessão terminou. Entre de novo.');
+// Data ausente ou ilegível conta como vencida.
+const expired = (value, t) => !(Date.parse(value) > t);
 
 function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.STORE_AUTH_PEPPER || '' } = {}) {
   const business = b => { if (typeof b !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(b)) throw new StoreAuthError('invalid-argument', 'Empresa inválida.'); return db.collection('businesses').doc(b); };
@@ -91,7 +93,8 @@ function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.ST
   }
 
   // Painel do lojista (a Function confere antes se quem chama é da empresa e pode editar clientes).
-  async function issueLink({ businessId, clientId, actorUid = null }) {
+  async function issueLink({ businessId, clientId, actorUid = null, workspaceGeneration, spaceId = null }) {
+    if (!Number.isSafeInteger(workspaceGeneration) || workspaceGeneration < 0) throw new StoreAuthError('invalid-argument', 'Geração da empresa inválida.');
     const t = now(), { snap, phone } = await clientPhone(businessId, clientId);
     if (!snap.exists) throw new StoreAuthError('not-found', 'Cliente não encontrado.');
     if (!validPhone(phone)) throw new StoreAuthError('failed-precondition', 'Cadastre um telefone com DDD para este cliente.');
@@ -104,7 +107,7 @@ function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.ST
     const account = await col(businessId, 'storeCustomerAccounts').doc(clientId).get();
     const token = newToken(), purpose = account.exists ? 'reset' : 'activate';
     await revokeOpenLinks(businessId, clientId, 'novo-link', t);
-    await col(businessId, 'storeCustomerLinks').doc(sha(token)).set({ clientId, phoneKey, purpose, createdAt: iso(t), expiresAt: iso(t + POLICY.linkTtl), usedAt: null, revokedAt: null, createdBy: actorUid });
+    await col(businessId, 'storeCustomerLinks').doc(sha(token)).set({ clientId, phoneKey, purpose, workspaceGeneration, spaceId: typeof spaceId === 'string' && spaceId ? spaceId : null, createdAt: iso(t), expiresAt: iso(t + POLICY.linkTtl), usedAt: null, revokedAt: null, createdBy: actorUid });
     await col(businessId, 'storeCustomerResetRequests').doc(phoneKey).delete();
     return { token, purpose, expiresAt: iso(t + POLICY.linkTtl), maskedPhone: maskPhone(phone) };
   }
@@ -122,8 +125,10 @@ function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.ST
     let clientId;
     await db.runTransaction(async tx => {
       const link = await tx.get(linkRef), d = link.data();
-      if (!link.exists || d.usedAt || d.revokedAt || Date.parse(d.expiresAt) <= t) throw INVALID_LINK();
+      if (!link.exists || d.usedAt || d.revokedAt || expired(d.expiresAt, t)) throw INVALID_LINK();
       if (!phone || key(phone) !== d.phoneKey) throw INVALID_LINK(); // o telefone do cadastro mudou depois do link
+      const company = (await tx.get(business(businessId))).data(), generation = company?.workspaceGeneration ?? 0;
+      if (company?.active !== true || d.workspaceGeneration !== generation) throw INVALID_LINK(); // link de outra geração da empresa
       clientId = d.clientId;
       const accRef = col(businessId, 'storeCustomerAccounts').doc(clientId), phoneRef = col(businessId, 'storeCustomerPhones').doc(d.phoneKey);
       const [acc, idx] = [await tx.get(accRef), await tx.get(phoneRef)];
@@ -134,7 +139,7 @@ function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.ST
       const old = acc.exists ? acc.data() : null, epoch = old ? (old.sessionEpoch || 0) + 1 : 0;
       if (old?.phoneKey && old.phoneKey !== d.phoneKey) tx.delete(col(businessId, 'storeCustomerPhones').doc(old.phoneKey));
       // bindingId e subject são estáveis por cliente: o histórico de pedidos em pontos continua o mesmo após troca de senha.
-      tx.set(accRef, { clientId, phoneKey: d.phoneKey, status: 'active', ...record, sessionEpoch: epoch, knownDevices: [dev], bindingId: old?.bindingId || newId(), subject: old?.subject || newId(), passwordChangedAt: iso(t), activatedBy: d.createdBy || null, createdAt: old?.createdAt || iso(t), updatedAt: iso(t) });
+      tx.set(accRef, { clientId, phoneKey: d.phoneKey, status: 'active', ...record, sessionEpoch: epoch, knownDevices: [dev], bindingId: old?.bindingId || newId(), subject: old?.subject || newId(), workspaceGeneration: generation, spaceId: d.spaceId || null, passwordChangedAt: iso(t), activatedBy: d.createdBy || null, createdAt: old?.createdAt || iso(t), updatedAt: iso(t) });
       tx.set(phoneRef, { clientId, updatedAt: iso(t) });
       tx.update(linkRef, { usedAt: iso(t) });
       tx.set(col(businessId, 'storeCustomerSessions').doc(sha(sessionToken)), sessionDoc(clientId, epoch, dev, t));
@@ -171,8 +176,8 @@ function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.ST
     if (!ok) { await bumpFailures(businessId, refs, t); throw INVALID_LOGIN(); }
     const sessionToken = newToken(), accRef = acc.ref;
     await db.runTransaction(async tx => {
-      const fresh = await tx.get(accRef), f = fresh.data();
-      if (!fresh.exists || f.status !== 'active' || f.passwordHash !== a.passwordHash) throw INVALID_LOGIN();
+      const fresh = await tx.get(accRef), f = fresh.data(), company = (await tx.get(business(businessId))).data();
+      if (!fresh.exists || f.status !== 'active' || f.passwordHash !== a.passwordHash || f.workspaceGeneration !== (company?.workspaceGeneration ?? 0)) throw INVALID_LOGIN();
       tx.update(accRef, { knownDevices: [dev, ...(f.knownDevices || []).filter(x => x !== dev)].slice(0, POLICY.knownDevices), lastLoginAt: iso(t) });
       tx.delete(refs.dev);
       tx.set(col(businessId, 'storeCustomerSessions').doc(sha(sessionToken)), sessionDoc(a.clientId, f.sessionEpoch || 0, dev, t));
@@ -187,9 +192,9 @@ function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.ST
     const ref = col(businessId, 'storeCustomerSessions').doc(sha(sessionToken)), snap = await ref.get();
     if (!snap.exists) throw INVALID_SESSION();
     const s = snap.data();
-    if (s.revokedAt || Date.parse(s.expiresAt) <= t) throw INVALID_SESSION();
-    const acc = await col(businessId, 'storeCustomerAccounts').doc(s.clientId).get();
-    if (!acc.exists || acc.data().status !== 'active' || (acc.data().sessionEpoch || 0) !== s.epoch) throw INVALID_SESSION();
+    if (s.revokedAt || expired(s.expiresAt, t)) throw INVALID_SESSION();
+    const [acc, company] = await Promise.all([col(businessId, 'storeCustomerAccounts').doc(s.clientId).get(), business(businessId).get()]);
+    if (!acc.exists || acc.data().status !== 'active' || (acc.data().sessionEpoch || 0) !== s.epoch || acc.data().workspaceGeneration !== (company.data()?.workspaceGeneration ?? 0)) throw INVALID_SESSION();
     if (t - Date.parse(s.lastSeenAt) > POLICY.sessionTouchEvery) await ref.update({ lastSeenAt: iso(t) });
     return { clientId: s.clientId, expiresAt: s.expiresAt };
   }
@@ -215,31 +220,35 @@ function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.ST
     return docs.map(d => d.data()).filter(r => Date.parse(r.expiresAt) > t).map(r => ({ clientId: r.clientId, maskedPhone: r.maskedPhone, matches: r.matches, count: r.count, requestedAt: r.requestedAt }));
   }
   // Ponte para o contrato do Codex (onlineOrderService({ consumerIdentity })): só leituras, dentro da transação dele.
-  async function readIdentity(tx, businessId, accountSnap, scope) {
+  async function readIdentity(tx, businessId, accountSnap) {
     const a = accountSnap.data();
-    if (!accountSnap.exists || a.status !== 'active' || !a.bindingId || !a.subject) return null;
+    if (!accountSnap.exists || a.status !== 'active' || !a.bindingId || !a.subject || !Number.isSafeInteger(a.workspaceGeneration)) return null;
     const [company, client] = await Promise.all([tx.get(business(businessId)), tx.get(col(businessId, 'clients').doc(a.clientId))]);
+    // O vínculo vale só na geração da empresa em que o cliente criou a senha.
+    if (company.data()?.active !== true || (company.data()?.workspaceGeneration ?? 0) !== a.workspaceGeneration) return null;
     const c = client.data(), phone = c && c.deleted !== true ? (c.normalizedPhone || normalizePhone(c.telefone)) : '';
     if (!validPhone(phone) || key(phone) !== a.phoneKey) return null; // telefone trocado no cadastro: o vínculo deixa de valer
+    // Espaço comprovado: o do cadastro. Cadastro sem Espaço: só o Espaço da loja para a qual o lojista emitiu o link; sem isso, nenhum.
     const links = Array.isArray(c.customerSpaceIds) && c.customerSpaceIds.length ? c.customerSpaceIds.filter(Boolean) : [c.spaceId].filter(Boolean);
-    return { subject: a.subject, bindingId: a.bindingId, businessId, clientId: a.clientId, workspaceGeneration: company.data()?.workspaceGeneration ?? 0, spaceIds: links.length ? links : [scope.spaceId] };
+    const spaceIds = links.length ? links : typeof a.spaceId === 'string' && a.spaceId ? [a.spaceId] : [];
+    return { subject: a.subject, bindingId: a.bindingId, businessId, clientId: a.clientId, workspaceGeneration: a.workspaceGeneration, spaceIds };
   }
   const consumerIdentity = Object.freeze({
     async resolve(tx, request, scope) {
       const token = request?.data?.sessionToken, t = now();
       if (typeof token !== 'string' || token.length < 40 || token.length > 64) throw INVALID_SESSION();
       const s = (await tx.get(col(scope.businessId, 'storeCustomerSessions').doc(sha(token)))).data();
-      if (!s || s.revokedAt || Date.parse(s.expiresAt) <= t) throw INVALID_SESSION();
+      if (!s || s.revokedAt || expired(s.expiresAt, t)) throw INVALID_SESSION();
       const acc = await tx.get(col(scope.businessId, 'storeCustomerAccounts').doc(s.clientId));
       if (!acc.exists || (acc.data().sessionEpoch || 0) !== s.epoch) throw INVALID_SESSION();
-      const identity = await readIdentity(tx, scope.businessId, acc, scope);
+      const identity = await readIdentity(tx, scope.businessId, acc);
       if (!identity) throw INVALID_SESSION();
       return identity;
     },
     async revalidate(tx, bindingId, scope) {
       if (typeof bindingId !== 'string' || !/^[a-f0-9]{32}$/.test(bindingId)) return null;
       const found = await tx.get(col(scope.businessId, 'storeCustomerAccounts').where('bindingId', '==', bindingId).limit(1));
-      return found.empty ? null : readIdentity(tx, scope.businessId, found.docs[0], scope);
+      return found.empty ? null : readIdentity(tx, scope.businessId, found.docs[0]);
     }
   });
   async function changePassword({ businessId, sessionToken, current, next, device = '', ip = '' }) {

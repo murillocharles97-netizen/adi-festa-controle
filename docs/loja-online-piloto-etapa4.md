@@ -41,47 +41,66 @@ mesmo editor, mesmos banners e nenhuma chamada nova.
 - Navegador, com dados fictícios: loja no celular e no computador, sacola com pontos, entrar, saldo, extrato, resgate,
   editor de banners e janela de acesso do cliente.
 
-## Confirmações para a homologação do Codex
+## Correções após o NO-GO do Codex (revisão de 60c86be)
 
-| Item | Situação | Onde conferir |
-|---|---|---|
-| Commits do Codex | Todos os commits de `codex/resgate-pontos-loja` até ae6ad35 estão na branch. Nada do Codex foi alterado. | `git merge-base --is-ancestor ae6ad35 claude/loja-online-piloto` |
-| Sessão e vínculo na transação do resgate | `consumerIdentity.resolve` lê, na transação do Codex e sem gravar nada, a sessão, a conta, a empresa e o cadastro do cliente. O Codex confere empresa, geração, Espaço e cliente ativo. `revalidate` faz o mesmo pelo vínculo, na confirmação do lojista. | `functions/src/services/store-customer-auth.js` (`consumerIdentity`), `online-loyalty-orders.js` (`authorizeCustomer`) |
-| Sessão vencida ou encerrada | São recusadas dentro da transação: sessão com mais de 90 dias, saída do aparelho, "sair de todos", troca de senha, bloqueio pelo lojista e telefone trocado no cadastro. O cliente passado para outro Espaço também é recusado na loja e na confirmação do lojista. | `tests/emulator/store-pilot-journey.test.cjs` (4 testes aprovados) |
-| Quatro chaves no painel master | Ficam em Painel master > empresa > Loja Online (piloto), com dependências entre elas, revisão e histórico. São lidas ao vivo a cada chamada. Desligar os resgates para a loja na hora, e o lojista ainda confirma ou cancela o que estava pendente. | `store-pilot-grants.js`, `js/device-management-admin.js` |
-| Autorizações de desconto | `manageDeviceVersions` só ganhou a ação das chaves do piloto; a lógica de desconto não mudou. A publicação passa pelo `deploy-env-guard`, que preserva os escopos de desconto. | `git diff origin/main -- functions/src/services/device-management-service.js` |
+| Bloqueio | Correção |
+|---|---|
+| 1. Sessão revogada devolvia INTERNAL | A ponte do resgate devolve UNAUTHENTICATED. Data de validade ilegível conta como vencida. O vínculo guarda a geração da empresa em que a senha foi criada e o Espaço da loja do link. Cadastro sem Espaço só vale nesse Espaço, nunca no Espaço da vitrine. A vitrine pede novo login e volta para a sacola, que não é apagada. |
+| 2. Isolamento do piloto | Dentro da transação do resgate são conferidos a liberação do painel master (na geração atual), a sessão, o vínculo, o cliente e o Espaço. Com os resgates pausados: nada novo (ofertas, prévia, pedido), mesmo em sessão aberta; o cliente ainda vê saldo, extrato e pedidos e cancela o que pediu; o lojista confirma ou cancela os pendentes. Com o acesso de clientes desligado, a conta para de funcionar. A rota de preços em pontos e a publicação de preços na loja exigem a liberação. No painel, os controles de pontos só aparecem para a empresa liberada. Autorizações de desconto: nenhuma mudança. |
+| 3/4. Desligar e voltar | Publicar com o piloto desligado não falha. A loja volta ao layout anterior (ou aos banners antigos) e sem preços em pontos. Ao trocar de layout, o servidor guarda o outro: nada é apagado. Religar recupera os banners universais. Layout novo vindo de uma tela antiga fica só guardado. |
+| 5. Nova senha por Espaço | Quem cuida de parte dos Espaços só vê os pedidos de nova senha dos seus clientes. |
+| 6. Reset da empresa | As 6 coleções de acesso do cliente entram no reset junto com os cadastros: o reset não trava e as sessões terminam. Na nova geração, o lojista gera links novos. |
+
+**Estorno integral**: está implementado pelo Codex e foi validado no emulador com a chave `VECONI_ONLINE_POINTS_REFUNDS_ENABLED` ligada só lá. No piloto, essa chave não é configurada, então o estorno fica desligado. Ligar depois exige autorização própria e, antes, a publicação dos leitores compatíveis (`commitOperationalSync` e o espelho de campanhas).
+
+**Fica para decisão**: limite próprio de chamadas dos pontos (hoje vale o limite de instâncias da Function e a sessão com senha).
+
+## Testes desta correção
+
+- Emulador: 53 testes em 8 arquivos (jornada do piloto, acesso do cliente, resgates e configuração do Codex, layout, Loja Online V3 e pedidos online). Todos passaram.
+  - Novos casos: código UNAUTHENTICATED, data ilegível, sessão vencida, outra geração, cadastro sem Espaço, pausa na transação, desligamento e retorno ao visual anterior, e nova senha por Espaço.
+- Unidade: suíte completa 1.376 testes, 65 falhas, as mesmas de antes (vendas e painel, sem relação com a loja). Painel de pontos 27 de 27, com o caso sem liberação.
+- Lint (803 arquivos), pacote público (304 arquivos) e contenção (66 de 66): aprovados.
 
 ## Lista exata para a publicação piloto (só com autorização)
 
 Ordem: segredo, Functions, Rules, site e, por último, a liberação no painel master.
 
 **Segredo (1)**
-- `STORE_AUTH_PEPPER`: valor aleatório longo, criado por `firebase functions:secrets:set STORE_AUTH_PEPPER`. Se for trocado depois, todos os clientes precisam criar a senha de novo.
-- Não configurar `VECONI_ONLINE_POINTS_REFUNDS_ENABLED`: o estorno fica desligado no piloto.
+- `STORE_AUTH_PEPPER`: valor aleatório longo (`firebase functions:secrets:set STORE_AUTH_PEPPER`). Trocar depois obriga todos os clientes a criar senha de novo.
+- Não configurar `VECONI_ONLINE_POINTS_REFUNDS_ENABLED`.
 
-**Functions (14), região southamerica-east1, sem remover nenhuma outra**
+**Functions (17), southamerica-east1, sem remover nenhuma outra**
 - Novas (5): `storeCustomerAccess`, `manageStoreCustomerAccess`, `onlinePointsCheckout`, `manageOnlinePointsOrder` e `manageOnlineLoyaltyConfig`.
 - Loja (2): `getOnlineStore` e `saveOnlineStore`.
-- Pedidos online já existentes (6), para recusarem pedidos em pontos nas rotas em dinheiro: `submitCatalogOrder`, `getOnlineOrderStatus`, `changeOnlineOrderStatus`, `claimOnlineOrderFinalization`, `acknowledgeOnlineOrderFinalization` e `expireOnlineOrderReservations` (esta é agendada e roda a cada minuto).
-- Painel master (1): `manageDeviceVersions`, só pelo `scripts/deploy-env-guard.cjs`.
-- Ficam de fora: `commitOperationalSync` e as demais. Elas só precisam da leitura de estornos quando o estorno for ligado.
+- Pedidos online já existentes (6): `submitCatalogOrder`, `getOnlineOrderStatus`, `changeOnlineOrderStatus`, `claimOnlineOrderFinalization`, `acknowledgeOnlineOrderFinalization` e `expireOnlineOrderReservations`.
+- Reset da empresa (3): `requestBusinessReset`, `retryBusinessReset` e `processBusinessReset`, para reconhecerem as novas coleções.
+- Painel master (1): `manageDeviceVersions`, só pelo `scripts/deploy-env-guard.cjs`, que preserva os escopos de desconto.
+- Ficam de fora até o estorno ser ligado: `commitOperationalSync` e as demais.
 
 **Rules**
-- Firestore: só o bloco das 6 coleções `storeCustomer*`, que é apenas negação. Hoje elas já estão bloqueadas, porque nenhuma regra libera esse caminho. Comparar as Rules publicadas com a main antes.
+- Firestore: só o bloco de negação das 6 coleções `storeCustomer*`; essas coleções já ficam bloqueadas hoje. Antes, comparar as Rules publicadas com a main e anotar o ruleset em vigor.
 - Storage: sem mudança.
 
 **Índices**
-- Nenhum novo. As consultas novas usam só igualdade ou uma ordenação simples (índices automáticos). O índice composto da expiração de pedidos já existe. Nunca usar `--force`.
+- Nenhum novo. O índice composto da expiração está READY em produção (conferido pelo Codex). Sem `--force`.
 
 **Site**
-- Branch `claude/release-v<versão>-loja-piloto`, com nova versão e novo cache do aplicativo (hoje `veconi-v24220-recebimentos-v1`).
+- Branch `claude/release-v<versão>-loja-piloto`, com novo cache (hoje `veconi-v24220-recebimentos-v1`).
 - Versão nova em 14 arquivos existentes:
-  - `catalogo-publico.js` (catalogo.html);
-  - em index.html: `online-store-ui.js`, `client-actions.js`, `device-management-admin.js`, `online-orders-ui.js`, `activity-center.js`, `campaign-engine-v2.js`, `campanhas-ui.js`, `product-images.js` e `produtos-mobile.js`;
+  - `catalogo-publico.js`;
+  - `online-store-ui.js`, `client-actions.js`, `device-management-admin.js`, `online-orders-ui.js`, `activity-center.js`, `campaign-engine-v2.js`, `campanhas-ui.js`, `product-images.js` e `produtos-mobile.js`;
   - CSS: `online-store.css`, `online-orders.css`, `product-images.css` e `device-management-admin.css`.
-- Os 8 arquivos novos já estão ligados às páginas, ao pacote público e ao cache.
+- Também versionar `online-loyalty-admin.js`, que hoje está sem `?v=`. Os 8 arquivos novos já estão ligados às páginas, ao pacote e ao cache.
 
 **Painel master**
 - Ligar as 4 chaves só para a empresa do responsável e publicar a loja dela de novo.
 
-**Voltar atrás**: desligar as chaves e publicar a loja de novo. Os pedidos pendentes continuam podendo ser confirmados ou cancelados.
+## Como desfazer (rollback)
+
+1. **Painel master**, imediato e sem apagar nada: desligar as chaves. Na mesma hora, a loja não aceita pedido novo em pontos nem login. Depois, publicar a loja de novo, que volta ao visual anterior e sem preços em pontos. Banners novos, preços, contas e pedidos ficam guardados.
+2. **Pedidos em pontos pendentes**: o lojista confirma ou cancela antes de qualquer passo seguinte. As Functions antigas não conhecem pedidos em pontos.
+3. **Site**: reverter na main o commit da release (com autorização). O GitHub Pages volta à versão anterior, e o cache antigo é trocado pelo nome de cache anterior. O site antigo ignora os campos novos.
+4. **Functions**: publicar de novo, a partir de 96574b3, as 12 já existentes da lista (`manageDeviceVersions` pelo deploy-env-guard). As 5 novas ficam inertes com as chaves desligadas. Removê-las só com autorização própria e depois do passo 2.
+5. **Rules**: publicar de novo o ruleset anotado antes da publicação. O bloco novo é só negação, então manter também é seguro.
+6. **Segredo**: manter. Apagar invalida as senhas criadas.

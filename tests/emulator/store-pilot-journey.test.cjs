@@ -99,51 +99,132 @@ test('empresa liberada: banners universais, link de ativação, senha e resgate 
   assert.ok(history.orders.some(o => o.id === order.id));
 });
 
-test('resgate recusa sessão encerrada ou vencida, troca de Espaço e chave desligada no painel master', async () => {
-  const f = await company({ granted: { storefront: true, bannerEditor: true, consumerAccess: true, onlineLoyalty: true } });
-  const token = await publishPilot(f), start = now;
-  const shop = (action, data = {}, device = 'qa-device-celular-0002') => f.access.consumer({ data: { catalogToken: token, action, device, ...data }, rawRequest: { ip: '10.0.0.2', headers: {} } });
-  // Igual à Function onlinePointsCheckout: a liberação é lida ao vivo antes do serviço do Codex.
-  const checkout = async (sessionToken, action, data = {}) => {
-    if (!(await f.access.storeContext(token)).loyalty) throw Object.assign(Error('sem liberação'), { code: 'failed-precondition' });
-    return f.orders.loyalty.consumer({ data: { catalogToken: token, action, sessionToken, ...data } });
-  };
+const ALL = { storefront: true, bannerEditor: true, consumerAccess: true, onlineLoyalty: true };
+const DAY = 24 * 60 * 60 * 1000;
+const grant = (f, features, expectedRevision) => db.runTransaction(tx => pilotGrants.setStorePilot({ db, tx, uid: 'qa-master', now: clock, data: { businessId: f.bid, workspaceGeneration: 0, expectedRevision, features } }));
+// A Function devolve HttpsError: é o código que a vitrine usa para pedir novo login (INTERNAL faria a loja perder o rumo).
+const https = code => error => error?.constructor?.name === 'HttpsError' && error.code === code;
+function shopper(f, token, device = 'qa-device-celular-0002') {
+  const shop = (action, data = {}, dev = device) => f.access.consumer({ data: { catalogToken: token, action, device: dev, ...data }, rawRequest: { ip: '10.0.0.2', headers: {} } });
+  const points = (sessionToken, action, data = {}) => f.orders.loyalty.consumer({ data: { catalogToken: token, action, sessionToken, ...data } });
+  const login = () => shop('login', { phone: '11987650000', password: 'marina-2026' }).then(r => r.sessionToken);
+  return { shop, points, login };
+}
+async function activate(f, shop) {
   const link = await f.access.manage(f.req({ action: 'issueLink', clientId: f.clientId }));
-  const a = (await shop('activate', { token: link.path.split('#ativar=')[1], password: 'marina-2026' })).sessionToken;
-  const b = (await shop('login', { phone: '11987650000', password: 'marina-2026' }, 'qa-device-notebook-0002')).sessionToken;
-  const items = [{ catalogItemId: (await checkout(a, 'offers')).offers[0].catalogItemId, quantity: 1 }];
-  const pending = (await checkout(a, 'submit', { items, quoteVersion: (await checkout(a, 'preview', { items })).quoteVersion, operationId: randomUUID() })).order;
-  try {
-    // Sair de todos os aparelhos: as duas sessões caem dentro da transação do resgate.
-    await shop('logoutAll', { sessionToken: b });
-    for (const old of [a, b]) await assert.rejects(checkout(old, 'wallet'), { code: 'unauthenticated' });
-    const c = (await shop('login', { phone: '11987650000', password: 'marina-2026' })).sessionToken;
-    assert.equal((await checkout(c, 'wallet')).wallet.availablePoints, 200);
-    // Cliente passou para outro Espaço: nem a loja nem a confirmação do lojista aceitam o vínculo antigo.
-    await f.root.collection('clients').doc(f.clientId).update({ customerSpaceIds: ['qa-espaco-outro'] });
-    await assert.rejects(checkout(c, 'wallet'), { code: 'permission-denied' });
-    await assert.rejects(f.orders.loyalty.manage(f.req({ id: pending.id, revision: pending.revision, action: 'confirm' })));
-    await f.root.collection('clients').doc(f.clientId).update({ customerSpaceIds: [f.spaceId] });
-    assert.equal((await checkout(c, 'wallet')).wallet.availablePoints, 200);
-    // Painel master desliga os resgates: a loja para na hora e o lojista ainda cancela o que estava pendente.
-    const off = await db.runTransaction(tx => pilotGrants.setStorePilot({ db, tx, uid: 'qa-master', now: clock, data: { businessId: f.bid, workspaceGeneration: 0, expectedRevision: 1, features: { storefront: true, bannerEditor: true, consumerAccess: true, onlineLoyalty: false } } }));
-    await assert.rejects(checkout(c, 'wallet'), { code: 'failed-precondition' });
-    assert.equal((await f.orders.loyalty.manage(f.req({ id: pending.id, revision: pending.revision, action: 'cancel' }))).order.orderStatus, 'cancelado');
-    // Desligar o acesso de clientes fecha a entrada.
-    await db.runTransaction(tx => pilotGrants.setStorePilot({ db, tx, uid: 'qa-master', now: clock, data: { businessId: f.bid, workspaceGeneration: 0, expectedRevision: off.revision, features: { storefront: true } } }));
-    await assert.rejects(shop('login', { phone: '11987650000', password: 'marina-2026' }), { code: 'failed-precondition' });
-    // Sessão vencida (mais de 90 dias): recusada também no caminho do resgate.
-    now = start + 91 * 24 * 60 * 60 * 1000;
-    await assert.rejects(f.orders.loyalty.consumer({ data: { catalogToken: token, action: 'wallet', sessionToken: c } }), { code: 'unauthenticated' });
-  } finally { now = start; }
+  return (await shop('activate', { token: link.path.split('#ativar=')[1], password: 'marina-2026' })).sessionToken;
+}
+
+test('resgate: sessão encerrada, vencida ou ilegível devolve UNAUTHENTICATED; vínculo de outra geração ou sem Espaço não vale', async () => {
+  const f = await company({ granted: ALL });
+  const token = await publishPilot(f), start = now, { shop, points, login } = shopper(f, token);
+  const a = await activate(f, shop), b = (await shop('login', { phone: '11987650000', password: 'marina-2026' }, 'qa-device-notebook-0002')).sessionToken;
+  await shop('logoutAll', { sessionToken: b });
+  for (const old of [a, b]) await assert.rejects(points(old, 'wallet'), https('unauthenticated'));
+  let c = await login();
+  const sessionRef = f.root.collection('storeCustomerSessions').doc(require('node:crypto').createHash('sha256').update(c).digest('hex'));
+  await sessionRef.update({ expiresAt: 'sem-data' });
+  await assert.rejects(points(c, 'wallet'), https('unauthenticated'));
+  await assert.rejects(shop('session', { sessionToken: c }), https('unauthenticated'));
+  c = await login();
+  now = start + 91 * DAY;
+  try { await assert.rejects(points(c, 'wallet'), https('unauthenticated')); } finally { now = start; }
+  // O vínculo vale só na geração da empresa em que a senha foi criada.
+  const account = f.root.collection('storeCustomerAccounts').doc(f.clientId);
+  await account.update({ workspaceGeneration: 7 });
+  await assert.rejects(points(c, 'wallet'), https('unauthenticated'));
+  await assert.rejects(login(), https('unauthenticated'));
+  await account.update({ workspaceGeneration: 0 });
+  // Cadastro sem Espaço: só o Espaço da loja do link emitido pelo lojista; sem ele, nenhum (nunca o Espaço da vitrine).
+  assert.equal((await account.get()).data().spaceId, f.spaceId);
+  await f.root.collection('clients').doc(f.clientId).update({ customerSpaceIds: [] });
+  assert.equal((await points(c, 'wallet')).wallet.availablePoints, 200);
+  await account.update({ spaceId: null });
+  await assert.rejects(points(c, 'wallet'), https('permission-denied'));
+});
+
+test('pausa no painel master vale dentro da transação: nada novo, o cliente acompanha e cancela, o lojista atende o pendente', async () => {
+  const f = await company({ granted: ALL });
+  const token = await publishPilot(f), { shop, points } = shopper(f, token), c = await activate(f, shop);
+  const items = [{ catalogItemId: (await points(c, 'offers')).offers[0].catalogItemId, quantity: 1 }];
+  const ask = async () => (await points(c, 'submit', { items, quoteVersion: (await points(c, 'preview', { items })).quoteVersion, operationId: randomUUID() })).order;
+  const first = await ask(), second = await ask();
+  // Cliente passou para outro Espaço: nem a loja nem a confirmação do lojista aceitam o vínculo antigo.
+  await f.root.collection('clients').doc(f.clientId).update({ customerSpaceIds: ['qa-espaco-outro'] });
+  await assert.rejects(points(c, 'wallet'), https('permission-denied'));
+  await assert.rejects(f.orders.loyalty.manage(f.req({ id: first.id, revision: first.revision, action: 'confirm' })));
+  await f.root.collection('clients').doc(f.clientId).update({ customerSpaceIds: [f.spaceId] });
+  // Resgates pausados: a sessão já aberta não consulta ofertas nem pede nada novo.
+  const paused = await grant(f, { storefront: true, bannerEditor: true, consumerAccess: true }, 1);
+  for (const action of ['offers', 'preview', 'submit']) await assert.rejects(points(c, action, { items, quoteVersion: 'qa', operationId: randomUUID() }), https('failed-precondition'));
+  assert.ok((await points(c, 'history')).orders.some(o => o.id === first.id));
+  assert.equal((await points(c, 'cancel', { id: first.id, revision: first.revision })).order.orderStatus, 'cancelado');
+  assert.equal((await f.orders.loyalty.manage(f.req({ id: second.id, revision: second.revision, action: 'confirm' }))).order.orderStatus, 'entregue');
+  // Acesso de clientes desligado: não entra e a sessão aberta para de valer.
+  await grant(f, { storefront: true }, paused.revision);
+  await assert.rejects(shop('login', { phone: '11987650000', password: 'marina-2026' }), { code: 'failed-precondition' });
+  await assert.rejects(points(c, 'wallet'), https('failed-precondition'));
+});
+
+test('desligar o piloto e publicar volta ao visual anterior; nada guardado é apagado e religar recupera os banners', async () => {
+  const f = await company();
+  const slide = (template, active) => ({ template, title: 'Ofertas da semana', description: '', button: 'Ver', target: 'catalog', active, imageUrl: '' });
+  const v1 = { version: 1, featured: true, slides: [slide('offers', true)], secondary: slide('easy', false) };
+  const activated = await f.store.save(f.req({ ...f.params, action: 'activate' })), token = activated.store.publicToken;
+  const live = async () => (await db.doc('publicCatalogs/' + token).get()).data(), revision = async () => (await f.store.load(f.req({ spaceId: f.spaceId }))).store.revision;
+  await f.store.save(f.req({ ...f.params, action: 'save', revision: activated.store.revision, presentation: { storefrontLayout: v1 } }));
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
+  const before = await live();
+  assert.equal(before.storefrontLayout.version, 1);
+  // Sem liberação, o servidor recusa preço em pontos.
+  await assert.rejects(f.loyalty.manage(f.req({ action: 'setCampaign', campaignId: 'qa-campanha' })), { code: 'failed-precondition' });
+  const on = await grant(f, ALL, 0);
+  await f.loyalty.manage(f.req({ action: 'setCampaign', campaignId: 'qa-campanha' }));
+  await f.loyalty.manage(f.req({ action: 'setOffer', productId: f.productId, variantId: null, unitPoints: 60 }));
+  const v2 = { version: 2, featured: true, banners: [banner(f.productId)] };
+  await f.store.save(f.req({ ...f.params, action: 'save', revision: await revision(), presentation: { storefrontLayout: v2 } }));
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
+  const pilot = await live();
+  assert.equal(pilot.storefrontLayout.version, 2); assert.equal(pilot.loyaltyCampaignId, 'qa-campanha'); assert.equal(pilot.items[0].onlineLoyaltyOffer.unitPoints, 60);
+  // Desliga tudo; uma tela antiga ainda manda o layout novo ao publicar.
+  const off = await grant(f, {}, on.revision);
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision(), presentation: { storefrontLayout: v2 } }));
+  const back = await live();
+  assert.deepEqual(back.storefrontLayout, before.storefrontLayout);
+  assert.equal(back.storefrontPilot, undefined); assert.equal(back.loyaltyCampaignId, undefined);
+  assert.ok(back.items.every(item => !item.onlineLoyaltyOffer));
+  const kept = (await f.store.load(f.req({ spaceId: f.spaceId }))).store.presentation;
+  assert.equal(kept.storefrontLayout.version, 2); assert.equal(kept.storefrontLayoutV1.version, 1); assert.equal(kept.storefrontLayoutV2.banners[0].id, 'b1');
+  await grant(f, ALL, off.revision);
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
+  const again = await live();
+  assert.deepEqual(again.storefrontLayout.banners.map(b => b.id), ['b1']); assert.equal(again.items[0].onlineLoyaltyOffer.unitPoints, 60);
+});
+
+test('pedidos de nova senha: quem cuida de parte dos Espaços só vê os pedidos dos seus clientes', async () => {
+  const f = await company({ granted: { storefront: true, consumerAccess: true } });
+  const activated = await f.store.save(f.req({ ...f.params, action: 'activate' }));
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: activated.store.revision }));
+  const { shop } = shopper(f, activated.store.publicToken), seller = 'qa-vendedora-' + f.bid.slice(-8);
+  await Promise.all([db.doc('users/' + seller).set({ businessId: f.bid, active: true, role: 'seller' }),
+    f.root.collection('members').doc(seller).set({ status: 'active', role: 'seller', spaceAccess: 'selected', allowedSpaceIds: ['qa-espaco-outro'], permissions: { 'customers.edit': true } })]);
+  await shop('requestReset', { phone: '11987650000' });
+  const list = uid => f.access.manage(f.req({ action: 'resetRequests' }, uid)).then(r => r.requests.length);
+  assert.equal(await list(f.owner), 1);
+  assert.equal(await list(seller), 0);
+  await f.root.collection('members').doc(seller).update({ allowedSpaceIds: [f.spaceId] });
+  assert.equal(await list(seller), 1);
 });
 
 test('empresa sem liberação: loja e painel continuam como estão', async () => {
   const f = await company();
   assert.equal((await f.store.save(f.req({ spaceId: f.spaceId, action: 'layout_support' }))).storefrontLayoutVersion, 1);
   const activated = await f.store.save(f.req({ ...f.params, action: 'activate' }));
-  await assert.rejects(f.store.save(f.req({ ...f.params, action: 'save', revision: activated.store.revision, presentation: { storefrontLayout: { version: 2, banners: [banner(f.productId)] } } })), { code: 'failed-precondition' });
-  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: activated.store.revision }));
+  // Banners universais de uma tela antiga ficam só guardados: não substituem nada nem vão para a loja.
+  const kept = await f.store.save(f.req({ ...f.params, action: 'save', revision: activated.store.revision, presentation: { storefrontLayout: { version: 2, featured: true, banners: [banner(f.productId)] } } }));
+  assert.equal(kept.store.presentation.storefrontLayout, undefined); assert.equal(kept.store.presentation.storefrontLayoutV2.version, 2);
+  await assert.rejects(f.loyalty.manage(f.req({ action: 'setOffer', productId: f.productId, variantId: null, unitPoints: 60 })), { code: 'failed-precondition' });
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: kept.store.revision }));
   const live = (await db.doc('publicCatalogs/' + activated.store.publicToken).get()).data();
   assert.equal(live.storefrontPilot, undefined); assert.equal(live.storefrontLayout, undefined);
   await assert.rejects(f.access.consumer({ data: { catalogToken: activated.store.publicToken, action: 'login', phone: '11987650000', password: 'qualquer-1' } }), { code: 'failed-precondition' });

@@ -7,7 +7,7 @@ const { JSDOM } = require("jsdom");
 const source = file => fs.readFileSync(path.join(__dirname, "..", "js", file), "utf8");
 const nextTask = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(t) {
+function fixture(t, { granted = true } = {}) {
   const jsdom = new JSDOM("<main id='app'></main><div id='modal'></div>", {
     url: "https://example.test/#/pedidos", runScripts: "outside-only",
   });
@@ -18,6 +18,8 @@ function fixture(t) {
   w.FirebaseSession = { businessId: scope.businessId, user: { uid: scope.uid } };
   w.BusinessContext = { get: () => ({ role: "owner" }), getCurrentBusinessId: () => scope.businessId };
   w.TeamAccess = { has: () => true };
+  // Liberação da empresa no painel master (lida pelo módulo de acesso do cliente).
+  w.StoreCustomerAccessAdmin = { features: () => granted ? { onlineLoyalty: true } : { onlineLoyalty: false } };
   w.eval(source("online-loyalty-admin.js"));
   return {
     w, calls, element: selector => w.document.querySelector(selector),
@@ -30,6 +32,14 @@ function fixture(t) {
     replaceScope() { scope = { ...scope, workspaceGeneration: 4 }; },
   };
 }
+
+test("sem a liberação de resgates no painel master, nenhum controle de pontos aparece", t => {
+  const { w } = fixture(t, { granted: false }), admin = w.OnlineLoyaltyAdmin;
+  assert.equal(admin.canSetCampaign(), false);
+  assert.equal(admin.canSetBulkOffers(), false);
+  assert.equal(admin.offerMarkup("produto-ficticio", { itemKind: "product", productType: "simple" }), "");
+  assert.equal(admin.canManageOrder(), true, "pedidos já feitos continuam atendidos");
+});
 
 test("a campanha só aparece confirmada depois do retorno do servidor", async t => {
   const f = fixture(t), {w, element} = f;
