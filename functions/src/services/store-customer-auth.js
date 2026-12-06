@@ -26,6 +26,7 @@ class StoreAuthError extends Error {
 }
 const sha = value => crypto.createHash('sha256').update(String(value)).digest('hex');
 const newToken = () => crypto.randomBytes(32).toString('base64url');
+const newId = () => crypto.randomBytes(16).toString('hex');
 // Mesma regra do servidor atual (functions/src/index.js) e do campo clients.normalizedPhone.
 const normalizePhone = value => { let d = String(value || '').replace(/\D/g, '').replace(/^0+/, ''); if (d.length === 10 || d.length === 11) d = `55${d}`; return d; };
 const validPhone = value => /^55\d{10,11}$/.test(value);
@@ -132,7 +133,8 @@ function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.ST
       }
       const old = acc.exists ? acc.data() : null, epoch = old ? (old.sessionEpoch || 0) + 1 : 0;
       if (old?.phoneKey && old.phoneKey !== d.phoneKey) tx.delete(col(businessId, 'storeCustomerPhones').doc(old.phoneKey));
-      tx.set(accRef, { clientId, phoneKey: d.phoneKey, status: 'active', ...record, sessionEpoch: epoch, knownDevices: [dev], passwordChangedAt: iso(t), createdAt: old?.createdAt || iso(t), updatedAt: iso(t) });
+      // bindingId e subject são estáveis por cliente: o histórico de pedidos em pontos continua o mesmo após troca de senha.
+      tx.set(accRef, { clientId, phoneKey: d.phoneKey, status: 'active', ...record, sessionEpoch: epoch, knownDevices: [dev], bindingId: old?.bindingId || newId(), subject: old?.subject || newId(), passwordChangedAt: iso(t), activatedBy: d.createdBy || null, createdAt: old?.createdAt || iso(t), updatedAt: iso(t) });
       tx.set(phoneRef, { clientId, updatedAt: iso(t) });
       tx.update(linkRef, { usedAt: iso(t) });
       tx.set(col(businessId, 'storeCustomerSessions').doc(sha(sessionToken)), sessionDoc(clientId, epoch, dev, t));
@@ -191,6 +193,55 @@ function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.ST
     if (t - Date.parse(s.lastSeenAt) > POLICY.sessionTouchEvery) await ref.update({ lastSeenAt: iso(t) });
     return { clientId: s.clientId, expiresAt: s.expiresAt };
   }
+  // Painel do lojista: situação do acesso, bloqueio e pedidos de nova senha.
+  async function status({ businessId, clientId }) {
+    const t = now(), { snap, phone } = await clientPhone(businessId, clientId);
+    if (!snap.exists) throw new StoreAuthError('not-found', 'Cliente não encontrado.');
+    const [acc, links, reset] = await Promise.all([col(businessId, 'storeCustomerAccounts').doc(clientId).get(),
+      col(businessId, 'storeCustomerLinks').where('clientId', '==', clientId).get(),
+      validPhone(phone) ? col(businessId, 'storeCustomerResetRequests').doc(key(phone)).get() : null]);
+    const a = acc.data(), open = links.docs.map(d => d.data()).filter(l => !l.usedAt && !l.revokedAt && Date.parse(l.expiresAt) > t).sort((x, y) => y.createdAt.localeCompare(x.createdAt))[0];
+    return { maskedPhone: maskPhone(phone), phoneValid: validPhone(phone), account: a ? { status: a.status, activatedAt: a.createdAt, lastLoginAt: a.lastLoginAt || null, passwordChangedAt: a.passwordChangedAt, phoneMatches: validPhone(phone) && key(phone) === a.phoneKey } : null,
+      openLink: open ? { purpose: open.purpose, expiresAt: open.expiresAt } : null, resetRequestedAt: reset?.exists ? reset.data().requestedAt : null };
+  }
+  async function revoke({ businessId, clientId }) {
+    const t = now(), ref = col(businessId, 'storeCustomerAccounts').doc(clientId);
+    await db.runTransaction(async tx => { const a = await tx.get(ref); if (a.exists) tx.update(ref, { status: 'revoked', sessionEpoch: (a.data().sessionEpoch || 0) + 1, revokedAt: iso(t), updatedAt: iso(t) }); });
+    await revokeOpenLinks(businessId, clientId, 'acesso-bloqueado', t);
+    return { ok: true };
+  }
+  async function pendingResets({ businessId }) {
+    const t = now(), docs = (await col(businessId, 'storeCustomerResetRequests').orderBy('requestedAt', 'desc').limit(50).get()).docs;
+    return docs.map(d => d.data()).filter(r => Date.parse(r.expiresAt) > t).map(r => ({ clientId: r.clientId, maskedPhone: r.maskedPhone, matches: r.matches, count: r.count, requestedAt: r.requestedAt }));
+  }
+  // Ponte para o contrato do Codex (onlineOrderService({ consumerIdentity })): só leituras, dentro da transação dele.
+  async function readIdentity(tx, businessId, accountSnap, scope) {
+    const a = accountSnap.data();
+    if (!accountSnap.exists || a.status !== 'active' || !a.bindingId || !a.subject) return null;
+    const [company, client] = await Promise.all([tx.get(business(businessId)), tx.get(col(businessId, 'clients').doc(a.clientId))]);
+    const c = client.data(), phone = c && c.deleted !== true ? (c.normalizedPhone || normalizePhone(c.telefone)) : '';
+    if (!validPhone(phone) || key(phone) !== a.phoneKey) return null; // telefone trocado no cadastro: o vínculo deixa de valer
+    const links = Array.isArray(c.customerSpaceIds) && c.customerSpaceIds.length ? c.customerSpaceIds.filter(Boolean) : [c.spaceId].filter(Boolean);
+    return { subject: a.subject, bindingId: a.bindingId, businessId, clientId: a.clientId, workspaceGeneration: company.data()?.workspaceGeneration ?? 0, spaceIds: links.length ? links : [scope.spaceId] };
+  }
+  const consumerIdentity = Object.freeze({
+    async resolve(tx, request, scope) {
+      const token = request?.data?.sessionToken, t = now();
+      if (typeof token !== 'string' || token.length < 40 || token.length > 64) throw INVALID_SESSION();
+      const s = (await tx.get(col(scope.businessId, 'storeCustomerSessions').doc(sha(token)))).data();
+      if (!s || s.revokedAt || Date.parse(s.expiresAt) <= t) throw INVALID_SESSION();
+      const acc = await tx.get(col(scope.businessId, 'storeCustomerAccounts').doc(s.clientId));
+      if (!acc.exists || (acc.data().sessionEpoch || 0) !== s.epoch) throw INVALID_SESSION();
+      const identity = await readIdentity(tx, scope.businessId, acc, scope);
+      if (!identity) throw INVALID_SESSION();
+      return identity;
+    },
+    async revalidate(tx, bindingId, scope) {
+      if (typeof bindingId !== 'string' || !/^[a-f0-9]{32}$/.test(bindingId)) return null;
+      const found = await tx.get(col(scope.businessId, 'storeCustomerAccounts').where('bindingId', '==', bindingId).limit(1));
+      return found.empty ? null : readIdentity(tx, scope.businessId, found.docs[0], scope);
+    }
+  });
   async function changePassword({ businessId, sessionToken, current, next, device = '', ip = '' }) {
     const t = now(), { clientId } = await session({ businessId, sessionToken });
     const accRef = col(businessId, 'storeCustomerAccounts').doc(clientId), acc = await accRef.get();
@@ -234,7 +285,7 @@ function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.ST
     }
     return { ok: true };
   }
-  return Object.freeze({ issueLink, redeemLink, login, session, changePassword, logout, logoutAll, requestReset });
+  return Object.freeze({ issueLink, redeemLink, login, session, changePassword, logout, logoutAll, requestReset, status, revoke, pendingResets, consumerIdentity });
 }
 
 module.exports = { storeCustomerAuth, StoreAuthError, POLICY, passwordProblem, hashPassword, verifyPassword, normalizePhone, maskPhone };

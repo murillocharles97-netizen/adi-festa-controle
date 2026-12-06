@@ -347,3 +347,10 @@
 .device-admin-hint { margin: -2px 0 0; color: var(--vf-text-3); font-size: 12.5px; }
 .device-admin-group[hidden] { display: none; }
 .device-admin-company .device-admin-fact-discount dd { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+
+/* Loja Online (piloto): novidades liberadas por empresa. */
+.device-admin-pilot-list { display: grid; gap: 8px; margin-top: 10px; }
+.device-admin-pilot { display: flex; align-items: flex-start; gap: 10px; color: var(--vf-ink); font-size: 14px; cursor: pointer; }
+.device-admin-pilot input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--vf-ink); }
+.device-admin-pilot small { display: block; color: var(--vf-text-2); font-size: 12.5px; }
+@media (max-width: 720px) { .device-admin-store-pilot { grid-template-columns: 1fr; } }

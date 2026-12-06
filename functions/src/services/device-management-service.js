@@ -14,6 +14,7 @@ const { deviceDiscountCapability } = require('./device-discount-capability');
 const rollout = require('./item-discount-rollout');
 const { publishedReleaseTracker, effectiveReference } = require('./published-release');
 const { MIN_MANAGED_VERSION, supportsManagedDiscount, enabledByConfig, readCompanyGrant, setCompanyGrant } = require('./item-discount-company-grants');
+const storePilot = require('./store-pilot-grants');
 
 const POLICY_PATH = 'platformVersionPolicy/current';
 const REPORT_INTERVAL_MS = 30 * 60 * 1000;
@@ -240,6 +241,11 @@ function deviceManagementService(db, {
   async function admin(request) {
     const uid = uidFrom(request), data = request.data || {};
     switch (data.action) {
+      case 'store_pilot_grant':
+        return db.runTransaction(async tx => {
+          await authorizeAdmin(tx, uid);
+          return storePilot.setStorePilot({ db, tx, uid, data, now });
+        });
       case 'item_discount_grant':
         return db.runTransaction(async tx => {
           await authorizeAdmin(tx,uid);
@@ -310,9 +316,10 @@ function deviceManagementService(db, {
         const [currentCompany] = await Promise.all([companyRef.get(), authorizeRead(uid)]);
         if (!currentCompany.exists || (currentCompany.data()?.workspaceGeneration ?? 0) !== workspaceGeneration)
           throw new HttpsError('aborted', 'A geração da empresa mudou. Atualize os dados.');
-        const [release, companyGrant, names] = await Promise.all([
+        const [release, companyGrant, names, storePilotGrant] = await Promise.all([
           quietly(() => published.read()), readCompanyGrant(db, businessId, workspaceGeneration),
           userNames(page.map(document => [businessId, document.data().uid])),
+          storePilot.readStorePilot(db, businessId, workspaceGeneration),
         ]);
         const reference = effectiveReference(storedPolicy(policySnapshot).policy, release);
         const company = { businessId, name: companyName(currentCompany), workspaceGeneration };
@@ -321,6 +328,7 @@ function deviceManagementService(db, {
           itemDiscountCentralEnabled: enabledByConfig() && !rollout.enabledFor(businessId, workspaceGeneration),
           itemDiscountCompanyGrant: companyGrant,
           itemDiscountMinimumVersion: MIN_MANAGED_VERSION,
+          storePilot: { ...storePilotGrant, labels: storePilot.FEATURES, requires: storePilot.REQUIRES },
           installations: await Promise.all(page.map(document =>
             installationView(document.data(), company, reference.version, names, companyGrant, policySnapshot))),
         };

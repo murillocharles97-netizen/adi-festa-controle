@@ -345,6 +345,7 @@
       grantButton.disabled = Boolean(page.changingGrant || !company?.active || company.workspaceGeneration !== page.generation ||
         (status !== "enabled" && !page.itemDiscountMinimumVersion));
     }
+    patchStorePilot(state);
     if (!page.loaded) {
       list.innerHTML = `<div class="device-admin-empty">${icon(state.companyId ? "loader-circle" : "building-2")}<p>${state.companyId ? "Carregando instalações…" : "Selecione uma empresa para consultar suas instalações."}</p></div>`;
     } else {
@@ -352,6 +353,58 @@
         : `<div class="device-admin-empty">${icon("smartphone")}<p>${state.companyId === ALL ? "Nenhuma instalação registrada nas empresas." : "Nenhuma instalação registrada nesta empresa."} Os aparelhos aparecem aqui depois de abrir a versão 242.17 ou mais nova.</p></div>`;
     }
     paintIcons();
+  }
+
+  // Novidades da Loja Online: o lojista só vê o que for liberado aqui para a empresa.
+  function patchStorePilot(state) {
+    const page = state.installations, pilot = page.storePilot, section = select(state, "[data-device-store-pilot]");
+    section.hidden = !page.loaded || !pilot || state.companyId === ALL;
+    if (section.hidden) return;
+    const draft = page.storePilotDraft ||= { ...pilot.features };
+    const changed = Object.keys(pilot.labels).some(key => draft[key] !== pilot.features[key]);
+    const on = Object.keys(pilot.labels).filter(key => pilot.features[key]).length;
+    select(state, "[data-device-store-pilot-state]").textContent = on
+      ? `${on} de ${Object.keys(pilot.labels).length} novidades liberadas para esta empresa.` : "Nenhuma novidade liberada. A loja desta empresa continua como está.";
+    select(state, "[data-device-store-pilot-list]").innerHTML = Object.entries(pilot.labels).map(([key, label]) =>
+      `<label class="device-admin-pilot"><input type="checkbox" data-device-store-pilot-feature="${key}" ${draft[key] ? "checked" : ""} ${page.changingPilot ? "disabled" : ""}><span>${label}${pilot.requires[key] ? `<small>Exige ${pilot.labels[pilot.requires[key]].toLowerCase()}</small>` : ""}</span></label>`).join("");
+    const company = state.companies.rows.find(row => row.businessId === state.companyId);
+    select(state, "[data-device-store-pilot-save]").disabled = Boolean(page.changingPilot || !changed || !company?.active || company.workspaceGeneration !== page.generation);
+  }
+
+  function toggleStorePilot(state, key, checked) {
+    const page = state.installations, pilot = page.storePilot;
+    if (!pilot || page.changingPilot) return;
+    const draft = page.storePilotDraft ||= { ...pilot.features };
+    draft[key] = checked;
+    // Ligar uma novidade liga o que ela exige; desligar desliga o que depende dela.
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const [feature, needs] of Object.entries(pilot.requires)) {
+        if (checked && draft[feature] && !draft[needs]) { draft[needs] = true; changed = true; }
+        if (!checked && draft[feature] && !draft[needs]) { draft[feature] = false; changed = true; }
+      }
+    }
+    patchStorePilot(state);
+  }
+
+  async function saveStorePilot(state) {
+    const page = state.installations, businessId = state.companyId, pilot = page.storePilot, draft = page.storePilotDraft;
+    const company = state.companies.rows.find(row => row.businessId === businessId);
+    if (!pilot || !draft || page.changingPilot || !company?.active || company.workspaceGeneration !== page.generation) return;
+    const list = Object.keys(pilot.labels).filter(key => draft[key]).map(key => pilot.labels[key]);
+    if (!window.confirm(list.length ? `Liberar para ${company.name}: ${list.join(", ")}? As demais empresas não mudam.` : `Desligar as novidades da Loja Online em ${company.name}? A loja volta ao visual atual na próxima publicação.`)) return;
+    const feedback = select(state, "[data-device-store-pilot-feedback]");
+    page.changingPilot = true;
+    patchStorePilot(state);
+    try {
+      await request(state, "store_pilot_grant", { businessId, workspaceGeneration: page.generation, expectedRevision: pilot.revision, features: draft });
+      if (current(state) && state.installations === page) selectCompany(state, businessId);
+    } catch (error) {
+      if (current(state) && state.installations === page) feedback.textContent = explain(error, "Não foi possível salvar a liberação. Atualize a empresa e confira o estado.");
+    } finally {
+      page.changingPilot = false;
+      if (current(state) && state.installations === page) patchStorePilot(state);
+    }
   }
 
   async function loadInstallations(state) {
@@ -378,6 +431,8 @@
       if (Object.hasOwn(result, "referenceSource")) page.referenceSource = result.referenceSource || null;
       page.itemDiscountCentralEnabled = result.itemDiscountCentralEnabled === true;
       page.itemDiscountCompanyGrant = result.itemDiscountCompanyGrant;
+      page.storePilot = result.storePilot?.features && result.storePilot?.labels ? result.storePilot : null;
+      page.storePilotDraft = null;
       page.itemDiscountMinimumVersion = VERSION.test(result.itemDiscountMinimumVersion || '') ? result.itemDiscountMinimumVersion : null;
       page.rows = mergeRows(page.rows, result.installations, row => JSON.stringify([row.businessId, row.installationId, row.uid]));
       page.cursor = result.nextCursor || null;
@@ -399,6 +454,7 @@
     select(state, "[data-device-list-feedback]").textContent = "";
     select(state, "[data-device-coverage-feedback]").textContent = "";
     select(state, "[data-device-discount-feedback]").textContent = "";
+    select(state, "[data-device-store-pilot-feedback]").textContent = "";
     patchInstallations(state);
     patchCoverage(state);
     if (businessId === ALL) void loadCoverage(state);
@@ -638,6 +694,11 @@
           <button class="btn btn-light" type="button" data-device-discount-action></button>
           <p class="device-admin-feedback" data-device-discount-feedback role="status"></p>
         </section>
+        <section class="device-admin-policy-head device-admin-store-pilot" data-device-store-pilot hidden aria-label="Loja Online nesta empresa">
+          <div><h3>Loja Online (piloto)</h3><p data-device-store-pilot-state></p><div class="device-admin-pilot-list" data-device-store-pilot-list></div></div>
+          <button class="btn btn-light" type="button" data-device-store-pilot-save>Salvar liberação</button>
+          <p class="device-admin-feedback" data-device-store-pilot-feedback role="status"></p>
+        </section>
         <div class="device-admin-records" data-device-list></div>
         <p class="device-admin-feedback" data-device-list-feedback role="status"></p>
         <button type="button" class="btn btn-light device-admin-more" data-device-more-installations hidden>Mais instalações</button>
@@ -706,6 +767,11 @@
     select(state, "[data-device-more-coverage]").onclick = () => void loadCoverage(state);
     select(state, "[data-device-more-installations]").onclick = () => void loadInstallations(state);
     select(state, "[data-device-discount-action]").onclick = () => void updateCompanyDiscount(state);
+    select(state, "[data-device-store-pilot-save]").onclick = () => void saveStorePilot(state);
+    select(state, "[data-device-store-pilot-list]").onchange = event => {
+      const box = event.target.closest("[data-device-store-pilot-feature]");
+      if (box) toggleStorePilot(state, box.dataset.deviceStorePilotFeature, box.checked);
+    };
     select(state, "[data-device-refresh]").onclick = () => { if (state.companyId) selectCompany(state, state.companyId); };
     for (const button of root.querySelectorAll("[data-device-more-companies]")) button.onclick = () => void loadCompanies(state);
     select(state, "[data-device-reload-policy]").onclick = () => void loadPolicy(state);

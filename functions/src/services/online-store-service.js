@@ -5,11 +5,20 @@ const {assertWritable,validId}=require('./workspace-reset-policy');
 const {computeAccess}=require('./subscription-service');
 const Model=require('../shared/online-store');
 const {readLayout,publicLayout}=require('./storefront-layout');
+const {readStorePilot}=require('./store-pilot-grants');
 const {loyaltyPlanAllows,projectPublishedOffers}=require('./online-loyalty-config');
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const fail=(code,message)=>{throw new HttpsError(code,message)};
 const storeId=spaceId=>`store_${hash(spaceId).slice(0,32)}`;
 const serial=s=>s?.exists?{...s.data(),id:s.id}:null;
+// Novo visual, acesso do consumidor e pontos só aparecem na loja de empresas liberadas, a partir da próxima publicação.
+// Sem liberação, a loja publicada fica idêntica à atual (layout 1 ou nenhum).
+function publicStorefront(layout,pilot,loyaltyCampaignId){
+  const loyalty=pilot.onlineLoyalty===true&&!!loyaltyCampaignId;
+  if(!pilot.storefront)return layout&&layout.version!==2?{storefrontLayout:publicLayout(layout)}:{};
+  return {...(layout?{storefrontLayout:publicLayout(layout,{loyalty})}:{}),
+    storefrontPilot:{visual:2,consumerAccess:pilot.consumerAccess===true,onlineLoyalty:loyalty}};
+}
 function onlineStoreService(db){
   const liveMatches=(c,store,catalog)=>!!store&&!!catalog&&store.kind==='space_store'&&
     store.businessId===c.businessId&&store.spaceId===c.spaceId&&store.workspaceGeneration===c.workspaceGeneration&&
@@ -67,20 +76,24 @@ function onlineStoreService(db){
       let orders=[];
       if(c.member.role==='owner'||c.member.permissions?.['sales.viewAll']===true){const current=await tx.get(c.root.collection('catalogOrders').where('spaceId','==',c.spaceId).limit(101));if(current.size>100)fail('resource-exhausted','Paginação de pedidos necessária.');orders.push(...current.docs.map(serial).filter(o=>o.source==='online_store').map(orderSummary));}
       const catalog=store?.publicToken?(await tx.get(db.doc(`publicCatalogs/${store.publicToken}`))).data():null;
-      return {store,products,orders,owner:c.member.role==='owner',phase:2,checkoutEnabled:store?.checkoutEnabled===true,orderReception:reception(c,store,catalog)};
+      const pilot=(await readStorePilot(db,c.businessId,c.business.workspaceGeneration??0,tx)).features;
+      return {store,products,orders,owner:c.member.role==='owner',phase:2,pilot,checkoutEnabled:store?.checkoutEnabled===true,orderReception:reception(c,store,catalog)};
     });
   }
   const orderSummary=o=>({id:o.id,publicOrderNumber:o.publicOrderNumber||'',total:Number(o.total||0),orderStatus:o.orderStatus||'',spaceId:o.spaceId||null});
   async function save(request){
     const input=request.data||{},action=input.action||'save';
     if(action==='layout_support')return db.runTransaction(async tx=>{
-      await context(tx,request,{ownerOnly:true});
-      return {storefrontLayoutVersion:1};
+      const c=await context(tx,request,{ownerOnly:true});
+      // Empresas liberadas no painel master usam os banners universais (layout 2); as demais seguem no 1.
+      const pilot=(await readStorePilot(db,c.businessId,c.business.workspaceGeneration??0,tx)).features;
+      return {storefrontLayoutVersion:pilot.bannerEditor?2:1};
     });
     if(!['save','publish','activate','set_order_reception'].includes(action))fail('invalid-argument','Ação inválida.');
     const token=randomBytes(24).toString('hex');
     return db.runTransaction(async tx=>{
       const c=await context(tx,request,{write:true,ownerOnly:true}),existing=serial(await tx.get(c.ref));
+      const pilot=(await readStorePilot(db,c.businessId,c.workspaceGeneration,tx)).features;
       if(action==='set_order_reception'){
         if(input.confirmed!==true||typeof input.enabled!=='boolean')fail('failed-precondition','Confirme o recebimento de pedidos somente neste espaço.');
         if(!existing?.publicToken)fail('failed-precondition','Publique a loja deste espaço antes de receber pedidos.');
@@ -147,7 +160,8 @@ function onlineStoreService(db){
       if(Object.hasOwn(input.presentation||{},'storefrontLayout')){
         const legacyImages=new Set((presentation.banners||[]).map(b=>b.imageUrl).filter(Boolean));
         if(existing?.catalogSettings?.bannerUrl)legacyImages.add(existing.catalogSettings.bannerUrl);
-        presentation.storefrontLayout=readLayout(input.presentation.storefrontLayout,c,legacyImages);
+        if(input.presentation.storefrontLayout?.version===2&&!pilot.bannerEditor)fail('failed-precondition','O novo editor de banners ainda não foi liberado para esta empresa.');
+        presentation.storefrontLayout=readLayout(input.presentation.storefrontLayout,c,legacyImages,{productIds:new Set(ids)});
       }
       if(input.presentation){for(const id of ids){const p=input.presentation.products?.[id]||{};presentation.products[id]={...presentation.products[id],featured:p.featured===true,bestseller:p.bestseller===true,order:Math.max(0,Number(p.order)||0),category:String(p.category||'').slice(0,100)};}}
       if(Array.isArray(input.presentation?.categories)){
@@ -177,7 +191,7 @@ function onlineStoreService(db){
         const publicPresentation=Model.publicPresentation(presentation);
         if(presentation.storefrontLayout)publicPresentation.banners=[];
         else if(settings.bannerUrl)publicPresentation.banners.unshift({id:'store-brand-banner',title:settings.publicName,subtitle:settings.welcomeText,imageUrl:settings.bannerUrl,active:true,order:-1});
-        tx.set(db.doc(`publicCatalogs/${store.publicToken}`),{catalogToken:store.publicToken,documentId:store.publicToken,schemaVersion:6,catalogType:'space_store',businessId:c.businessId,spaceId:c.spaceId,visitId:store.id,publicName:settings.publicName,...settings,publicSettings:settings,items,...publicPresentation,...(loyaltyCampaignId?{loyaltyCampaignId}:{}),...(presentation.storefrontLayout?{storefrontLayout:publicLayout(presentation.storefrontLayout)}:{}),active:store.published,catalogVisible:store.published,acceptingOrders:store.published&&store.checkoutEnabled,serviceModes:[...(settings.pickupEnabled?[{id:'pickup',type:'pickup',label:'Retirada',active:true}]:[]),...(settings.deliveryEnabled?[{id:'delivery',type:'delivery',label:'Entrega',active:true}]:[])],closedBehavior:'view_only',status:store.checkoutEnabled?'active':'paused',workspaceGeneration:c.workspaceGeneration,revision:store.revision,updatedAt:timestamp});
+        tx.set(db.doc(`publicCatalogs/${store.publicToken}`),{catalogToken:store.publicToken,documentId:store.publicToken,schemaVersion:6,catalogType:'space_store',businessId:c.businessId,spaceId:c.spaceId,visitId:store.id,publicName:settings.publicName,...settings,publicSettings:settings,items,...publicPresentation,...(loyaltyCampaignId?{loyaltyCampaignId}:{}),...publicStorefront(presentation.storefrontLayout,pilot,loyaltyCampaignId),active:store.published,catalogVisible:store.published,acceptingOrders:store.published&&store.checkoutEnabled,serviceModes:[...(settings.pickupEnabled?[{id:'pickup',type:'pickup',label:'Retirada',active:true}]:[]),...(settings.deliveryEnabled?[{id:'delivery',type:'delivery',label:'Entrega',active:true}]:[])],closedBehavior:'view_only',status:store.checkoutEnabled?'active':'paused',workspaceGeneration:c.workspaceGeneration,revision:store.revision,updatedAt:timestamp});
       }
       return {store,replayed:false};
     });

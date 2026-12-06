@@ -13,6 +13,7 @@ const {normalizeBillingPayerEmail,providerIndicatesPayerEmailMismatch}=require('
 const {permissionService}=require('./services/permission-service');
 const {onlineStoreService}=require('./services/online-store-service');
 const {onlineOrderService}=require('./services/online-order-service');
+const {storeCustomerAccessService}=require('./services/store-customer-access-service');
 const {onlineLoyaltyConfig}=require('./services/online-loyalty-config');
 const {productSpreadsheetService}=require('./services/product-spreadsheet-service');
 const {legacyPlanTransitionService,assertLegacyCheckoutReady}=require('./services/legacy-plan-transition-service');
@@ -163,10 +164,24 @@ exports.projectOnlineVariantAvailability=onDocumentWritten({...PUBLIC_STOCK_OPTI
 const {auditOnline}=require('./shared/online-audit');
 exports.getOnlineStore=onCall(CATALOG_OPTIONS,request=>onlineStores.load(request));
 exports.saveOnlineStore=onCall(CATALOG_OPTIONS,request=>auditOnline('STORE_CONFIGURATION',request,()=>onlineStores.save(request)));
-const onlineOrders=onlineOrderService(db,{refundsEnabled:process.env.VECONI_ONLINE_POINTS_REFUNDS_ENABLED==='true'});
+// Acesso do consumidor (telefone + senha) e resgates em pontos na loja: só em empresas liberadas no painel master.
+const STORE_AUTH_PEPPER=defineSecret('STORE_AUTH_PEPPER');
+const STORE_ACCESS_OPTIONS={...CATALOG_OPTIONS,secrets:[STORE_AUTH_PEPPER]};
+let storeAccessInstance=null;
+const storeAccess=()=>storeAccessInstance||=storeCustomerAccessService(db,{pepper:STORE_AUTH_PEPPER.value()});
+exports.storeCustomerAccess=onCall(STORE_ACCESS_OPTIONS,request=>storeAccess().consumer(request));
+exports.manageStoreCustomerAccess=onCall(STORE_ACCESS_OPTIONS,request=>storeAccess().manage(request));
+const consumerIdentity={resolve:(...args)=>storeAccess().consumerIdentity.resolve(...args),revalidate:(...args)=>storeAccess().consumerIdentity.revalidate(...args)};
+const onlineOrders=onlineOrderService(db,{consumerIdentity,refundsEnabled:process.env.VECONI_ONLINE_POINTS_REFUNDS_ENABLED==='true'});
+exports.onlinePointsCheckout=onCall(STORE_ACCESS_OPTIONS,async request=>{
+  const store=await storeAccess().storeContext(request.data?.catalogToken);
+  if(!store.loyalty)throw new HttpsError('failed-precondition','Resgates em pontos ainda não estão disponíveis nesta loja.');
+  return onlineOrders.loyalty.consumer(request);
+});
 const loyaltyConfig=onlineLoyaltyConfig(db);
 exports.manageOnlineLoyaltyConfig=onCall(CATALOG_OPTIONS,request=>loyaltyConfig.manage(request));
-exports.manageOnlinePointsOrder=onCall(CATALOG_OPTIONS,request=>onlineOrders.loyalty.manage(request));
+// A confirmação pelo lojista revalida o vínculo do consumidor: precisa da mesma chave do acesso.
+exports.manageOnlinePointsOrder=onCall(STORE_ACCESS_OPTIONS,request=>onlineOrders.loyalty.manage(request));
 exports.getOnlineOrderStatus=onCall(CATALOG_OPTIONS,request=>onlineOrders.status(request));
 exports.changeOnlineOrderStatus=onCall(CATALOG_OPTIONS,request=>auditOnline('ORDER_STATUS',request,()=>onlineOrders.change(request)));
 exports.claimOnlineOrderFinalization=onCall(CATALOG_OPTIONS,request=>auditOnline('SALE_CLAIM',request,()=>onlineOrders.claim(request)));
