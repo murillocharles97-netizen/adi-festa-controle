@@ -4,6 +4,7 @@ const {HttpsError}=require('firebase-functions/v2/https');
 const {assertWritable,validId}=require('./workspace-reset-policy');
 const {computeAccess}=require('./subscription-service');
 const {prepareReservation}=require('./online-stock-reservation');
+const {onlineLoyaltyOrders,POINTS_ORDER}=require('./online-loyalty-orders');
 const Model=require('../shared/online-store'),Orders=require('../shared/online-order');
 const {Timestamp,serialize}=require('../shared/online-time');
 const {RESERVATION_MS,prepareExpiry}=require('./online-order-expiry');
@@ -19,7 +20,7 @@ function orderPrice(store,published,product,variant){
   return override!=null&&toCents(override)===toCents(published.salePrice)?override:product.preco;
 }
 const publicOrder=o=>serialize({id:o.id,spaceId:o.spaceId,spaceName:o.spaceName,source:o.source,orderStatus:o.orderStatus,publicOrderNumber:o.publicOrderNumber,items:o.items,total:o.total,customerName:o.customerName,customerPhone:o.customerPhone,customerLocation:o.customerLocation,note:o.note,serviceModeType:o.serviceModeType,serviceModeLabel:o.serviceModeLabel,paymentPreference:o.paymentPreference,createdAt:o.createdAt,updatedAt:o.updatedAt,statusHistory:(o.statusHistory||[]).map(e=>({status:e.status,at:e.at})),finalizationStatus:o.finalizationStatus,reservationStatus:o.reservationStatus,reservationExpiresAt:o.reservationExpiresAt,expiredAt:o.expiredAt,expirationReason:o.expirationReason,expiryEligibility:o.expiryEligibility});
-function onlineOrderService(db,{clock=()=>Date.now()}={}){
+function onlineOrderService(db,{clock=()=>Date.now(),consumerIdentity,refundsEnabled=false}={}){
   async function catalogContext(tx,data){
     if(!/^[A-Za-z0-9_-]{20,128}$/.test(data.catalogToken||''))fail('invalid-argument','Loja inválida.');
     const catalogRef=db.doc(`publicCatalogs/${data.catalogToken}`),catalog=(await tx.get(catalogRef)).data(),binding=(await tx.get(db.doc(`catalogStoreBindings/${data.catalogToken}`))).data();
@@ -86,7 +87,7 @@ function onlineOrderService(db,{clock=()=>Date.now()}={}){
       return {order:publicOrder(order),idempotent:false};
     });
   }
-  async function status(request){const data=request.data||{};validId(data.id,'Pedido');if(!/^[A-Za-z0-9_-]{20,128}$/.test(data.catalogToken||''))fail('invalid-argument','Loja inválida.');return db.runTransaction(async tx=>{const catalog=(await tx.get(db.doc(`publicCatalogs/${data.catalogToken}`))).data();if(catalog&&catalog.schemaVersion<6){const legacy=await require('./online-legacy-order-status').legacyOrderStatus(tx,db,data,catalog);return {order:publicOrder(legacy)};}const c=await catalogContext(tx,data),order=(await tx.get(c.root.collection('catalogOrders').doc(data.id))).data();if(!order||order.catalogToken!==data.catalogToken||order.accessTokenHash!==hash(String(data.orderAccessToken||'')))fail('not-found','Pedido não encontrado.');const expiry=await prepareExpiry(tx,c.root,c.business,order,{now:clock()});if(expiry)expiry.commit();return {order:publicOrder(expiry?.order||order)};});}
+  async function status(request){const data=request.data||{};validId(data.id,'Pedido');if(!/^[A-Za-z0-9_-]{20,128}$/.test(data.catalogToken||''))fail('invalid-argument','Loja inválida.');return db.runTransaction(async tx=>{const catalog=(await tx.get(db.doc(`publicCatalogs/${data.catalogToken}`))).data();if(catalog&&catalog.schemaVersion<6){const legacy=await require('./online-legacy-order-status').legacyOrderStatus(tx,db,data,catalog);return {order:publicOrder(legacy)};}const c=await catalogContext(tx,data),order=(await tx.get(c.root.collection('catalogOrders').doc(data.id))).data();if(!order||order.kind===POINTS_ORDER||order.catalogToken!==data.catalogToken||order.accessTokenHash!==hash(String(data.orderAccessToken||'')))fail('not-found','Pedido não encontrado.');const expiry=await prepareExpiry(tx,c.root,c.business,order,{now:clock()});if(expiry)expiry.commit();return {order:publicOrder(expiry?.order||order)};});}
   async function actorContext(tx,request){
     const data=request.data||{},uid=request.auth?.uid;if(!uid)fail('unauthenticated','Entre na sua conta.');validId(data.businessId,'Empresa');validId(data.id,'Pedido');
     const root=db.doc(`businesses/${data.businessId}`),business=(await tx.get(root)).data(),member=(await tx.get(root.collection('members').doc(uid))).data(),profile=(await tx.get(db.doc(`users/${uid}`))).data(),orderRef=root.collection('catalogOrders').doc(data.id),order=(await tx.get(orderRef)).data();
@@ -100,6 +101,7 @@ function onlineOrderService(db,{clock=()=>Date.now()}={}){
   }
   async function change(request){return db.runTransaction(async tx=>{
     const c=await actorContext(tx,request),target=c.data.status;
+    if(c.order.kind===POINTS_ORDER)fail('failed-precondition','Use o fluxo de resgate deste pedido.');
     const expiry=await prepareExpiry(tx,c.root,c.business,c.order,{now:clock()});if(expiry){expiry.commit();return {order:serialize(expiry.order),expired:!expiry.review,review:!!expiry.review};}
     if(target==='cancelado'&&(c.order.paymentIntentId||c.order.paymentIntentIds?.length))fail('failed-precondition','Verifique o pagamento integrado antes de liberar a reserva.');
     if(target==='cancelado'&&c.role!=='owner'&&!c.member?.permissions?.['sales.cancel'])fail('permission-denied','Sem permissão para cancelar pedidos.');
@@ -114,6 +116,8 @@ function onlineOrderService(db,{clock=()=>Date.now()}={}){
   });}
   async function claim(request){return db.runTransaction(async tx=>{
     const c=await actorContext(tx,request),order=c.order;
+    if(order.kind===POINTS_ORDER)fail('failed-precondition','Use o fluxo de resgate deste pedido.');
+
     if(order.orderStatus==='entregue')return {order:serialize(order),completed:true};
     if(!['separando','deslocamento'].includes(order.orderStatus))fail('failed-precondition','Marque o pedido como Pronto antes de concluir.');
     if(order.finalizationStatus==='pending')return {order:serialize(order),replayed:true};
@@ -126,7 +130,9 @@ function onlineOrderService(db,{clock=()=>Date.now()}={}){
     tx.set(c.orderRef,next);writeOnlineSignal(tx,c.root,at);return {order:serialize(next),replayed:false};
   });}
   async function acknowledge(request){return db.runTransaction(async tx=>{
-    const c=await actorContext(tx,request),order=c.order;if(order.orderStatus==='entregue')return {order:serialize(order),idempotent:true};
+    const c=await actorContext(tx,request),order=c.order;
+    if(order.kind===POINTS_ORDER)fail('failed-precondition','Use o fluxo de resgate deste pedido.');
+if(order.orderStatus==='entregue')return {order:serialize(order),idempotent:true};
     if(order.finalizationStatus!=='pending')fail('failed-precondition','A conclusão não foi iniciada.');
     const sale=(await tx.get(c.root.collection('sales').doc(order.saleId))).data(),processed=(await tx.get(c.root.collection('processedOperations').doc(order.finalizationOperationId))).data();
     if(!sale||!processed||sale.onlineOrderId!==order.id||sale.operationId!==order.finalizationOperationId||sale.spaceId!==order.spaceId||sale.actorUid!==order.finalizationActorUid||Math.round(sale.valorFinal*100)!==Math.round(order.total*100)||sale.status!==order.saleStatus||sale.formaPagamento!==order.paymentMethod||sale.clienteId!==order.clientId||sale.status==='fiado'&&!sale.financialAppliedAt)fail('failed-precondition','Venda ainda sem confirmação na nuvem. Retome a mesma conclusão, sem gerar outra venda.');
@@ -140,6 +146,7 @@ function onlineOrderService(db,{clock=()=>Date.now()}={}){
     const release=held.items.length?await prepareReservation(tx,c.root,{spaceId:order.spaceId},held.items,{release:true}):null,at=Timestamp.fromMillis(clock()),next={...order,orderStatus:'entregue',convertedSaleId:order.saleId,finalizationStatus:'completed',reservationStatus:'consumed',paymentStatus:order.saleStatus==='fiado'?'fiado':'pago',deliveredAt:at,updatedAt:at,revision:order.revision+1,statusHistory:[...order.statusHistory,{status:'entregue',at,actorUid:c.uid}]};
     if(release)release.commit(tx,order.workspaceGeneration);tx.update(marker,{status:'consumed',saleId:order.saleId,consumedAt:at});tx.set(c.orderRef,next);writeOnlineSignal(tx,c.root,at,{stock:true});return {order:serialize(next),idempotent:false};
   });}
-  return {submit,status,change,claim,acknowledge};
+  const loyalty=onlineLoyaltyOrders(db,{catalogContext,actorContext,consumerIdentity,clock,refundsEnabled});
+  return {submit,status,change,claim,acknowledge,loyalty};
 }
 module.exports={onlineOrderService,publicOrder};

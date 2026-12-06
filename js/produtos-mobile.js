@@ -603,6 +603,11 @@
       },
       variant ? "Salvar variação" : "Adicionar variação",
     );
+    const loyaltyMarkup = controlsStock && window.OnlineLoyaltyAdmin?.offerMarkup(variant?.id ? parentId : null, product);
+    if (loyaltyMarkup) {
+      $("#modal .modal-body")?.insertAdjacentHTML("beforeend", loyaltyMarkup);
+      if (variant?.id) window.OnlineLoyaltyAdmin.bindOffer($("#modal"), parentId, variant.id);
+    }
     ProductImages.bindEditor($("#modal"), imageDraft, {
       label: "Foto da variação",
       description: "Por padrão, a variação usa a foto principal do produto.",

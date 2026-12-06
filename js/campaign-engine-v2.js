@@ -394,6 +394,25 @@
     return next;
   }
 
+  function effectiveRedemptions(events) {
+    const redemptions = events.filter(event => event.transition === "redeemed");
+    const byId = new Map(redemptions.map(event => [event.id, event]));
+    const restored = new Set();
+    for (const event of events) {
+      if (event.transition !== "redemption_reversed" || event.sourceType !== "redemption_reversal" ||
+          event.status !== "confirmed") continue;
+      const original = byId.get(event.reversesRedemptionEventId);
+      if (original?.sourceType === "redemption" && original.status === "confirmed" && original.sourceId === event.sourceId &&
+          original.onlineRedemptionOrderId && original.onlineRedemptionOrderId === event.onlineRedemptionOrderId &&
+          original.businessId === event.businessId && original.clientId === event.clientId && original.campaignId === event.campaignId &&
+          original.workspaceGeneration === event.workspaceGeneration && original.spaceId === event.spaceId &&
+          original.delta?.points < 0 && original.delta?.rewards === -1 && event.delta?.progress === 0 &&
+          event.delta?.points === -original.delta.points && event.delta?.rewards === 1 &&
+          new Date(event.createdAt) >= new Date(original.createdAt)) restored.add(original.id);
+    }
+    return redemptions.filter(event => !restored.has(event.id));
+  }
+
   function projectionState(db, rawCampaign, clientId, businessId = null, forcedReversedIds = []) {
     const campaign = normalizeCampaign(rawCampaign);
     const tenantMatches = (event) => !businessId || !event.businessId || String(event.businessId) === String(businessId);
@@ -436,7 +455,7 @@
       if (qualifiedAt && (!lastQualifiedAt || new Date(qualifiedAt) > new Date(lastQualifiedAt))) lastQualifiedAt = qualifiedAt;
     }
 
-    const redemptions = events.filter((event) => event.transition === "redeemed");
+    const redemptions = effectiveRedemptions(events);
     const redeemedRewards = n(baseline.redeemedRewards) + redemptions.reduce((sum, event) => sum + (Math.max(0, -n(event.delta?.rewards)) || 1), 0);
     const spentPoints = redemptions.reduce((sum, event) => sum + Math.max(0, -n(event.delta?.points)), 0);
     const expiredPoints = events.filter((event) =>
@@ -868,7 +887,7 @@
         const events = db.eventosCampanha.filter((event) => event.campaignId === campaign.id && event.clientId === clientId);
         const reversed = new Set(events.filter((event) => event.transition === "reversed").map((event) => event.reversedEventId));
         const expired = new Set(events.filter((event) => event.transition === "expired").map((event) => event.expiresEventId));
-        let spent = events.filter((event) => event.transition === "redeemed").reduce((sum, event) => sum + Math.max(0, -n(event.delta?.points)), 0);
+        let spent = effectiveRedemptions(events).reduce((sum, event) => sum + Math.max(0, -n(event.delta?.points)), 0);
         const earnings = events.filter((event) =>
           ["earned", "confirmed"].includes(event.transition) &&
           event.status === "confirmed" &&
@@ -977,6 +996,7 @@
     TYPES,
     normalizeCampaign,
     campaignStatus,
+    effectiveRedemptions,
     eligible,
     matchingItems,
     evaluateOne,

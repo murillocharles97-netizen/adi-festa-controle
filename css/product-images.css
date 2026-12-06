@@ -29,3 +29,12 @@ body.product-image-adjust-open{overflow:hidden}
 @media(prefers-reduced-motion:reduce){.product-photo-shell>img,.product-image-adjust-stage>img{transition:none}}
 .renewal-reminders{margin:14px 0;padding:14px;border:1px solid #e1e7ed;border-radius:15px}.renewal-reminders legend{padding:0 5px;color:#1b2a44;font-weight:850}.renewal-reminders>p{margin:0 0 10px;color:#748096;font-size:11px}.renewal-reminders>div{display:flex;flex-wrap:wrap;gap:7px}.renewal-reminders label{position:relative}.renewal-reminders input{position:absolute;opacity:0;pointer-events:none}.renewal-reminders span{display:block;border:1px solid #dfe5eb;border-radius:999px;padding:7px 10px;background:#fff;color:#526078;font-size:11px;font-weight:750;cursor:pointer}.renewal-reminders input:checked+span{border-color:#21b996;background:#e5f8f3;color:#087e65}
 .product-save-status{margin:0 0 12px;padding:10px 12px;border:1px solid var(--border,#dfe5eb);border-radius:12px;background:var(--surface,#fff);color:var(--text,#243550);font-size:13px;line-height:1.45;overflow-wrap:anywhere}.product-save-status[data-state="confirmed"]{color:var(--success,#087e65)}.product-save-status[data-state="error"]{color:var(--danger,#b4233c);border-color:currentColor}
+
+.online-loyalty-config[data-loyalty-offer]{background:var(--vf-surface,#fff);border-color:var(--vf-line,#dde4ea);color:var(--vf-text,#172235);min-width:0}
+.online-loyalty-config summary{cursor:pointer;min-height:44px;padding-block:8px;font-weight:700}
+.online-loyalty-config .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.online-loyalty-config [data-loyalty-value]{display:block;width:100%;min-width:0;margin-top:6px}
+.online-loyalty-config [role=status]{margin-block:10px 0;min-height:1.5em;color:var(--vf-text-3,#475467)}
+.online-loyalty-config [data-loyalty-retry][hidden]{display:none}
+#modal .modal-box.online-loyalty-config{--mobile-surface:var(--vf-surface,#fff);--mobile-muted:var(--vf-text-3,#475467);background:var(--vf-surface,#fff);color:var(--vf-text,#172235)}
+.online-loyalty-config :is(input,select){background:var(--vf-surface-2,#f0f4f7);color:var(--vf-text,#172235);border-color:var(--vf-line,#dde4ea)}

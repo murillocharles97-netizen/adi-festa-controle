@@ -347,12 +347,41 @@
   }
   function baseResults(){const q=norm(state.filter.q).split(/\s+/).filter(Boolean),cat=state.filter.category;return index.list.filter(p=>(!cat||categoryOf(p)===cat)&&q.every(t=>p.search.includes(t)));}
   function scopes(base){const defs=[['all','Todos'],['in','Na loja'],['out','Fora da loja'],['featured','Destaques']];if(state.filter.scope==='nophoto'||base.some(p=>matches(p,'nophoto')))defs.push(['nophoto','Sem foto']);if(state.filter.scope==='soldout'||base.some(p=>matches(p,'soldout')))defs.push(['soldout','Esgotados']);return defs.map(([id,label])=>({id,label,count:base.reduce((n,p)=>n+(matches(p,id)?1:0),0)}));}
+  function editPointPrices(trigger){
+    const admin=window.OnlineLoyaltyAdmin;
+    if(!admin?.canSetBulkOffers()||!index||state.busy)return;
+    const root=trigger.closest('#store-v2'),ticket=state.sequence,spaceId=state.spaceId;
+    const offers=[],variants=new Map();
+    for(const variant of index.local.variants){
+      if(variant.catalogVisible===false)continue;
+      const list=variants.get(variant.parentProductId)||[];
+      list.push(variant);
+      variants.set(variant.parentProductId,list);
+    }
+    for(const product of index.list){
+      if(product.kind!=='product'||product.src.productType==='recurring'||product.src.controlaEstoque===false)continue;
+      const row={productId:product.id,name:product.name,category:categoryOf(product),search:product.search,selected:state.sel.has(product.id)};
+      if(!product.variable)offers.push({...row,price:Number(pres(product.id).price??product.price)});
+      else for(const variant of variants.get(product.id)||[]){
+        offers.push({...row,variantId:variant.id,variant:variant.displayName||Object.values(variant.attributeValues||{}).join(' / ')||'Variação',
+          price:Number(variant.price),search:[row.search,variant.sku,variant.barcode].filter(Boolean).join(' ')});
+      }
+    }
+    const current=()=>ticket===state.sequence&&spaceId===state.spaceId&&state.view==='products';
+    try{
+      admin.openBulkOffers({root,trigger,spaceId,spaceName:spaceName(),offers,current,onSaved(){
+        if(!current())return;
+        if(store()?.published)state.unpublished=true;
+        paint('head');paint('save');
+      }});
+    }catch(error){toast(error.message,true);}
+  }
   function productsView(){
     if(!index.list.length)return `<section class="lo-panel lo-empty"><h2>Nenhum produto disponível neste espaço</h2><p>Cadastre produtos em Produtos. Eles aparecem aqui para você escolher o que vai para a loja.</p><a class="lo-btn lo-btn-primary" href="#/produtos">${icon('plus')}<span>Cadastrar produtos</span></a></section>`;
     const cats=categories();
     return `<div class="lo-products ${state.selecting?'is-selecting':''}"><div class="lo-toolbar"><label class="lo-search">${icon('search')}<span class="lo-sr">Buscar por nome, código ou categoria</span><input type="search" data-q value="${esc(state.filter.q)}" placeholder="Buscar produtos" autocomplete="off"></label>
       <label class="lo-select"><span class="lo-sr">Categoria</span><select data-category><option value="">Todas as categorias</option>${cats.map(c=>`<option ${c===state.filter.category?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
-      <div class="lo-toolbar-actions"><button type="button" class="lo-btn lo-btn-quiet" data-act="select-mode" aria-pressed="${state.selecting}">${icon('list-checks')}<span>${state.selecting?'Concluir seleção':'Selecionar vários'}</span></button><button type="button" class="lo-btn lo-btn-quiet" data-act="organize" ${state.sel.size?'':'disabled'}>${icon('arrow-up-down')}<span>Organizar</span></button></div></div>
+      <div class="lo-toolbar-actions"><button type="button" class="lo-btn lo-btn-quiet" data-act="select-mode" aria-pressed="${state.selecting}">${icon('list-checks')}<span>${state.selecting?'Concluir seleção':'Selecionar vários'}</span></button><button type="button" class="lo-btn lo-btn-quiet" data-act="organize" ${state.sel.size?'':'disabled'}>${icon('arrow-up-down')}<span>Organizar</span></button>${window.OnlineLoyaltyAdmin?.canSetBulkOffers()?'<button type="button" class="lo-btn lo-btn-quiet" data-act="points-prices">Preços em pontos</button>':''}</div></div>
       <div class="lo-chips" role="group" aria-label="Filtrar produtos" data-region-chips>${chips()}</div>
       <p class="lo-count" data-count="line" aria-live="polite"></p>
       <div class="lo-grid" data-grid role="list"></div><div class="lo-more-sentinel" data-more></div>
@@ -852,6 +881,7 @@
       case 'clear-filters':state.filter={q:'',scope:'all',category:''};paint('view');return;
       case 'more':return appendBatch();
       case 'organize':return openSheet('organize');
+      case 'points-prices':return editPointPrices(b);
       case 'sort-category':state.sortCategory=b.dataset.key;paint('sheet');return;
       case 'move':return moveRow(b.dataset.kind,b.dataset.key,Number(b.dataset.dir));
       case 'palette':{if(!guard())return;const p=K.PALETTES.find(x=>x.id=== b.dataset.id);if(p){queue({t:'setting',key:'primaryColor',value:p.primary},{t:'setting',key:'secondaryColor',value:p.secondary});syncPalettes();}return;}
