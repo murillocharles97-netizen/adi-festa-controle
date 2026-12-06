@@ -873,7 +873,8 @@ service cloud.firestore {
       }
 
       match /campaignProgress/{phoneHash} {
-        allow get: if !boundCatalog(visitToken);
+        // Etapa 0 (portal antigo): leitura só para a equipe da empresa; nunca sem login.
+        allow get: if signedIn() && belongsToBusiness(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId);
         allow list: if false;
         allow create, update: if !boundCatalog(visitToken) && signedIn() && belongsToBusiness(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId)
           && workspaceWriteAllowed(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId);
@@ -888,14 +889,15 @@ service cloud.firestore {
         allow delete: if false;
       }
       match /portalProfiles/{clientRefToken} {
-        allow get: if !boundCatalog(visitToken);
+        // Etapa 0 (portal antigo): o perfil deixa de abrir só com o código do link.
+        allow get: if signedIn() && belongsToBusiness(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId);
         allow list: if false;
         allow create, update: if !boundCatalog(visitToken) && signedIn() && belongsToBusiness(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId)
           && workspaceWriteAllowed(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId);
         allow delete: if false;
       }
       match /portalSessions/{sessionHash} {
-        allow get: if !boundCatalog(visitToken);
+        allow get: if signedIn() && belongsToBusiness(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId);
         allow list: if !boundCatalog(visitToken) && signedIn() && belongsToBusiness(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId);
         allow create: if false;
         allow update: if !boundCatalog(visitToken) && belongsToBusiness(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId)
@@ -903,17 +905,9 @@ service cloud.firestore {
         allow delete: if false;
       }
       match /redemptionRequests/{requestId} {
-        allow create: if !boundCatalog(visitToken) && request.resource.data.id == requestId
-          && workspaceWriteAllowed(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId)
-          && request.resource.data.status == 'solicitado'
-          && request.resource.data.businessId == get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId
-          && request.resource.data.visitId == get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.visitId
-          && request.resource.data.clientRefToken is string
-          && request.resource.data.portalSessionHash is string
-          && exists(/databases/$(database)/documents/publicCatalogs/$(visitToken)/portalSessions/$(request.resource.data.portalSessionHash))
-          && get(/databases/$(database)/documents/publicCatalogs/$(visitToken)/portalSessions/$(request.resource.data.portalSessionHash)).data.active == true
-          && get(/databases/$(database)/documents/publicCatalogs/$(visitToken)/portalSessions/$(request.resource.data.portalSessionHash)).data.clientRefToken == request.resource.data.clientRefToken;
-        allow get: if !boundCatalog(visitToken);
+        // Etapa 0 (portal antigo): sem pedidos de resgate anônimos; a loja nova usa o contrato de pedidos.
+        allow create: if false;
+        allow get: if signedIn() && belongsToBusiness(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId);
         allow list: if !boundCatalog(visitToken) && signedIn() && belongsToBusiness(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId);
         allow update: if !boundCatalog(visitToken) && signedIn() && belongsToBusiness(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId)
           && workspaceWriteAllowed(get(/databases/$(database)/documents/publicCatalogs/$(visitToken)).data.businessId);
@@ -924,6 +918,13 @@ service cloud.firestore {
     match /businesses/{businessId} {
       // Server-authorized exchange transactions only. No client replay or edits.
       match /saleExchanges/{id} { allow read, write: if false; }
+      // Acesso do cliente à loja online (senhas, links, sessões, tentativas): só as Functions leem e gravam.
+      match /storeCustomerAccounts/{id} { allow read, write: if false; }
+      match /storeCustomerPhones/{id} { allow read, write: if false; }
+      match /storeCustomerLinks/{id} { allow read, write: if false; }
+      match /storeCustomerSessions/{id} { allow read, write: if false; }
+      match /storeCustomerThrottle/{id} { allow read, write: if false; }
+      match /storeCustomerResetRequests/{id} { allow read, write: if false; }
       match /saleExchangeSummaries/{id} { allow read, write: if false; }
       match /exchangeCredits/{id} { allow read, write: if false; }
       match /exchangeCreditEvents/{id} { allow read, write: if false; }

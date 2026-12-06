@@ -1,0 +1,99 @@
+/* VECONI Loja Online — banners universais (layout V2). Usado pela loja, pela prévia do editor e pelo protótipo.
+   Uma arte serve para celular e computador: o banner mantém a proporção 9:4 e o conteúdo se ajusta ao tamanho. */
+.sb {
+  --sb-bg: #f2f3f5; --sb-fg: #1b1d22; --sb-r: var(--sb-radius, 16px);
+  position: relative; display: grid; overflow: hidden; isolation: isolate;
+  aspect-ratio: 9 / 4; container-type: size; border-radius: var(--sb-r);
+  background: var(--sb-bg); color: var(--sb-fg); text-decoration: none; -webkit-tap-highlight-color: transparent;
+}
+.sb:focus-visible { outline: 3px solid var(--sb-fg); outline-offset: -6px; }
+.sb-text { position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
+  gap: clamp(3px, 2.2cqh, 12px); min-width: 0; padding: clamp(12px, 8cqh, 40px) clamp(14px, 5.5cqi, 44px); }
+.sb-kicker { font-size: clamp(11px, 5cqh, 15px); font-weight: 650; line-height: 1.2; opacity: .82; max-width: 100%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 100%;
+  font-size: clamp(17px, min(13.5cqh, 7cqi), 50px); font-weight: 700; line-height: 1.04; letter-spacing: -.02em; text-wrap: balance; }
+.sb-title[data-len="2"] { font-size: clamp(16px, min(11.5cqh, 6cqi), 44px); }
+.sb-title[data-len="3"] { font-size: clamp(15px, min(9.5cqh, 5cqi), 38px); -webkit-line-clamp: 3; }
+.sb-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 40ch;
+  font-size: clamp(12px, 5.4cqh, 17px); line-height: 1.35; opacity: .9; }
+.sb-btn { margin-top: clamp(2px, 2.4cqh, 12px); padding: .52em 1.05em; border-radius: 999px; font-size: clamp(12px, 5.6cqh, 15px);
+  font-weight: 650; line-height: 1.1; white-space: nowrap; background: var(--sb-fg); color: var(--sb-bg); }
+.sb-media { position: relative; min-width: 0; overflow: hidden; }
+.sb-media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* Pouca altura (celular): primeiro some a descrição, depois o texto superior. O título nunca some. */
+@container (max-height: 175px) { .sb-desc { display: none; } }
+@container (max-height: 118px) { .sb-kicker { display: none; } .sb-btn { display: none; } }
+
+/* 1. Texto e imagem */
+.sb-split { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
+.sb-split[data-side="start"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); }
+.sb-split[data-side="start"] .sb-media { order: -1; }
+.sb-split[data-frame="card"] .sb-media { margin: clamp(8px, 6cqh, 22px); border-radius: calc(var(--sb-r) - 6px); }
+.sb-split[data-frame="card"][data-side="end"] .sb-media { margin-left: 0; }
+.sb-split[data-frame="card"][data-side="start"] .sb-media { margin-right: 0; }
+
+/* 2. Imagem em destaque: a cor de fundo vira a sombra que garante a leitura do texto. */
+.sb-spotlight { grid-template-columns: minmax(0, 1fr); }
+.sb-spotlight .sb-media { position: absolute; inset: 0; z-index: 0; }
+.sb-spotlight::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--sb-bg) 92%, transparent) 0%, color-mix(in srgb, var(--sb-bg) 70%, transparent) 38%, transparent 72%); }
+.sb-spotlight .sb-text { max-width: 64%; }
+.sb-spotlight[data-align="bottom"]::after { background: linear-gradient(0deg, color-mix(in srgb, var(--sb-bg) 92%, transparent) 0%, color-mix(in srgb, var(--sb-bg) 62%, transparent) 42%, transparent 78%); }
+.sb-spotlight[data-align="bottom"] .sb-text { max-width: 86%; justify-content: flex-end; }
+.sb-spotlight[data-align="center"]::after { background: color-mix(in srgb, var(--sb-bg) 66%, transparent); }
+.sb-spotlight[data-align="center"] .sb-text { max-width: 84%; margin: 0 auto; align-items: center; text-align: center; }
+
+/* 3. Promoção: chamada grande e até duas fotos de produto em cartões. */
+.sb-promo { grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); }
+.sb-promo .sb-title { font-size: clamp(21px, min(18cqh, 9cqi), 74px); line-height: .94; letter-spacing: -.03em; font-stretch: 85%; font-variation-settings: "wdth" 82; }
+.sb-promo .sb-title[data-len="2"] { font-size: clamp(18px, min(14cqh, 7.4cqi), 58px); }
+.sb-promo .sb-title[data-len="3"] { font-size: clamp(16px, min(11cqh, 6cqi), 46px); }
+.sb-promo .sb-kicker { opacity: 1; padding: .22em .55em; border-radius: 6px; background: var(--sb-fg); color: var(--sb-bg); }
+.sb-promo .sb-media { display: flex; align-items: center; justify-content: center; padding-right: 4cqi; }
+.sb-promo figure, .sb-loyalty figure { position: relative; flex: none; height: 74cqh; aspect-ratio: 1; margin: 0; overflow: hidden;
+  border-radius: clamp(8px, 5cqh, 16px); background: #fff; box-shadow: 0 8px 22px rgb(0 0 0 / .22); }
+.sb-promo figure img, .sb-loyalty figure img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.sb-promo figure:first-child:not(:only-child) { transform: rotate(-5deg) translateY(-6%); z-index: 1; }
+.sb-promo figure + figure { margin-left: -16%; transform: rotate(4deg) translateY(10%); z-index: 2; }
+.sb-off { position: absolute; top: 6%; left: 6%; padding: .2em .45em; border-radius: 6px; background: #16181d; color: #fff;
+  font-size: clamp(11px, 5cqh, 15px); font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* 4. Fidelidade: sempre nas cores de pontos da loja, com o saldo do cliente quando ele entrou. */
+.sb-loyalty { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.sb-loyalty .sb-title { font-size: clamp(16px, min(12cqh, 6.2cqi), 44px); }
+.sb-loyalty::before { content: ""; position: absolute; right: -14cqi; top: 50%; width: 130cqh; aspect-ratio: 1; transform: translateY(-50%);
+  border-radius: 50%; border: clamp(10px, 7cqh, 26px) solid color-mix(in srgb, var(--sb-fg) 9%, transparent);
+  box-shadow: 0 0 0 clamp(10px, 7cqh, 26px) color-mix(in srgb, var(--sb-fg) 5%, transparent); z-index: 0; }
+.sb-balance { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: clamp(12px, 5.2cqh, 16px); }
+.sb-balance b { font-size: clamp(14px, 7cqh, 22px); font-variant-numeric: tabular-nums; }
+.sb-loyalty .sb-media { display: flex; align-items: center; justify-content: flex-end; gap: 3cqi; padding-right: 5cqi; overflow: visible; }
+.sb-loyalty figure { height: 62cqh; aspect-ratio: 3 / 4; }
+.sb-loyalty figure + figure { margin-top: 14cqh; }
+.sb-loyalty figcaption { position: absolute; left: 6%; right: 6%; bottom: 6%; padding: .25em 0; border-radius: 6px; text-align: center;
+  background: rgb(255 255 255 / .94); color: #6b4500; font-size: clamp(10px, 4.6cqh, 13px); font-weight: 700; font-variant-numeric: tabular-nums; }
+@container (max-height: 175px) { .sb-balance span { display: none; } }
+/* No celular, uma foto só: o texto do programa vem primeiro. */
+@container (max-width: 420px) { .sb-loyalty figure + figure { display: none; } .sb-loyalty .sb-media { justify-content: center; padding-right: 0; } }
+
+/* 5. Arte própria: a imagem inteira é o banner; o ponto de foco decide o recorte em cada tela. */
+.sb-art { display: block; background: var(--sb-bg); }
+.sb-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+/* Carrossel: no celular um banner e a ponta do próximo; no computador dois lado a lado (mesma proporção). */
+.sb-rail { display: grid; grid-auto-flow: column; grid-auto-columns: 88%; gap: 10px; overflow-x: auto; overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory; scroll-padding: 0 16px; padding: 12px 16px 0; scrollbar-width: none; }
+.sb-rail::-webkit-scrollbar { display: none; }
+.sb-rail > .sb { scroll-snap-align: start; }
+.sb-rail[data-count="1"] { grid-auto-columns: 100%; }
+.sb-dots { display: flex; justify-content: center; gap: 4px; padding: 8px 0 2px; }
+.sb-dots i { width: 14px; height: 3px; border-radius: 2px; background: #e5e7eb; transition: width .3s, background .3s; }
+.sb-dots i.on { width: 22px; background: #1b1d22; }
+@media (min-width: 720px) { .sb-rail { grid-auto-columns: 62%; } }
+@media (min-width: 1024px) {
+  .sb-rail { grid-auto-columns: calc(50% - 8px); gap: 16px; padding: 20px 0 0; scroll-padding: 0; }
+  .sb-rail[data-count="1"] { grid-auto-columns: 100%; }
+  .sb-rail[data-count="1"] > .sb { aspect-ratio: 4 / 1; }
+  .sb-rail[data-count="2"] + .sb-dots { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .sb-dots i { transition: none; } .sb-rail { scroll-behavior: auto; } }
