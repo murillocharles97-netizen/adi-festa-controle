@@ -1,0 +1,140 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { JSDOM } = require("jsdom");
+
+const source = file => fs.readFileSync(path.join(__dirname, "..", "js", file), "utf8");
+const nextTask = () => new Promise(resolve => setImmediate(resolve));
+
+function fixture(t) {
+  const jsdom = new JSDOM("<main id='app'></main><div id='modal'></div>", {
+    url: "https://example.test/#/pedidos", runScripts: "outside-only",
+  });
+  t.after(() => jsdom.window.close());
+  const w = jsdom.window, calls = [];
+  let scope = { businessId: "test-company", workspaceGeneration: 3, uid: "test-owner" };
+  w.WorkspaceRuntime = { capture: () => scope };
+  w.FirebaseSession = { businessId: scope.businessId, user: { uid: scope.uid } };
+  w.BusinessContext = { get: () => ({ role: "owner" }), getCurrentBusinessId: () => scope.businessId };
+  w.TeamAccess = { has: () => true };
+  w.eval(source("online-loyalty-admin.js"));
+  return {
+    w, calls, element: selector => w.document.querySelector(selector),
+    callable(handler) {
+      w.FirebaseCallable = async (name, data) => {
+        calls.push({ name, data: JSON.parse(JSON.stringify(data)) });
+        return { data: await handler(name, data) };
+      };
+    },
+    replaceScope() { scope = { ...scope, workspaceGeneration: 4 }; },
+  };
+}
+
+test("a campanha só aparece confirmada depois do retorno do servidor", async t => {
+  const f = fixture(t), {w, element} = f;
+  let finish;
+  w.Campanhas = {
+    listar: () => [
+      {id:"camp-points",name:"Programa fictício",type:"points",published:true},
+      {id:"camp-other",name:"Outro programa",type:"buy_get",published:true},
+    ],
+    status: () => "ativa",
+  };
+  f.callable((_, data) => data.action === "get" ? {campaignId:null,offer:null}
+    : new Promise(resolve => { finish = resolve; }));
+  w.OnlineLoyaltyAdmin.openCampaign();
+  await nextTask();
+  const campaign = element("[data-loyalty-value]");
+  assert.deepEqual(Array.from(campaign.options, option => option.value), ["", "camp-points"]);
+  campaign.value = "camp-points";
+  element("[data-loyalty-save]").click();
+  assert.equal(element("[data-loyalty-save]").disabled, true);
+  assert.match(element("[data-loyalty-status]").textContent, /Aguardando confirmação/);
+  finish({campaignId:"camp-points",offer:null});
+  await nextTask();
+  assert.match(element("[data-loyalty-status]").textContent, /Alteração confirmada/);
+  assert.deepEqual(f.calls[1], { name:"manageOnlineLoyaltyConfig", data:{
+    action:"setCampaign",campaignId:"camp-points",businessId:"test-company",workspaceGeneration:3,
+  } });
+});
+
+test("o preço da variação usa a oferta dedicada e não participa do formulário de produto", async t => {
+  const f = fixture(t), {w, element} = f, app = element("#app");
+  f.callable((_, data) => ({
+    campaignId:"camp-points",
+    offer:data.action === "get" ? null : {unitPoints:data.unitPoints,revision:"test-revision"},
+  }));
+  app.innerHTML = `<form><input name="price" value="20">${w.OnlineLoyaltyAdmin.offerMarkup("test-product",{})}</form>`;
+  w.OnlineLoyaltyAdmin.bindOffer(app,"test-product","test-variant");
+  element("details").open = true;
+  element("details").dispatchEvent(new w.Event("toggle"));
+  await nextTask();
+  assert.deepEqual([...new w.FormData(element("form"))], [["price","20"]]);
+  const points = element("[data-loyalty-value]");
+  points.value = "1.5";
+  element("[data-loyalty-save]").click();
+  assert.equal(f.calls.filter(item=>item.data.action==="setOffer").length,0);
+  points.value = "123";
+  element("[data-loyalty-save]").click();
+  await nextTask();
+  assert.deepEqual(f.calls.find(item=>item.data.action==="setOffer"), {name:"manageOnlineLoyaltyConfig",data:{
+    productId:"test-product",variantId:"test-variant",action:"setOffer",unitPoints:123,
+    businessId:"test-company",workspaceGeneration:3,
+  }});
+});
+
+function orderFixture(t) {
+  const f = fixture(t), {w, element} = f;
+  const order = {id:"test-order",businessId:"test-company",workspaceGeneration:3,spaceId:"test-space",
+    orderStatus:"recebido",kind:"points_redemption",source:"online_store",pointsTotal:123,revision:1,
+    items:[{name:"Produto fictício",quantity:1,unitPoints:123}]};
+  let data = {catalogOrders:[order]};
+  const applied = [], legacy = [];
+  w.DB = {readForView:()=>data};
+  w.SpaceContext = {salesSpaces:()=>[{id:"test-space",name:"Espaço fictício"}]};
+  w.Visitas = {canReadOrder:()=>true};
+  w.OnlineOrderModel = {isV2:()=>true,labels:{recebido:"Recebido",entregue:"Entregue",cancelado:"Cancelado"}};
+  w.OnlineOrderFinalization = {create:()=>()=>legacy.push("money")};
+  w.SyncFirebase = {
+    applyOnlineOrderResult(updated) { applied.push(updated); data = {catalogOrders:[updated]}; },
+    async refreshOnlineOrderStock() {},
+  };
+  w.eval(source("online-orders-ui.js"));
+  element("#app").innerHTML = w.OnlineOrdersUI.render();
+  w.OnlineOrdersUI.bind();
+  element("[data-order]").click();
+  return {...f,order,applied,legacy};
+}
+
+test("a confirmação de pedido em pontos usa apenas o callable de resgate", async t => {
+  const f = orderFixture(t);
+  f.callable((_, data) => ({order: {...f.order, revision:2, orderStatus:"entregue"}}));
+  assert.match(f.element("[data-points-order-detail]").textContent, /123 pontos/);
+  assert.doesNotMatch(f.element("[data-points-order-detail]").textContent, /R$|Recebimento|Fiado/);
+  assert.equal(f.element("[data-finalize-order]"),null);
+  f.element('[data-points-action="confirm"]').click();
+  await nextTask();
+  assert.deepEqual(f.calls, [{name:"manageOnlinePointsOrder",data:{
+    id:"test-order",revision:1,action:"confirm",businessId:"test-company",workspaceGeneration:3,
+  }}]);
+  assert.equal(f.applied[0].orderStatus,"entregue");
+  assert.equal(f.legacy.length,0);
+  assert.match(f.element("#orders-feedback").textContent,/Resgate confirmado/);
+});
+
+test("o cancelamento exige confirmação e não aplica uma resposta de geração anterior", async t => {
+  const f = orderFixture(t);
+  let finish;
+  f.callable(() => new Promise(resolve => { finish = resolve; }));
+  const button = f.element('[data-points-action="cancel"]');
+  button.click();
+  assert.equal(f.calls.length,0);
+  button.click();
+  f.replaceScope();
+  finish({order:{...f.order,revision:2,orderStatus:"cancelado"}});
+  await nextTask();
+  assert.equal(f.calls.length,1);
+  assert.equal(f.applied.length,0);
+  assert.match(f.element("[data-points-order-feedback]").textContent,/sessão da empresa mudou/);
+});

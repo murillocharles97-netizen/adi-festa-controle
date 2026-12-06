@@ -228,6 +228,7 @@
     "js/mobile-navigation.js",
     "js/online-checkout-attempts.js",
     "js/online-order-finalization.js",
+    "js/online-loyalty-admin.js",
     "js/online-orders-ui.js",
     "js/online-store-ui.js",
     "js/operation-mode.js",

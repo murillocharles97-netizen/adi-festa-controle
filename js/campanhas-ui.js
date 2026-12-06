@@ -101,6 +101,7 @@
     return `<section class="campaigns-page campaign-v2-page af-page mobile-page"><header class="campaign-page-head af-page-header mobile-section-header"><div><h2>Campanhas</h2><p>Fidelização, pontos e recompensas.</p></div><button class="btn btn-primary af-button af-button--primary mobile-button primary" data-new-campaign>${icon("plus")} Nova campanha</button></header>${metrics()}
       <div class="campaign-metric-dots" aria-label="Navegação dos indicadores">${Array.from({ length: 5 }, (_, index) => `<button class="${index === 0 ? "active" : ""}" data-campaign-metric-dot="${index}" aria-label="Mostrar indicador ${index + 1}"></button>`).join("")}</div>
       <div class="campaign-toolbar"><div class="campaign-filter-chips af-chips">${[["all", "Todas"], ["ativa", "Ativas"], ["agendada", "Programadas"], ["pausada", "Pausadas"], ["encerrada", "Encerradas"]].map(([key, label]) => `<button class="af-chip ${state.filter === key ? "active" : ""}" data-campaign-filter="${key}">${label}<b>${counts[key]}</b></button>`).join("")}</div><div class="campaign-search-row"><label class="af-search">${icon("search")}<input id="campaign-search" value="${esc(state.query)}" placeholder="Buscar campanha..."></label><button class="campaign-filter-button af-button af-button--secondary" data-campaign-filter-shortcut aria-label="Mostrar filtros de status">${icon("list-filter")}<span>Filtros</span></button></div></div>
+      ${window.OnlineLoyaltyAdmin?.canSetCampaign() ? '<div class="actions"><button type="button" class="btn btn-light" data-campaign-online-loyalty>Resgate na Loja Online</button></div>' : ""}
       <div class="campaign-list">${list.map(card).join("") || `<div class="campaign-empty af-empty mobile-empty-state">${icon("party-popper")}<h3>Nenhuma campanha criada ainda</h3><p>Crie sua primeira campanha para fidelizar clientes.</p><button class="btn btn-primary af-button af-button--primary mobile-button primary" data-new-campaign>${icon("plus")} Criar campanha</button></div>`}</div>
       <button class="campaign-fab" data-new-campaign aria-label="Nova campanha">${icon("plus")}</button></section>`;
   }
@@ -526,6 +527,8 @@
   }
 
   function bind() {
+    const loyalty = $("[data-campaign-online-loyalty]");
+    if (loyalty) loyalty.onclick = () => window.OnlineLoyaltyAdmin.openCampaign(loyalty);
     const search = $("#campaign-search");
     if (search) { let timer; search.oninput = (event) => { clearTimeout(timer); state.query = event.target.value; timer = setTimeout(refresh, 140); }; }
     $$('[data-new-campaign]').forEach((button) => button.onclick = () => openWizard());

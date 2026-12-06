@@ -179,6 +179,7 @@ ARQUIVOS.push('./css/storefront-art.css?v=2425','./assets/storefront-courier.web
 ARQUIVOS.push('./css/online-store.css?v=2425','./css/catalogo.css?v=2425','./js/loja/store-kit.js?v=2425','./js/online-store-ui.js?v=2425','./js/firebase/catalog-bridge.js?v=300','./js/catalogo-publico.js?v=2425');
 
 ARQUIVOS.push('./css/online-orders.css?v=2425','./js/online-orders-ui.js?v=2425');
+ARQUIVOS.push('./js/online-loyalty-admin.js');
 
 ARQUIVOS.push('./js/client-actions.js?v=24213-conta');
 
