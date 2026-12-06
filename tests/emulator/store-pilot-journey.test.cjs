@@ -99,6 +99,45 @@ test('empresa liberada: banners universais, link de ativação, senha e resgate 
   assert.ok(history.orders.some(o => o.id === order.id));
 });
 
+test('resgate recusa sessão encerrada ou vencida, troca de Espaço e chave desligada no painel master', async () => {
+  const f = await company({ granted: { storefront: true, bannerEditor: true, consumerAccess: true, onlineLoyalty: true } });
+  const token = await publishPilot(f), start = now;
+  const shop = (action, data = {}, device = 'qa-device-celular-0002') => f.access.consumer({ data: { catalogToken: token, action, device, ...data }, rawRequest: { ip: '10.0.0.2', headers: {} } });
+  // Igual à Function onlinePointsCheckout: a liberação é lida ao vivo antes do serviço do Codex.
+  const checkout = async (sessionToken, action, data = {}) => {
+    if (!(await f.access.storeContext(token)).loyalty) throw Object.assign(Error('sem liberação'), { code: 'failed-precondition' });
+    return f.orders.loyalty.consumer({ data: { catalogToken: token, action, sessionToken, ...data } });
+  };
+  const link = await f.access.manage(f.req({ action: 'issueLink', clientId: f.clientId }));
+  const a = (await shop('activate', { token: link.path.split('#ativar=')[1], password: 'marina-2026' })).sessionToken;
+  const b = (await shop('login', { phone: '11987650000', password: 'marina-2026' }, 'qa-device-notebook-0002')).sessionToken;
+  const items = [{ catalogItemId: (await checkout(a, 'offers')).offers[0].catalogItemId, quantity: 1 }];
+  const pending = (await checkout(a, 'submit', { items, quoteVersion: (await checkout(a, 'preview', { items })).quoteVersion, operationId: randomUUID() })).order;
+  try {
+    // Sair de todos os aparelhos: as duas sessões caem dentro da transação do resgate.
+    await shop('logoutAll', { sessionToken: b });
+    for (const old of [a, b]) await assert.rejects(checkout(old, 'wallet'), { code: 'unauthenticated' });
+    const c = (await shop('login', { phone: '11987650000', password: 'marina-2026' })).sessionToken;
+    assert.equal((await checkout(c, 'wallet')).wallet.availablePoints, 200);
+    // Cliente passou para outro Espaço: nem a loja nem a confirmação do lojista aceitam o vínculo antigo.
+    await f.root.collection('clients').doc(f.clientId).update({ customerSpaceIds: ['qa-espaco-outro'] });
+    await assert.rejects(checkout(c, 'wallet'), { code: 'permission-denied' });
+    await assert.rejects(f.orders.loyalty.manage(f.req({ id: pending.id, revision: pending.revision, action: 'confirm' })));
+    await f.root.collection('clients').doc(f.clientId).update({ customerSpaceIds: [f.spaceId] });
+    assert.equal((await checkout(c, 'wallet')).wallet.availablePoints, 200);
+    // Painel master desliga os resgates: a loja para na hora e o lojista ainda cancela o que estava pendente.
+    const off = await db.runTransaction(tx => pilotGrants.setStorePilot({ db, tx, uid: 'qa-master', now: clock, data: { businessId: f.bid, workspaceGeneration: 0, expectedRevision: 1, features: { storefront: true, bannerEditor: true, consumerAccess: true, onlineLoyalty: false } } }));
+    await assert.rejects(checkout(c, 'wallet'), { code: 'failed-precondition' });
+    assert.equal((await f.orders.loyalty.manage(f.req({ id: pending.id, revision: pending.revision, action: 'cancel' }))).order.orderStatus, 'cancelado');
+    // Desligar o acesso de clientes fecha a entrada.
+    await db.runTransaction(tx => pilotGrants.setStorePilot({ db, tx, uid: 'qa-master', now: clock, data: { businessId: f.bid, workspaceGeneration: 0, expectedRevision: off.revision, features: { storefront: true } } }));
+    await assert.rejects(shop('login', { phone: '11987650000', password: 'marina-2026' }), { code: 'failed-precondition' });
+    // Sessão vencida (mais de 90 dias): recusada também no caminho do resgate.
+    now = start + 91 * 24 * 60 * 60 * 1000;
+    await assert.rejects(f.orders.loyalty.consumer({ data: { catalogToken: token, action: 'wallet', sessionToken: c } }), { code: 'unauthenticated' });
+  } finally { now = start; }
+});
+
 test('empresa sem liberação: loja e painel continuam como estão', async () => {
   const f = await company();
   assert.equal((await f.store.save(f.req({ spaceId: f.spaceId, action: 'layout_support' }))).storefrontLayoutVersion, 1);
