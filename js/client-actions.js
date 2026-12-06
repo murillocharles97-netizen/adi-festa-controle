@@ -14,6 +14,7 @@
     { id: "promise", group: "financial", label: "Promessa de pagamento", icon: "calendar-check" },
     { id: "history", group: "registration", label: "Histórico", description: "Compras, pagamentos e contatos", icon: "history" },
     { id: "edit", group: "registration", label: "Editar cliente", description: "Dados e informações do cliente", icon: "pencil" },
+    { id: "store-access", group: "registration", label: "Acesso à loja online", description: "Link para o cliente criar a senha", icon: "key-round" },
     { id: "delete", group: "danger", label: "Desativar cliente", description: "Preserva o cadastro, as dívidas e o histórico", icon: "archive", danger: true },
   ];
   const groupLabels = { main: "Principais", financial: "Financeiro", registration: "Cadastro", danger: "Perigo" };
@@ -21,13 +22,14 @@
   const inactive = client => client.ativo === false || client.active === false;
   // Etapa 4: only for the owner, and only for a customer still outside the per-Space account.
   const shown = (action, client) => (action.id !== "adjust" || window.CustomerBalanceAdjustment?.available?.() || window.FiadoSpaceRegularization?.available()) &&
-    (action.id !== "account-setup" || window.CustomerAccountSetup?.needed?.(client) === true);
+    (action.id !== "account-setup" || window.CustomerAccountSetup?.needed?.(client) === true) &&
+    (action.id !== "store-access" || (window.StoreCustomerAccessAdmin?.available?.() === true && !inactive(client)));
   const actionLabel = (action, client) => action.id === 'delete' && inactive(client) ? 'Reativar cliente' :
     action.id === 'adjust' && window.CustomerBalanceAdjustment?.available?.() ? 'Ajustar saldo' : action.label;
 
   function disabled(action, client) {
     return Boolean(
-      ({sale:'sales.create',contact:'customers.edit',receive:'customers.receiveDebt',adjust:'customers.adjustBalance','account-setup':'customers.adjustBalance',charge:'customers.edit',promise:'customers.edit',edit:'customers.edit',delete:'customers.archive'}[action.id] && window.TeamAccess && !window.TeamAccess.has({sale:'sales.create',contact:'customers.edit',receive:'customers.receiveDebt',adjust:'customers.adjustBalance','account-setup':'customers.adjustBalance',charge:'customers.edit',promise:'customers.edit',edit:'customers.edit',delete:'customers.archive'}[action.id])) ||
+      ({sale:'sales.create',contact:'customers.edit',receive:'customers.receiveDebt',adjust:'customers.adjustBalance','account-setup':'customers.adjustBalance',charge:'customers.edit',promise:'customers.edit',edit:'customers.edit','store-access':'customers.edit',delete:'customers.archive'}[action.id] && window.TeamAccess && !window.TeamAccess.has({sale:'sales.create',contact:'customers.edit',receive:'customers.receiveDebt',adjust:'customers.adjustBalance','account-setup':'customers.adjustBalance',charge:'customers.edit',promise:'customers.edit',edit:'customers.edit','store-access':'customers.edit',delete:'customers.archive'}[action.id])) ||
       (action.requiresDebt && Number(client?.saldo || 0) >= 0) ||
         (action.requiresPhone && digits(client?.telefone).length < 10),
     );
@@ -100,7 +102,7 @@
   }
 
   async function run(action, clientId) {
-    const permission={sale:'sales.create',contact:'customers.edit',receive:'customers.receiveDebt',adjust:'customers.adjustBalance','account-setup':'customers.adjustBalance',charge:'customers.edit',promise:'customers.edit',edit:'customers.edit',delete:'customers.archive'}[action];
+    const permission={sale:'sales.create',contact:'customers.edit',receive:'customers.receiveDebt',adjust:'customers.adjustBalance','account-setup':'customers.adjustBalance',charge:'customers.edit',promise:'customers.edit',edit:'customers.edit','store-access':'customers.edit',delete:'customers.archive'}[action];
     if(permission&&window.TeamAccess&&!window.TeamAccess.has(permission))return Utils.toast(window.TeamAccess.failure?.(permission)?.message||window.VeconiPermissionPolicy.MESSAGE,true);
     const page = window.ClientesPage;
     const client = Clientes.scopedScreen?.() ? Clientes.viewClient(clientId) : Clientes.obter(clientId);
@@ -126,6 +128,7 @@
     }
     if (action === "promise") return page?.promise?.(clientId);
     if (action === "edit") return page?.clientForm?.(clientId);
+    if (action === "store-access") return window.StoreCustomerAccessAdmin?.open?.(clientId);
     if (action === "delete") return confirmStatus(client);
   }
 

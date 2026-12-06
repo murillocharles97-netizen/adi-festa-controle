@@ -69,12 +69,13 @@
     }
   }
   async function checkLayoutSupport(data,ticket,c){
-    if(!data.owner||data.layoutChecked||data.storefrontLayoutVersion===1)return;
+    if(!data.owner||data.layoutChecked||data.storefrontLayoutVersion>=1||v2Layout())return;
     data.layoutChecked=true;data.layoutChecking=true;
     try{
       const result=await call('saveOnlineStore',{...c,action:'layout_support'});
-      if(ticket!==state.sequence || data!==state.data || result.storefrontLayoutVersion!==1)return;
-      data.storefrontLayoutVersion=1;
+      const version=result.storefrontLayoutVersion;
+      if(ticket!==state.sequence || data!==state.data || (version!==1&&version!==2))return;
+      data.storefrontLayoutVersion=version;
     }catch(e){if(codeOf(e)!=='invalid-argument')data.layoutChecked=false;}
     finally{
       data.layoutChecking=false;
@@ -288,7 +289,7 @@
   /* ---------- Painel ---------- */
   function homeView(){
     const r=readiness(),diff=pendingPublish()?diffList():[];
-    return `<div class="lo-home">${stepsCard(r)}${pendingPublish()&&status()==='published'?`<section class="lo-panel lo-pending" aria-labelledby="lo-pending-title"><div><h2 id="lo-pending-title">Alterações ainda não publicadas</h2><p>${diff.length?`O cliente ainda vê a versão anterior de: ${esc(diff.join(', '))}.`:'O cliente ainda vê a versão anterior da loja.'}</p></div><button type="button" class="lo-btn lo-btn-primary" data-act="ask-publish" ${state.busy||!owner()?'disabled':''}>${icon('upload-cloud')}<span>Publicar alterações</span></button></section>`:''}${factsCard()}${moreCard()}</div>`;
+    return `<div class="lo-home"><div data-store-access-requests hidden></div>${stepsCard(r)}${pendingPublish()&&status()==='published'?`<section class="lo-panel lo-pending" aria-labelledby="lo-pending-title"><div><h2 id="lo-pending-title">Alterações ainda não publicadas</h2><p>${diff.length?`O cliente ainda vê a versão anterior de: ${esc(diff.join(', '))}.`:'O cliente ainda vê a versão anterior da loja.'}</p></div><button type="button" class="lo-btn lo-btn-primary" data-act="ask-publish" ${state.busy||!owner()?'disabled':''}>${icon('upload-cloud')}<span>Publicar alterações</span></button></section>`:''}${factsCard()}${moreCard()}</div>`;
   }
   function stepsCard(r){
     const d=state.draft.settings,st=status(),n=state.sel.size;
@@ -501,15 +502,54 @@
     return `<div class="lo-field"><label for="${id}">${label}${required?'':' <span class="lo-optional">(opcional)</span>'}</label>${multiline?`<textarea ${attrs} rows="3">${esc(value)}</textarea>`:`<input type="${type}" ${attrs} value="${esc(value)}">`}${max>=120&&multiline?`<small class="lo-counter" data-counter="${key}">${String(value||'').length}/${max}</small>`:''}${hint?`<small id="${id}-hint">${hint}</small>`:''}<small class="lo-error" id="${id}-error" role="alert">${esc(err)}</small></div>`;
   }
   let layoutSession = null;
+  // Editor de banners universais (layout V2): só para empresas liberadas no painel master. As demais seguem com o editor atual.
+  const v2Layout = () => state.data?.pilot?.bannerEditor===true && !!window.StoreBannerEditor && !!window.StoreBanners;
   function currentLayout() {
-    const key = JSON.stringify([state.key, state.spaceId,scope().workspaceGeneration]);
-    if (layoutSession?.key !== key) {layoutSession = {key, index:0, value:K.storefrontLayout({
-      ...state.draft.settings, acceptingOrders:store()?.checkoutEnabled, banners:store()?.presentation?.banners,
-      storefrontLayout:state.draft.presentation.storefrontLayout?JSON.parse(JSON.stringify(state.draft.presentation.storefrontLayout)):null
-    })};if(!layoutSession.value.slides.length)layoutSession.index=-1;}
+    const key = JSON.stringify([state.key, state.spaceId,scope().workspaceGeneration,v2Layout()]);
+    if (layoutSession?.key !== key) {
+      const saved=state.draft.presentation.storefrontLayout?JSON.parse(JSON.stringify(state.draft.presentation.storefrontLayout)):null;
+      const v1=K.storefrontLayout({...state.draft.settings, acceptingOrders:store()?.checkoutEnabled, banners:store()?.presentation?.banners, storefrontLayout:saved?.version===2?null:saved});
+      if(v2Layout()){
+        // Os banners que a loja já tem viram banners universais, sem perder a arte própria nem o destino.
+        const pick=()=>state.draft.productIds.map(id=>index?.byId.get(id)).find(p=>p?.image)?.id||null;
+        layoutSession={key,index:0,value:saved?.version===2?window.StoreBanners.layout(saved):window.StoreBanners.fromV1(v1,{pickProduct:pick})};
+      } else {layoutSession = {key, index:0, value:v1};if(!layoutSession.value.slides.length)layoutSession.index=-1;}
+    }
     return layoutSession;
   }
+  let bannerEditor=null,bannerCtxCache=null;
+  function bannerCtx(){
+    if(bannerCtxCache?.draft===state.draft&&Date.now()-bannerCtxCache.at<1500)return bannerCtxCache.value;
+    const d=state.draft,preview=previewCatalog();let cats=[];try{cats=M.publicPresentation(d.presentation).categories;}catch{}
+    const items=preview.items.filter(i=>i.active!==false),names=new Map(cats.map(c=>[c.internalName,c.publicName||c.internalName]));
+    const variantMin=i=>{const prices=(i.variants||[]).filter(v=>v.active!==false).map(v=>Number(v.salePrice||0)).filter(n=>n>0);return prices.length?Math.min(...prices):0;};
+    const stock=i=>{const p=index?.byId.get(i.productId);return p&&p.avail!==null&&!p.allowNegative?p.avail:null;};
+    const value={storeName:d.settings.publicName||spaceName(),accent:K.theme({primaryColor:d.settings.primaryColor,secondaryColor:d.settings.secondaryColor}).accent,
+      loyalty:state.data?.pilot?.onlineLoyalty===true,money:v=>K.money(v),points:n=>`${Number(n||0).toLocaleString('pt-BR')} pts`,
+      products:items.map(i=>({id:i.productId,name:i.productName||'Produto',price:Number(i.salePrice||variantMin(i)||0),compare:Number(i.originalPrice)>Number(i.salePrice)?Number(i.originalPrice):0,
+        pts:Number.isSafeInteger(i.onlineLoyaltyOffer?.unitPoints)?i.onlineLoyaltyOffer.unitPoints:0,stock:stock(i),imageUrl:i.productImage||''})),
+      categories:[...new Set(items.map(i=>i.category||'Outros'))],categoryName:k=>names.get(k)||k};
+    bannerCtxCache={draft:state.draft,at:Date.now(),value};
+    return value;
+  }
+  async function uploadBannerImage(file){
+    const ticket=state.sequence,spaceId=state.spaceId;
+    const processed=await ProductImages.processImage(file);
+    if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
+    const asset=await CatalogImageStorage.upload('store',{spaceId,slot:'banner'},processed);
+    if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
+    return asset.imageUrl;
+  }
+  function mountBannerEditor(){
+    const el=document.querySelector('#store-v2 [data-bev]');if(!el||!v2Layout())return;
+    const session=currentLayout();
+    if(bannerEditor?.session!==session)bannerEditor={session,ui:window.StoreBannerEditor.create({layout:()=>session.value,ctx:bannerCtx,upload:uploadBannerImage,
+      changed:()=>changedLayout(),save:async()=>{if(state.saveState==='error')state.saveState='pending';await flush();},
+      readOnly:()=>!owner()||state.busy,toast:(message,error)=>toast(message,error)})};
+    bannerEditor.ui.mount(el);
+  }
   function layoutEditor() {
+    if(v2Layout())return '<section class="lo-panel lo-banners lo-banners-v2" aria-label="Layout e banners"><div data-bev></div></section>';
     const session = currentLayout(), layout = session.value, secondary = session.index === -1;
     const slide = secondary ? layout.secondary : layout.slides[session.index];
     const field = (key,label,max) => `<label>${label}<input data-slide-field="${key}" maxlength="${max}" value="${esc(slide[key])}"></label>`;
@@ -529,7 +569,7 @@
     ${secondary?'':`<button type="button" class="lo-btn lo-btn-quiet" data-slide-action="up" ${session.index===0?'disabled':''}>Mover antes</button><button type="button" class="lo-btn lo-btn-quiet" data-slide-action="down" ${session.index===layout.slides.length-1?'disabled':''}>Mover depois</button><button type="button" class="lo-btn lo-btn-quiet" data-slide-action="remove" ${layout.slides.length===1?'disabled':''}>Remover slide</button>`}</div><h3>Busca e destaques</h3><label class="lo-banner-check"><input type="checkbox" data-layout-home="search" ${home.search!==false?'checked':''}> Exibir campo de busca na home</label><label>Texto do campo de busca<input maxlength="80" data-layout-home="placeholder" value="${esc(home.placeholder||'')}" placeholder="Buscar produtos"></label><label>Título dos destaques<input maxlength="80" data-layout-home="featuredTitle" value="${esc(home.featuredTitle||'')}" placeholder="Destaques"></label>
     <label class="lo-banner-check"><input type="checkbox" data-slide-featured ${layout.featured?'checked':''}> Exibir seção de destaques</label><div class="lo-actions"><button type="button" class="lo-btn lo-btn-quiet" data-act="fullpreview">Pré-visualizar loja</button>${supportsLayout()?'<button type="button" class="lo-btn lo-btn-primary" data-slide-action="save">Salvar rascunho</button>':''}</div></fieldset></section>`;
   }
-  const supportsLayout = () => state.data?.storefrontLayoutVersion === 1;
+  const supportsLayout = () => state.data?.storefrontLayoutVersion >= 1 || (v2Layout() && owner());
   function changedLayout() {
     if(supportsLayout())queue({t:'storefrontLayout',value:structuredClone(currentLayout().value)});
     schedulePreview();
@@ -541,7 +581,7 @@
   }
   async function editLayout(event) {
     const el=event.target.closest('button,input,select');
-    if(!el?.closest('.lo-banners') || !owner() || state.busy || state.data.layoutChecking) return;
+    if(!el?.closest('.lo-banners') || el.closest('.lo-banners-v2') || !owner() || state.busy || state.data.layoutChecking) return;
     if(event.type==='input' && !el.matches('input[type=text],input:not([type])'))return;
     if(event.type==='change' && el.matches('input[type=text],input:not([type])'))return;
     const session=currentLayout(), layout=session.value, slides=layout.slides, index=session.index;
@@ -705,6 +745,7 @@
       return item;});
     let categories=[];try{categories=M.publicPresentation(d.presentation).categories;}catch{}
     return {preview:true,previewTheme:document.documentElement.dataset.theme,schemaVersion:6,catalogType:'space_store',businessId:business(),spaceId:state.spaceId,...s,publicName:s.publicName||spaceName(),publicSettings:s,items,categories,banners:[],storefrontLayout:currentLayout().value,previewSlide:currentLayout().index,
+      ...(state.data.pilot?.storefront?{storefrontPilot:{visual:2,consumerAccess:state.data.pilot.consumerAccess===true,onlineLoyalty:state.data.pilot.onlineLoyalty===true}}:{}),
       serviceModes:[...(s.pickupEnabled?[{id:'pickup',type:'pickup',label:'Retirada',active:true}]:[]),...(s.deliveryEnabled?[{id:'delivery',type:'delivery',label:'Entrega',active:true}]:[])],
       acceptingOrders:state.data.orderReception?.enabled===true,active:true,catalogVisible:true};
   }
@@ -720,6 +761,8 @@
   }
   function schedulePreview(){clearTimeout(previewTimer);previewTimer=setTimeout(sendPreview,140);}
   function mountPreviews(){
+    mountBannerEditor();
+    window.StoreCustomerAccessAdmin?.mountRequests?.(document.querySelector('#store-v2 [data-store-access-requests]'));
     document.querySelectorAll('#store-v2 .lo-preview-frame').forEach(frame=>{if(!frame.dataset.bound){frame.dataset.bound='1';frame.addEventListener('load',sendPreview);}});
     document.querySelectorAll('#store-v2 [data-stage]').forEach(stage=>{
       const fit=()=>{const w=stage.clientWidth,base=stage.classList.contains('is-desktop')?1280:390;stage.style.setProperty('--scale',String(Math.min(1,w/base)));if(w)schedulePreview();};

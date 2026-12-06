@@ -491,3 +491,29 @@ html[data-theme="dark"] .lo-toast.is-error { color: #2a0608; }
   .lo-points-line .lo-points-item, .lo-points-review li strong { grid-column: 1 / -1; }
   .lo-points-footer-actions > * { flex: 1 1 auto; }
 }
+
+/* Acesso do cliente à loja online (empresas liberadas no painel master). */
+.sca-sheet{width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto}
+.sca-sheet .modal-head small{display:block;color:var(--muted,#7d8797);font-size:.85rem}
+.sca-sheet .modal-body{display:grid;gap:14px}
+.sca-muted{margin:0;color:var(--muted,#6b7585);font-size:.9rem;line-height:1.45}
+.sca-status{display:grid;gap:0;margin:0;border:1px solid var(--line,#e7eaf0);border-radius:12px;overflow:hidden}
+.sca-status div{display:grid;grid-template-columns:132px minmax(0,1fr);gap:10px;padding:10px 12px;border-top:1px solid var(--line,#e7eaf0)}
+.sca-status div:first-child{border-top:0}
+.sca-status dt{color:var(--muted,#6b7585);font-size:.85rem}
+.sca-status dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.sca-error{margin:0;color:#b42318;font-weight:600}
+.sca-link{display:grid;gap:10px;padding:14px;border-radius:12px;background:#f2faf8;border:1px solid #cfeee6}
+.sca-link h4{margin:0;font-size:1rem}
+.sca-url input{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--line,#dfe5eb);border-radius:10px;background:#fff;font-size:.9rem}
+.sca-actions{display:flex;flex-wrap:wrap;gap:8px}
+.sca-actions .btn{flex:1 1 180px;justify-content:center;text-decoration:none}
+.sca-foot{display:flex;flex-wrap:wrap;gap:8px}
+.sca-foot .btn{flex:1 1 160px;white-space:normal}
+.sca-danger{color:#b42318}
+.sca-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.sca-requests ul{display:grid;gap:0;margin:0;padding:0;list-style:none}
+.sca-requests li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line,#e7eaf0)}
+.sca-requests li>span{display:grid;gap:2px;min-width:0}
+.sca-requests small{color:var(--muted,#6b7585)}
+@media(max-width:560px){.sca-status div{grid-template-columns:1fr;gap:2px}}

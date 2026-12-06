@@ -1,0 +1,131 @@
+/* VECONI Loja Online — visual Vitrine (piloto).
+   Só vale para lojas liberadas no painel master: a loja marca .sf[data-store-visual="vitrine"].
+   Banners: css/storefront-banners.css. As lojas atuais continuam com css/catalogo.css. */
+.sf[data-store-visual="vitrine"] {
+  --sf-page: #ffffff; --sf-surface: #ffffff; --sf-ink: #1b1d22; --sf-text: #2c3036; --sf-text-2: #5d636c;
+  --sf-line: #e5e7eb; --sf-line-strong: #d4d7dc; --sf-radius: 14px;
+  --vt-well: #f2f3f5; --vt-ink-2: #4a4f57; --vt-pts: #855600; --vt-pts-bg: #fff1cc; --vt-pts-soft: #fffaee; --vt-pts-line: #f0d48f;
+  --vt-ok: #17663f; --vt-bad: #b42318;
+  color-scheme: light; min-height: 100vh; background: var(--sf-page); color: var(--sf-text);
+}
+.sf[data-store-visual="vitrine"] .vt-wrap { width: min(1240px, 100%); margin: 0 auto; padding: 0 16px; }
+
+/* ---------- Cabeçalho ---------- */
+.sf[data-store-visual="vitrine"] .vt-top { position: sticky; top: 0; z-index: 20; background: rgba(255, 255, 255, .94); backdrop-filter: saturate(1.6) blur(14px); -webkit-backdrop-filter: saturate(1.6) blur(14px); border-bottom: 1px solid var(--sf-line); }
+.sf[data-store-visual="vitrine"] .vt-row { display: flex; align-items: center; gap: 6px; height: 56px; }
+.sf[data-store-visual="vitrine"] .vt-brand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.sf[data-store-visual="vitrine"] .vt-logo { display: grid; place-items: center; flex: none; width: 32px; height: 32px; overflow: hidden; border-radius: 9px; background: var(--sf-accent); color: var(--sf-on-accent); font-size: 13px; font-weight: 750; }
+.sf[data-store-visual="vitrine"] .vt-logo img { width: 100%; height: 100%; object-fit: cover; background: #fff; }
+.sf[data-store-visual="vitrine"] .vt-name { overflow: hidden; color: var(--sf-ink); font-size: 17px; font-weight: 700; letter-spacing: -.01em; text-overflow: ellipsis; white-space: nowrap; }
+.sf[data-store-visual="vitrine"] .vt-search { display: none; align-items: center; gap: 8px; min-width: 0; height: 40px; padding: 0 12px; border-radius: 10px; background: var(--vt-well); color: var(--sf-text-2); }
+.sf[data-store-visual="vitrine"] .vt-search svg { flex: none; width: 18px; height: 18px; }
+.sf[data-store-visual="vitrine"] .vt-search input { flex: 1; min-width: 0; height: 38px; border: 0; background: none; color: var(--sf-ink); font-size: 16px; outline: none; }
+.sf[data-store-visual="vitrine"] .vt-search:focus-within { box-shadow: 0 0 0 2px var(--sf-ink); }
+.sf[data-store-visual="vitrine"] .vt-top.is-search .vt-brand { display: none; }
+.sf[data-store-visual="vitrine"] .vt-top.is-search .vt-search { display: flex; flex: 1; }
+.sf[data-store-visual="vitrine"] .vt-icon { position: relative; display: grid; place-items: center; flex: none; width: 42px; height: 42px; border: 0; border-radius: 10px; background: none; color: var(--sf-ink); }
+.sf[data-store-visual="vitrine"] .vt-icon svg { width: 22px; height: 22px; stroke-width: 1.8; }
+.sf[data-store-visual="vitrine"] .vt-icon:hover { background: var(--vt-well); }
+.sf[data-store-visual="vitrine"] .vt-icon .sf-cart-n { top: 3px; right: 1px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; line-height: 18px; box-shadow: none; }
+.sf[data-store-visual="vitrine"] .vt-pts { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 32px; padding: 0 11px 0 9px; border: 0; border-radius: 999px; background: var(--vt-pts-bg); color: var(--vt-pts); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sf[data-store-visual="vitrine"] .vt-pts svg { width: 15px; height: 15px; }
+.sf[data-store-visual="vitrine"] .vt-login { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 42px; padding: 0 9px; border: 0; border-radius: 10px; background: none; color: var(--sf-ink); font-size: 14px; font-weight: 650; }
+.sf[data-store-visual="vitrine"] .vt-login svg { width: 22px; height: 22px; stroke-width: 1.8; }
+.sf[data-store-visual="vitrine"] .vt-login span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sf[data-store-visual="vitrine"] .vt-login:hover { background: var(--vt-well); }
+.sf[data-store-visual="vitrine"] .vt-cats { display: flex; gap: 22px; width: auto; height: 44px; margin: 0; padding: 0; overflow-x: auto; scrollbar-width: none; }
+.sf[data-store-visual="vitrine"] .vt-cats button { display: flex; align-items: center; min-height: 0; height: 44px; margin-bottom: -1px; padding: 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--vt-ink-2); font-size: 14px; font-weight: 500; }
+.sf[data-store-visual="vitrine"] .vt-cats button[aria-pressed="true"] { border-color: var(--sf-ink); background: none; color: var(--sf-ink); font-weight: 650; }
+/* O carrossel já tem a margem lateral do celular: o invólucro não soma outra. */
+.sf[data-store-visual="vitrine"] .vt-banners { padding: 2px 0 0; }
+.sf[data-store-visual="vitrine"] .vt-banners[hidden] { display: none; }
+
+/* Barra das telas internas (sacola, conta, pedidos) no mesmo tom claro. */
+.sf[data-store-visual="vitrine"] .sf-top { background: rgba(255, 255, 255, .96); color: var(--sf-ink); border-bottom: 1px solid var(--sf-line); }
+.sf[data-store-visual="vitrine"] .sf-top-copy small { color: var(--sf-text-2); }
+.sf[data-store-visual="vitrine"] .sf-top-copy b { color: var(--sf-ink); }
+.sf[data-store-visual="vitrine"] .sf-top .sf-icon-btn { background: var(--vt-well); color: var(--sf-ink); }
+
+/* ---------- Produtos ---------- */
+.sf[data-store-visual="vitrine"] .sf-layout { width: min(1240px, 100%); padding-top: 6px; }
+.sf[data-store-visual="vitrine"] .sf-section-head h2 { font-size: 18px; font-weight: 700; }
+.sf[data-store-visual="vitrine"] .sf-grid { gap: 22px 12px; }
+.sf[data-store-visual="vitrine"] .sf-card { border: 0; border-radius: 0; background: none; overflow: visible; }
+.sf[data-store-visual="vitrine"] .sf-card-img { border-radius: 14px; background: var(--vt-well); }
+.sf[data-store-visual="vitrine"] .sf-card-body { gap: 3px; min-height: 0; padding: 9px 2px 0; }
+.sf[data-store-visual="vitrine"] .sf-card-name { min-height: 2.6em; font-size: 14px; font-weight: 500; }
+.sf[data-store-visual="vitrine"] .sf-card-price { color: var(--sf-ink); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* O "+" fica sobre a foto: a margem em % usa a largura do card, então acompanha a foto quadrada (ou 4:3 nos destaques). */
+.sf[data-store-visual="vitrine"] .sf-add { top: 0; right: 8px; bottom: auto; width: 36px; height: 36px; margin-top: calc(100% - 44px); background: #fff; color: var(--sf-ink); box-shadow: 0 1px 2px rgba(16, 24, 40, .08), 0 4px 12px rgba(16, 24, 40, .12); }
+.sf[data-store-visual="vitrine"] .sf-card-wide .sf-add { margin-top: calc(75% - 44px); }
+.sf[data-store-visual="vitrine"] .sf-add svg { width: 18px; height: 18px; stroke-width: 2.2; }
+.sf[data-store-visual="vitrine"] .sf-add.has-qty { background: var(--sf-ink); color: #fff; }
+.sf[data-store-visual="vitrine"] .vt-card-pts { display: inline-flex; align-items: center; gap: 4px; color: var(--vt-pts); font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.sf[data-store-visual="vitrine"] .vt-card-pts em { color: var(--sf-text-2); font-style: normal; font-weight: 450; }
+.sf[data-store-visual="vitrine"] .vt-card-pts svg { width: 14px; height: 14px; }
+.sf[data-store-visual="vitrine"] .sf-cartbar { border-radius: 15px; background: var(--sf-ink); color: #fff; }
+.sf[data-store-visual="vitrine"] .sf-cartbar-n { background: rgba(255, 255, 255, .16); }
+
+/* ---------- Entrar e Minha conta ---------- */
+.sf[data-store-visual="vitrine"] .vt-auth, .sf[data-store-visual="vitrine"] .vt-account { width: min(520px, 100%); }
+.sf[data-store-visual="vitrine"] .vt-auth h1 { color: var(--sf-ink); font-size: 26px; font-weight: 750; letter-spacing: -.02em; }
+.sf[data-store-visual="vitrine"] .vt-form { display: grid; gap: 14px; }
+.sf[data-store-visual="vitrine"] .vt-pass { position: relative; display: block; }
+.sf[data-store-visual="vitrine"] .vt-pass input { padding-right: 52px; }
+.sf[data-store-visual="vitrine"] .vt-eye { position: absolute; top: 50%; right: 4px; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 10px; background: none; color: var(--sf-text-2); transform: translateY(-50%); }
+.sf[data-store-visual="vitrine"] .vt-hint { color: var(--sf-text-2); font-size: 13.5px; }
+.sf[data-store-visual="vitrine"] .vt-error { color: var(--vt-bad); font-size: 14px; font-weight: 600; }
+.sf[data-store-visual="vitrine"] .vt-note { padding: 12px 14px; border-radius: 12px; background: var(--vt-well); color: var(--sf-ink); font-size: 14px; }
+.sf[data-store-visual="vitrine"] .vt-hello { color: var(--sf-ink); font-size: 22px; font-weight: 750; letter-spacing: -.015em; }
+.sf[data-store-visual="vitrine"] .vt-h2 { color: var(--sf-ink); font-size: 16px; font-weight: 700; }
+.sf[data-store-visual="vitrine"] .vt-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--vt-well); }
+.sf[data-store-visual="vitrine"] .vt-tabs button { flex: 1; height: 40px; border: 0; border-radius: 9px; background: none; color: var(--vt-ink-2); font-size: 14px; font-weight: 600; }
+.sf[data-store-visual="vitrine"] .vt-tabs button[aria-selected="true"] { background: #fff; color: var(--sf-ink); box-shadow: 0 1px 3px rgba(16, 24, 40, .12); }
+.sf[data-store-visual="vitrine"] .vt-balance { display: grid; justify-items: start; gap: 4px; padding: 18px; border: 1px solid var(--vt-pts-line); border-radius: 16px; background: var(--vt-pts-soft); }
+.sf[data-store-visual="vitrine"] .vt-balance small { color: var(--sf-text-2); font-size: 13px; }
+.sf[data-store-visual="vitrine"] .vt-balance strong { color: var(--vt-pts); font-size: 30px; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.sf[data-store-visual="vitrine"] .vt-balance span { color: var(--sf-text-2); font-size: 13.5px; }
+.sf[data-store-visual="vitrine"] .vt-balance .sf-btn { min-height: 42px; margin-top: 8px; font-size: 14.5px; }
+.sf[data-store-visual="vitrine"] .vt-list, .sf[data-store-visual="vitrine"] .vt-orders { display: grid; margin: 0; padding: 0; list-style: none; }
+.sf[data-store-visual="vitrine"] .vt-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--sf-line); }
+.sf[data-store-visual="vitrine"] .vt-list li > span { display: grid; }
+.sf[data-store-visual="vitrine"] .vt-list b { color: var(--sf-ink); font-weight: 600; }
+.sf[data-store-visual="vitrine"] .vt-list small { color: var(--sf-text-2); font-size: 13px; }
+.sf[data-store-visual="vitrine"] .vt-list .pos { color: var(--vt-ok); font-variant-numeric: tabular-nums; }
+.sf[data-store-visual="vitrine"] .vt-list .neg { color: var(--sf-ink); font-variant-numeric: tabular-nums; }
+.sf[data-store-visual="vitrine"] .vt-orders { gap: 10px; }
+.sf[data-store-visual="vitrine"] .vt-order { display: grid; gap: 6px; padding: 14px; border: 1px solid var(--sf-line); border-radius: 14px; }
+.sf[data-store-visual="vitrine"] .vt-order > div { display: flex; justify-content: space-between; gap: 12px; color: var(--sf-ink); }
+.sf[data-store-visual="vitrine"] .vt-order small { color: var(--sf-text-2); font-size: 13px; }
+.sf[data-store-visual="vitrine"] .vt-order p { color: var(--sf-text); font-size: 14px; }
+.sf[data-store-visual="vitrine"] .vt-order .vt-state { color: var(--sf-text-2); font-weight: 600; }
+.sf[data-store-visual="vitrine"] .vt-order.is-wait .vt-state { color: var(--vt-pts); }
+.sf[data-store-visual="vitrine"] .vt-order.is-ok .vt-state { color: var(--vt-ok); }
+.sf[data-store-visual="vitrine"] .vt-order .sf-link { justify-self: start; }
+
+/* ---------- Pagar com pontos (sacola) ---------- */
+.sf[data-store-visual="vitrine"] .vt-redeem { border-color: var(--vt-pts-line); background: var(--vt-pts-soft); }
+.sf[data-store-visual="vitrine"] .vt-sum { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; color: var(--sf-ink); }
+.sf[data-store-visual="vitrine"] .vt-sum b { color: var(--vt-pts); font-size: 20px; font-variant-numeric: tabular-nums; }
+.sf[data-store-visual="vitrine"] .vt-btn-pts { border: 0; background: var(--vt-pts); color: #fff; }
+.sf[data-store-visual="vitrine"] .vt-btn-pts svg { width: 18px; height: 18px; }
+.sf[data-store-visual="vitrine"] .vt-btn-pts:disabled { opacity: .5; }
+
+@media (min-width: 720px) {
+  .sf[data-store-visual="vitrine"] .vt-wrap { padding: 0 24px; }
+  .sf[data-store-visual="vitrine"] .vt-row { gap: 10px; height: 68px; }
+  .sf[data-store-visual="vitrine"] .vt-brand { flex: 0 1 auto; }
+  .sf[data-store-visual="vitrine"] .vt-search { display: flex; flex: 1; max-width: 440px; margin: 0 auto; }
+  .sf[data-store-visual="vitrine"] .vt-top.is-search .vt-brand { display: flex; }
+  .sf[data-store-visual="vitrine"] .vt-m { display: none; }
+  .sf[data-store-visual="vitrine"] .vt-login span { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+  .sf[data-store-visual="vitrine"] .vt-banners { padding: 8px 0 0; }
+  .sf[data-store-visual="vitrine"] .vt-banners .sb-rail { padding-left: 24px; padding-right: 24px; scroll-padding: 0 24px; }
+  .sf[data-store-visual="vitrine"] .sf-layout { padding-left: 24px; padding-right: 24px; }
+}
+@media (min-width: 1024px) {
+  .sf[data-store-visual="vitrine"] .vt-wrap, .sf[data-store-visual="vitrine"] .vt-banners { padding: 0 32px; }
+  .sf[data-store-visual="vitrine"] .vt-banners .sb-rail { padding: 20px 0 0; scroll-padding: 0; }
+  .sf[data-store-visual="vitrine"] .sf-layout { padding-left: 32px; padding-right: 32px; }
+  .sf[data-store-visual="vitrine"] .sf-aside { top: 132px; }
+}

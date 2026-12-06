@@ -1,0 +1,329 @@
+// VECONI Loja Online — novidades do piloto: visual Vitrine, banners universais, acesso do cliente
+// (telefone + senha) e troca de pontos. Só carrega quando a publicação traz storefrontPilot, ou seja,
+// em empresas liberadas no painel master. A compra em reais continua no fluxo atual da loja.
+const B = window.StoreBanners;
+const svg = path => `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
+const ICON = {
+  coin: svg('<circle cx="12" cy="12" r="8.5"/><path d="M14.6 9.4c-.5-.7-1.4-1.1-2.6-1.1-1.5 0-2.5.8-2.5 1.9 0 2.6 5.2 1.3 5.2 3.9 0 1.1-1.1 1.9-2.7 1.9-1.3 0-2.3-.5-2.8-1.3M12 6.8v1.5M12 15.9v1.4"/>'),
+  user: svg('<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>'),
+  eye: svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>')
+};
+const pts = n => `${Number(n || 0).toLocaleString('pt-BR')} pts`;
+const when = iso => { const d = new Date(iso); if (Number.isNaN(+d)) return ''; return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }).replace('.', ''); };
+const hour = iso => { const d = new Date(iso); return Number.isNaN(+d) ? '' : d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); };
+const store = {
+  get(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } },
+  set(key, value) { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(value)); } catch { /* navegação privada */ } }
+};
+function deviceId() {
+  let id = store.get('veconi:storeDevice');
+  if (!/^[a-f0-9]{32}$/.test(id || '')) { id = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''); store.set('veconi:storeDevice', id); }
+  return id;
+}
+const codeOf = error => String(error?.code || '').replace(/^functions\//, '');
+const SAFE = new Set(['unauthenticated', 'failed-precondition', 'resource-exhausted', 'invalid-argument', 'already-exists', 'permission-denied', 'not-found', 'aborted']);
+const messageOf = (error, fallback) => SAFE.has(codeOf(error)) && error?.message ? String(error.message).slice(0, 240) : (navigator.onLine === false ? 'Sem conexão. Tente de novo quando a internet voltar.' : fallback);
+const offerPoints = row => { const p = row?.onlineLoyaltyOffer?.unitPoints; return Number.isSafeInteger(p) && p > 0 ? p : 0; };
+export const itemPoints = item => {
+  if (item?.productType !== 'variable') return offerPoints(item);
+  const list = (item.variants || []).filter(v => v.active !== false).map(offerPoints).filter(Boolean);
+  return list.length ? Math.min(...list) : 0;
+};
+const STATUS = order => {
+  if (order.orderStatus === 'entregue') return ['ok', 'Resgate confirmado.'];
+  if (order.orderStatus === 'cancelado') return order.refundStatus === 'completed' ? ['muted', 'Resgate estornado. Os pontos voltaram para o seu saldo.'] : ['muted', 'Solicitação cancelada.'];
+  if (order.orderStatus === 'expirado') return ['muted', 'Solicitação encerrada.'];
+  if (order.stockHoldState === 'review_required') return ['wait', 'A loja precisa conferir este pedido.'];
+  if (order.stockHoldState === 'held') return ['wait', `Aguardando a loja. Produtos separados até ${hour(order.reservationExpiresAt)}. Os pontos só saem quando a loja confirmar.`];
+  return ['wait', 'Aguardando a loja. O prazo da reserva terminou, mas a loja ainda pode confirmar se houver estoque e pontos.'];
+};
+const MOVES = { earned: 'Pontos da compra', redeemed: 'Resgate', expired: 'Pontos vencidos', redemption_reversed: 'Estorno de resgate', adjusted: 'Ajuste da loja' };
+
+export function createPilot(api) {
+  const { esc, I, preview } = api;
+  const cat = () => api.catalog();
+  const flags = () => cat()?.storefrontPilot || {};
+  const access = () => flags().consumerAccess === true;
+  const loyalty = () => flags().onlineLoyalty === true;
+  const key = () => `veconi:storeSession:${cat()?.businessId || ''}`;
+  const attemptKey = () => `veconi:pointsAttempt:${api.visitToken}`;
+  const s = { session: null, customer: null, wallet: null, walletAt: 0, auth: 'login', activation: '', busy: false, error: '', notice: '',
+    tab: 'pontos', statement: null, history: null, quote: null, searchOpen: false, timers: [] };
+
+  const call = async (name, data) => (await api.callable(name, { catalogToken: api.visitToken, ...data })).data;
+  const accessCall = (action, data = {}) => call('storeCustomerAccess', { action, device: deviceId(), ...data });
+  const pointsCall = (action, data = {}) => call('onlinePointsCheckout', { action, sessionToken: s.session?.token, ...data });
+  function keep(result) { s.session = { token: result.sessionToken || s.session?.token, expiresAt: result.expiresAt }; s.customer = result.customer || s.customer; store.set(key(), s.session); }
+  function forget() { s.session = null; s.customer = null; s.wallet = null; s.statement = null; s.history = null; s.quote = null; store.set(key(), null); }
+  const expired = error => codeOf(error) === 'unauthenticated' && s.session;
+  async function guarded(work, fallback) {
+    s.busy = true; s.error = ''; api.render();
+    try { return await work(); } catch (error) {
+      if (expired(error)) { forget(); s.auth = 'login'; s.notice = 'Sua sessão terminou. Entre de novo.'; api.go('login'); }
+      else s.error = messageOf(error, fallback);
+      return null;
+    } finally { s.busy = false; api.render(); }
+  }
+  async function refreshWallet(force = false) {
+    if (!loyalty() || !s.customer || preview || (!force && Date.now() - s.walletAt < 60000)) return;
+    s.walletAt = Date.now();
+    try { s.wallet = (await pointsCall('wallet')).wallet; api.render(); } catch (error) { if (expired(error)) { forget(); api.render(); } }
+  }
+
+  async function init() {
+    if (preview || !access()) return;
+    const match = location.hash.match(/(?:^#|&)ativar=([A-Za-z0-9_-]{40,64})/);
+    if (match) {
+      // O código sai da barra de endereço antes de qualquer outra coisa: não fica no histórico nem é compartilhado sem querer.
+      s.activation = match[1]; s.auth = 'activate';
+      try { history.replaceState(history.state, '', location.pathname + location.search); } catch { /* sem histórico */ }
+      api.go('login');
+    }
+    const saved = store.get(key());
+    if (saved?.token && Date.parse(saved.expiresAt) > Date.now()) {
+      s.session = saved;
+      try { keep(await accessCall('session', { sessionToken: saved.token })); api.render(); void refreshWallet(true); }
+      catch (error) { if (codeOf(error) === 'unauthenticated') forget(); api.render(); }
+    } else if (saved) store.set(key(), null);
+  }
+
+  /* ---------- Cabeçalho, banners e cards ---------- */
+  function header() {
+    const c = cat(), name = c.publicName || 'Loja', n = api.count(), secs = api.sections(), q = api.query(), category = api.category();
+    const logo = c.logoUrl ? `<img src="${esc(c.logoUrl)}" alt="">` : `<span>${esc(api.initials(name))}</span>`;
+    const chip = loyalty() && s.customer && Number.isFinite(s.wallet?.availablePoints)
+      ? `<button type="button" class="vt-pts" data-pilot="account" data-tab="pontos" aria-label="Seu saldo: ${pts(s.wallet.availablePoints)}">${ICON.coin}<span>${pts(s.wallet.availablePoints)}</span></button>` : '';
+    const who = !access() ? '' : s.customer
+      ? `<button type="button" class="vt-login" data-pilot="account" aria-label="Minha conta">${ICON.user}<span>${esc(s.customer.firstName || 'Minha conta')}</span></button>`
+      : `<button type="button" class="vt-login" data-pilot="login">${ICON.user}<span>Entrar</span></button>`;
+    const searching = s.searchOpen || !!q;
+    return `<header class="vt-top${searching ? ' is-search' : ''}"><div class="vt-wrap"><div class="vt-row">
+      <span class="vt-brand"><span class="vt-logo">${logo}</span><span class="vt-name">${esc(name)}</span></span>
+      <label class="vt-search">${I.search}<span class="sf-sr">Buscar produtos</span><input type="search" id="sf-search" value="${esc(q)}" placeholder="Buscar em ${esc(name)}" autocomplete="off" enterkeyhint="search"></label>
+      <button type="button" class="vt-icon vt-m" data-pilot="search" aria-label="${searching ? 'Fechar busca' : 'Buscar'}" aria-expanded="${searching}">${searching ? I.x : I.search}</button>
+      ${chip}${who}
+      <button type="button" class="vt-icon sf-cart-btn" data-go="cart" aria-label="${n ? `Ver sacola com ${n} ${n === 1 ? 'item' : 'itens'}` : 'Sacola vazia'}">${I.bag}<span class="sf-cart-n" ${n ? '' : 'hidden'}>${n > 99 ? '99+' : n}</span></button>
+    </div>${secs.length > 1 ? `<nav class="sf-cats vt-cats" aria-label="Categorias" ${q ? 'hidden' : ''}><button type="button" data-cat="" aria-pressed="${!category}">Tudo</button>${secs.map(x => `<button type="button" data-cat="${esc(x.key)}" aria-pressed="${category === x.key}">${esc(x.name)}</button>`).join('')}</nav>` : ''}</div></header>`;
+  }
+  function layout() {
+    const saved = cat().storefrontLayout;
+    if (saved?.version === 2) return saved;
+    const v1 = window.StoreKit.storefrontLayout(cat()), first = cat().items.find(i => i.active !== false && i.productImage);
+    return B.fromV1({ version: 1, ...v1 }, { pickProduct: () => first?.productId || null });
+  }
+  function bannerContext() {
+    const items = cat().items.filter(i => i.active !== false);
+    return {
+      products: items.map(i => ({ id: i.productId || i.id, name: i.productName, price: Number(i.salePrice || i.minPrice || 0),
+        compare: Number(i.originalPrice) > Number(i.salePrice) ? Number(i.originalPrice) : 0, pts: itemPoints(i), stock: api.available(i), imageUrl: i.productImage || '' })),
+      categories: [...new Set(items.map(i => i.category || 'Outros'))],
+      loyalty: loyalty(), preview,
+      customer: loyalty() && s.customer && Number.isFinite(s.wallet?.availablePoints) ? { first: s.customer.firstName, balance: s.wallet.availablePoints } : null,
+      href: t => t.type === 'link' ? (B.safeUrl(t.url) || '#') : `#vt:${t.type}:${encodeURIComponent(t.id || '')}`,
+      money: v => api.money(v), points: pts
+    };
+  }
+  function banners() {
+    const html = B.rail(layout(), bannerContext());
+    return html ? `<div class="vt-wrap vt-banners" ${api.query() || api.category() ? 'hidden' : ''}>${html}</div>` : '';
+  }
+  function setupRails() {
+    s.timers.forEach(clearInterval); s.timers = [];
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    api.root.querySelectorAll('.sb-rail').forEach(rail => {
+      const dots = rail.nextElementSibling?.classList.contains('sb-dots') ? rail.nextElementSibling : null;
+      const step = () => (rail.firstElementChild?.offsetWidth || 1) + parseFloat(getComputedStyle(rail).columnGap || 10);
+      rail.addEventListener('scroll', () => { const i = Math.min(Math.round(rail.scrollLeft / step()), rail.children.length - 1); dots?.querySelectorAll('i').forEach((d, k) => d.classList.toggle('on', k === i)); }, { passive: true });
+      if (reduce || preview || rail.children.length < 2) return;
+      let paused = false; rail.addEventListener('pointerdown', () => { paused = true; });
+      s.timers.push(setInterval(() => { if (paused || !rail.isConnected || document.hidden) return; const next = rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 4 ? 0 : rail.scrollLeft + step(); rail.scrollTo({ left: next, behavior: 'smooth' }); }, 6500));
+    });
+  }
+  function cardPoints(item) {
+    const p = loyalty() ? itemPoints(item) : 0;
+    return p ? `<span class="vt-card-pts">${ICON.coin}<em>${item.productType === 'variable' ? 'a partir de' : 'ou'}</em> ${pts(p)}</span>` : '';
+  }
+  function bannerClick(link) {
+    const [, type, raw] = (link.getAttribute('href') || '').split(':'), id = decodeURIComponent(raw || '');
+    if (type === 'product') { const item = cat().items.find(i => (i.productId || i.id) === id); if (item) api.openSheet(item.id, link); return; }
+    if (type === 'category') return api.setCategory(id);
+    if (type === 'loyalty') { if (s.customer) { s.tab = 'pontos'; api.go('account'); } else if (access()) api.go('login'); return; }
+    api.setCategory('');
+    const main = api.root.querySelector('#sf-main'); main?.scrollIntoView({ block: 'start' }); main?.focus({ preventScroll: true });
+  }
+
+  /* ---------- Entrar, primeiro acesso e nova senha ---------- */
+  const passwordField = (name, label, auto) => `<label class="sf-field"><span>${label}</span><span class="vt-pass"><input name="${name}" type="password" minlength="8" maxlength="72" autocomplete="${auto}" required><button type="button" class="vt-eye" data-pilot="eye" aria-label="Mostrar senha">${ICON.eye}</button></span></label>`;
+  const formError = () => s.error ? `<p class="vt-error" role="alert">${esc(s.error)}</p>` : '';
+  function loginView() {
+    const name = esc(cat().publicName || 'loja');
+    const notice = s.notice ? `<p class="vt-note" role="status">${esc(s.notice)}</p>` : '';
+    let body;
+    if (preview) body = `<p class="sf-muted">Na prévia, o acesso do cliente fica desligado.</p>`;
+    else if (s.auth === 'activate') body = `<h1>Crie sua senha</h1><p class="sf-muted">Com ela você entra na ${name} pelo seu telefone, neste e em outros aparelhos.</p>
+      <form class="vt-form" data-pilot-form="activate">${passwordField('password', 'Nova senha', 'new-password')}${passwordField('confirm', 'Repita a senha', 'new-password')}
+      <p class="vt-hint">Use pelo menos 8 caracteres. Evite o seu telefone e sequências como 12345678.</p>${formError()}
+      <button class="sf-btn sf-btn-accent sf-btn-wide" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Salvando…' : 'Criar senha e entrar'}</button></form>`;
+    else if (s.auth === 'forgot') body = `<h1>Esqueci minha senha</h1><p class="sf-muted">Informe seu telefone. A loja recebe o pedido e envia um link novo pelo WhatsApp.</p>
+      <form class="vt-form" data-pilot-form="forgot"><label class="sf-field"><span>Telefone com DDD</span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" required placeholder="(11) 98765-4321"></label>${formError()}
+      <button class="sf-btn sf-btn-accent sf-btn-wide" ${s.busy ? 'disabled' : ''}>Pedir link novo</button><button type="button" class="sf-link" data-pilot="auth" data-auth="login">Voltar para entrar</button></form>`;
+    else if (s.auth === 'forgot-sent') body = `<h1>Pedido enviado</h1><p>Se este telefone tiver cadastro na ${name}, a loja vai enviar um link novo pelo WhatsApp. O link vale por 24 horas.</p><button type="button" class="sf-btn sf-btn-ghost sf-btn-wide" data-pilot="auth" data-auth="login">Voltar para entrar</button>`;
+    else body = `<h1>Entrar</h1><p class="sf-muted">Use o telefone cadastrado na ${name} e a sua senha.</p>
+      <form class="vt-form" data-pilot-form="login"><label class="sf-field"><span>Telefone com DDD</span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" required placeholder="(11) 98765-4321"></label>${passwordField('password', 'Senha', 'current-password')}${formError()}
+      <button class="sf-btn sf-btn-accent sf-btn-wide" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Entrando…' : 'Entrar'}</button>
+      <button type="button" class="sf-link" data-pilot="auth" data-auth="forgot">Esqueci minha senha</button></form>
+      <p class="vt-hint">Primeiro acesso? Peça à loja o link de acesso. Ele chega pelo WhatsApp e vale por 24 horas.</p>`;
+    return `${api.topbar(s.auth === 'activate' ? 'Primeiro acesso' : 'Minha conta')}<main class="sf-page vt-auth">${notice}${body}</main>`;
+  }
+
+  /* ---------- Minha conta ---------- */
+  function accountView() {
+    if (!s.customer) return loginView();
+    const tabs = [...(loyalty() ? [['pontos', 'Pontos'], ['resgates', 'Resgates']] : []), ['conta', 'Acesso']];
+    if (!tabs.some(([k]) => k === s.tab)) s.tab = tabs[0][0];
+    const body = s.tab === 'pontos' ? pointsTab() : s.tab === 'resgates' ? ordersTab() : securityTab();
+    return `${api.topbar('Minha conta')}<main class="sf-page vt-account"><p class="vt-hello">Olá, ${esc(s.customer.firstName || 'cliente')}.</p>
+      <div class="vt-tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-pilot="tab" data-tab="${k}" aria-selected="${s.tab === k}">${l}</button>`).join('')}</div>${formError()}${body}</main>`;
+  }
+  function pointsTab() {
+    if (s.statement == null && !s.loadingStatement) { s.loadingStatement = true; queueMicrotask(() => loadStatement().finally(() => { s.loadingStatement = false; })); }
+    const w = s.wallet;
+    const balance = w && Number.isFinite(w.availablePoints) ? `<div class="vt-balance"><small>Seu saldo</small><strong>${pts(w.availablePoints)}</strong>${w.pendingPoints ? `<span>${pts(w.pendingPoints)} a confirmar</span>` : ''}<button type="button" class="sf-btn sf-btn-ghost" data-pilot="rewardable">Ver produtos com pontos</button></div>`
+      : `<div class="vt-balance"><small>Seu saldo</small><strong>${w ? 'Em conferência' : '…'}</strong>${w ? '<span>A loja está conferindo seus pontos.</span>' : ''}</div>`;
+    const rows = s.statement?.events || [];
+    const list = !s.statement ? '<p class="sf-muted">Carregando o extrato…</p>' : rows.length
+      ? `<ul class="vt-list">${rows.map(e => `<li><span><b>${esc(MOVES[e.transition] || 'Movimento')}</b><small>${when(e.createdAt)}${e.expiresAt && e.points > 0 ? `. Vence em ${when(e.expiresAt)}` : ''}</small></span><b class="${e.points < 0 ? 'neg' : 'pos'}">${e.points > 0 ? '+' : ''}${Number(e.points).toLocaleString('pt-BR')}</b></li>`).join('')}</ul>${s.statement.nextCursor ? '<button type="button" class="sf-btn sf-btn-ghost sf-btn-wide" data-pilot="more-statement">Ver mais</button>' : ''}`
+      : '<p class="sf-muted">Seus pontos aparecem aqui depois das compras na loja.</p>';
+    return `${balance}<h2 class="vt-h2">Extrato</h2>${list}`;
+  }
+  function ordersTab() {
+    if (s.history == null && !s.loadingHistory) { s.loadingHistory = true; queueMicrotask(() => loadHistory().finally(() => { s.loadingHistory = false; })); }
+    const rows = s.history?.orders || [];
+    if (!s.history) return '<p class="sf-muted">Carregando seus resgates…</p>';
+    if (!rows.length) return '<p class="sf-muted">Você ainda não pediu resgates. Produtos com preço em pontos mostram “ou X pts”.</p>';
+    return `<ul class="vt-orders">${rows.map(o => { const [tone, text] = STATUS(o); return `<li class="vt-order is-${tone}"><div><b>${pts(o.pointsTotal)}</b><small>${when(o.createdAt)}</small></div>
+      <p>${(o.items || []).map(i => `${i.quantity}× ${esc(i.name || 'Produto')}`).join(', ')}</p><p class="vt-state">${esc(text)}</p>
+      ${o.orderStatus === 'recebido' ? `<button type="button" class="sf-link" data-pilot="cancel-order" data-id="${esc(o.id)}" data-rev="${esc(o.revision)}">Cancelar solicitação</button>` : ''}</li>`; }).join('')}</ul>
+      ${s.history.nextCursor ? '<button type="button" class="sf-btn sf-btn-ghost sf-btn-wide" data-pilot="more-history">Ver mais</button>' : ''}`;
+  }
+  function securityTab() {
+    return `<section class="sf-panel"><h2 class="vt-h2">Trocar senha</h2><form class="vt-form" data-pilot-form="password">${passwordField('current', 'Senha atual', 'current-password')}${passwordField('next', 'Nova senha', 'new-password')}
+      <p class="vt-hint">Ao trocar a senha, os outros aparelhos saem da conta.</p><button class="sf-btn sf-btn-accent sf-btn-wide" ${s.busy ? 'disabled' : ''}>Salvar nova senha</button></form></section>
+      <section class="sf-panel"><h2 class="vt-h2">Aparelhos</h2><button type="button" class="sf-btn sf-btn-ghost sf-btn-wide" data-pilot="logout">Sair deste aparelho</button><button type="button" class="sf-btn sf-btn-ghost sf-btn-wide" data-pilot="logout-all">Sair de todos os aparelhos</button></section>`;
+  }
+  async function loadStatement(more = false) {
+    if (!s.customer || preview) return;
+    const page = await guarded(() => pointsCall('statement', more && s.statement?.nextCursor ? { cursor: s.statement.nextCursor } : {}), 'Não foi possível carregar o extrato.');
+    if (!page) { s.statement ||= { events: [] }; api.render(); return; }
+    s.wallet = page.wallet; s.walletAt = Date.now();
+    s.statement = { events: [...(more ? s.statement?.events || [] : []), ...page.events], nextCursor: page.nextCursor };
+    api.render();
+  }
+  async function loadHistory(more = false) {
+    if (!s.customer || preview) return;
+    const page = await guarded(() => pointsCall('history', more && s.history?.nextCursor ? { cursor: s.history.nextCursor } : {}), 'Não foi possível carregar seus resgates.');
+    if (!page) { s.history ||= { orders: [] }; api.render(); return; }
+    s.history = { orders: [...(more ? s.history?.orders || [] : []), ...page.orders], nextCursor: page.nextCursor };
+    api.render();
+  }
+
+  /* ---------- Troca de pontos na sacola ---------- */
+  const signature = lines => JSON.stringify(lines.map(l => [String(l.key), l.qty]));
+  function redeemLines() { return api.cartLines().map(l => ({ line: l, points: offerPoints(l.variant || l.item) })); }
+  function cartPanel() {
+    if (!loyalty()) return '';
+    const rows = redeemLines();
+    if (!rows.length) return '';
+    if (s.quote && s.quote.signature !== signature(rows.map(r => r.line))) s.quote = null;
+    const missing = rows.filter(r => !r.points), total = rows.reduce((sum, r) => sum + r.points * r.line.qty, 0);
+    let body;
+    if (preview || !access()) body = `<p class="sf-muted">Clientes conectados podem trocar pontos por produtos com preço em pontos.</p>`;
+    else if (!s.customer) body = `<p>Tem pontos na ${esc(cat().publicName || 'loja')}? Entre para trocar seus pontos por estes produtos.</p><button type="button" class="sf-btn sf-btn-ghost sf-btn-wide" data-pilot="login">Entrar para usar pontos</button>`;
+    else if (missing.length) body = `<p>${missing.length === 1 ? `“${esc(missing[0].line.name)}” não tem` : `${missing.length} itens não têm`} preço em pontos. Para trocar por pontos, deixe na sacola só itens com pontos.</p>`;
+    else if (rows.length > 20) body = '<p>A troca por pontos aceita até 20 produtos diferentes por pedido.</p>';
+    else {
+      const balance = s.wallet?.availablePoints, enough = !Number.isFinite(balance) || balance >= total;
+      const status = Number.isFinite(balance) ? `<p class="sf-muted">${enough ? `Seu saldo é de ${pts(balance)}. Depois do resgate, sobram ${pts(balance - total)}.` : `Seu saldo é de ${pts(balance)}. Faltam ${pts(total - balance)} para este resgate.`}</p>` : '';
+      body = `<div class="vt-sum"><span>Total em pontos</span><b>${pts(s.quote?.totalPoints ?? total)}</b></div>${status}${s.quote
+        ? `<p>A loja confere o pedido e separa os produtos para retirada. Os pontos só saem do seu saldo quando a loja confirmar.</p><button type="button" class="sf-btn sf-btn-accent sf-btn-wide" data-pilot="redeem-submit" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Enviando…' : 'Solicitar resgate'}</button><button type="button" class="sf-btn sf-btn-ghost sf-btn-wide" data-pilot="redeem-back">Voltar</button>`
+        : `<button type="button" class="sf-btn sf-btn-wide vt-btn-pts" data-pilot="redeem-preview" ${enough && !s.busy ? '' : 'disabled'}>${ICON.coin}Trocar por pontos</button>`}`;
+    }
+    return `<section class="sf-panel vt-redeem" aria-labelledby="vt-redeem-title"><h2 id="vt-redeem-title" class="vt-h2">Pagar com pontos</h2>${body}${formError()}</section>`;
+  }
+  async function redeemPreview() {
+    const rows = redeemLines(), items = rows.map(r => ({ catalogItemId: String(r.line.key), quantity: r.line.qty }));
+    const quote = await guarded(() => pointsCall('preview', { items }), 'Não foi possível conferir os pontos agora.');
+    if (!quote) return;
+    if (!quote.eligible) { s.error = 'Este resgate não está disponível agora. Confira o saldo e os produtos.'; api.render(); return; }
+    const saved = store.get(attemptKey());
+    const operationId = saved?.quoteVersion === quote.quoteVersion ? saved.operationId : crypto.randomUUID();
+    s.quote = { ...quote, items, operationId, signature: signature(rows.map(r => r.line)) };
+    store.set(attemptKey(), { operationId, quoteVersion: quote.quoteVersion, items });
+    api.render();
+  }
+  async function redeemSubmit() {
+    const q = s.quote; if (!q) return;
+    const result = await guarded(() => pointsCall('submit', { items: q.items, quoteVersion: q.quoteVersion, operationId: q.operationId }), 'Não foi possível enviar o resgate. Seu pedido continua na sacola.');
+    if (!result) { s.quote = null; api.render(); return; }
+    store.set(attemptKey(), null); s.quote = null; s.history = null; api.clearCart();
+    s.tab = 'resgates'; s.notice = ''; api.go('account'); api.toast('Resgate solicitado. A loja vai confirmar.'); void refreshWallet(true);
+  }
+
+  /* ---------- Eventos ---------- */
+  function onClick(event) {
+    const t = event.target;
+    const banner = t.closest('a[data-banner]');
+    if (banner) {
+      const internal = (banner.getAttribute('href') || '').startsWith('#vt:');
+      if (internal || preview) event.preventDefault();
+      if (preview) api.toast(internal ? 'Na loja publicada, este banner leva o cliente ao destino escolhido.' : 'Na prévia, links externos não abrem.');
+      else if (internal) bannerClick(banner);
+      return true;
+    }
+    const b = t.closest('[data-pilot]'); if (!b) return false;
+    const act = b.dataset.pilot;
+    if (act === 'search') { s.searchOpen = !(s.searchOpen || api.query()); if (!s.searchOpen) api.clearSearch(); api.render(); if (s.searchOpen) api.root.querySelector('#sf-search')?.focus(); return true; }
+    if (act === 'eye') { const input = b.parentElement.querySelector('input'); input.type = input.type === 'password' ? 'text' : 'password'; b.setAttribute('aria-label', input.type === 'password' ? 'Mostrar senha' : 'Esconder senha'); return true; }
+    if (preview && act !== 'tab') { api.toast('Na prévia, o acesso do cliente fica desligado.'); return true; }
+    s.error = '';
+    if (act === 'login') { s.auth = 'login'; s.notice = ''; api.go('login'); return true; }
+    if (act === 'auth') { s.auth = b.dataset.auth; s.notice = ''; api.render(); return true; }
+    if (act === 'account') { s.tab = b.dataset.tab || s.tab; api.go(s.customer ? 'account' : 'login'); void refreshWallet(); return true; }
+    if (act === 'tab') { s.tab = b.dataset.tab; api.render(); return true; }
+    if (act === 'rewardable') { api.go('catalog'); return true; }
+    if (act === 'more-statement') { void loadStatement(true); return true; }
+    if (act === 'more-history') { void loadHistory(true); return true; }
+    if (act === 'redeem-preview') { void redeemPreview(); return true; }
+    if (act === 'redeem-submit') { void redeemSubmit(); return true; }
+    if (act === 'redeem-back') { s.quote = null; api.render(); return true; }
+    if (act === 'cancel-order') {
+      if (!confirm('Cancelar esta solicitação de resgate? Os produtos voltam para a loja.')) return true;
+      void guarded(() => pointsCall('cancel', { id: b.dataset.id, revision: Number(b.dataset.rev) }), 'Não foi possível cancelar agora.').then(r => { if (r) { s.history = null; void refreshWallet(true); api.render(); api.toast('Solicitação cancelada.'); } });
+      return true;
+    }
+    if (act === 'logout' || act === 'logout-all') {
+      if (act === 'logout-all' && !confirm('Sair de todos os aparelhos? Você vai precisar entrar de novo em cada um.')) return true;
+      const token = s.session?.token;
+      void guarded(() => accessCall(act === 'logout' ? 'logout' : 'logoutAll', { sessionToken: token }), 'Não foi possível sair agora.').then(r => { if (r) { forget(); api.go('catalog'); api.toast(act === 'logout' ? 'Você saiu da sua conta.' : 'Todos os aparelhos saíram da conta.'); } });
+      return true;
+    }
+    return false;
+  }
+  function onSubmit(event) {
+    const form = event.target.closest('[data-pilot-form]'); if (!form) return false;
+    event.preventDefault(); if (s.busy || preview) return true;
+    const data = Object.fromEntries(new FormData(form)), kind = form.dataset.pilotForm;
+    if (kind === 'login') void guarded(() => accessCall('login', { phone: data.phone, password: data.password }), 'Não foi possível entrar agora.').then(r => {
+      if (!r) return; keep(r); s.notice = ''; api.go(api.cartLines().length ? 'cart' : 'catalog'); api.toast(`Olá, ${r.customer.firstName || 'cliente'}.`); void refreshWallet(true); });
+    if (kind === 'activate') {
+      if (data.password !== data.confirm) { s.error = 'As duas senhas não são iguais.'; api.render(); return true; }
+      void guarded(() => accessCall('activate', { token: s.activation, password: data.password }), 'Não foi possível criar a senha.').then(r => {
+        if (!r) return; s.activation = ''; s.auth = 'login'; keep(r); api.go('catalog'); api.toast('Senha criada. Você já está na sua conta.'); void refreshWallet(true); });
+    }
+    if (kind === 'forgot') void guarded(() => accessCall('requestReset', { phone: data.phone }), 'Não foi possível enviar o pedido agora.').then(r => { if (r) { s.auth = 'forgot-sent'; api.render(); } });
+    if (kind === 'password') void guarded(() => accessCall('changePassword', { sessionToken: s.session?.token, current: data.current, next: data.next }), 'Não foi possível trocar a senha.').then(r => { if (r) { keep(r); api.toast('Senha trocada. Os outros aparelhos saíram da conta.'); } });
+    return true;
+  }
+  return { init, header, banners, setupRails, cardPoints, loginView, accountView, cartPanel, onClick, onSubmit, refreshWallet,
+    reset: () => { s.auth = 'login'; s.error = ''; } };
+}
