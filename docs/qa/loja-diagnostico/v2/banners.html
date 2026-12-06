@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Banners da loja online, por segmento</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body>
+<main class="wrap gal" id="gal">
+  <header class="gal-head">
+    <h1>Banners montados com os dados da loja</h1>
+    <p>Cada banner usa as fotos, os preços, a cor e os textos que o lojista já cadastrou. A loja escolhe quais tipos quer mostrar e pode trocar qualquer um por uma arte própria. Os banners de pontos só aparecem quando a empresa usa o programa de fidelidade.</p>
+    <p class="muted">Seis lojas fictícias. Fotos do Unsplash, de uso livre. <a class="link" href="index.html">Abrir o protótipo da loja</a></p>
+  </header>
+</main>
+<script src="proto.js"></script>
+<script>
+(() => {
+  const { STORES, banner } = window.VITRINE;
+  const names = { destaque: 'Produto em destaque', ofertas: 'Ofertas e promoções', novidades: 'Novidades', fidelidade: 'Programa de fidelidade, cliente conectada', institucional: 'Apresentação da loja', proprio: 'Banner próprio do lojista' };
+  const gal = document.getElementById('gal');
+  for (const [key, st] of Object.entries(STORES)) {
+    const sec = document.createElement('section');
+    sec.className = 'gal-seg';
+    sec.style.setProperty('--accent', st.accent);
+    const fig = (kind, o) => { const html = banner(kind, st, o); return html ? `<figure>${html}<figcaption>${names[kind]}${o && o.logged === false ? ', visitante' : ''}</figcaption></figure>` : ''; };
+    sec.innerHTML = `<h2>${st.seg} <span>${st.name}</span></h2>
+      <div class="gal-row">${['destaque', 'ofertas', 'novidades', 'fidelidade', 'institucional', 'proprio'].map(k => fig(k, { loyalty: true, logged: true })).join('')}</div>
+      <div class="gal-desk"><figure>${banner('destaque', st, { loyalty: true })}<figcaption>Computador: banner principal</figcaption></figure><figure>${banner('fidelidade', st, { loyalty: true, logged: false })}<figcaption>Computador: banner lateral, visitante</figcaption></figure></div>`;
+    gal.appendChild(sec);
+  }
+  gal.addEventListener('click', e => { if (e.target.closest('a.bn')) e.preventDefault(); });
+})();
+</script>
+</body>
+</html>
