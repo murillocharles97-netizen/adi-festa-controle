@@ -290,6 +290,7 @@
         entrada: "Entrada de estoque",
         ajuste: "Estoque ajustado",
         saida_resgate_campanha: "Resgate retirado do estoque",
+        entrada_estorno_resgate_campanha: "Devolução de resgate ao estoque",
         entrada_manual: "Entrada de estoque",
         ajuste_manual: "Estoque ajustado",
       },

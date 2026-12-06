@@ -18,7 +18,7 @@ const app=initializeApp({projectId:'demo-veconi-loyalty-orders'},'loyalty-orders
 const db=getFirestore(app);
 test.after(()=>deleteApp(app));
 
-async function fixture({balance=100,stock=3,expiryDays=null,legacy=false,variable=false,spaceRestricted=false,publishThroughApp=false}={}){
+async function fixture({balance=100,stock=3,expiryDays=null,expiryDelay=1000,legacy=false,variable=false,spaceRestricted=false,publishThroughApp=false,refundsEnabled=false}={}){
   const id=randomUUID(),bid='qa-company-'+id,shopper='qa-shopper-'+id,owner='qa-owner-'+id;
   const spaceId='qa-space-'+id,storeId='qa-store',campaignId='qa-campaign',clientId='qa-client';
   const productId='qa-product',variantId=variable?'qa-variant':null;
@@ -42,7 +42,7 @@ async function fixture({balance=100,stock=3,expiryDays=null,legacy=false,variabl
   const event={id:engine.eventId(campaignId,clientId,'sale','qa-sale','earned'),operationId:'qa-sale',
     businessId:bid,workspaceGeneration:0,campaignId,clientId,engineVersion:2,schemaVersion:2,sourceType:'sale',
     sourceId:'qa-sale',transition:'earned',status:'confirmed',delta:{progress:0,points:balance,rewards:0},createdAt,
-    ...(expiryDays?{expiresAt:new Date(now+1000).toISOString()}:{})};
+    ...(expiryDays?{expiresAt:new Date(now+expiryDelay).toISOString()}:{})};
   const progress=engine.rebuildProgress({campanhas:[campaign],eventosCampanha:[event],progressosCampanha:[]},campaignId,clientId,bid);
   progress.workspaceGeneration=0;
   if(legacy)progress.ledgerBaseline={availablePoints:balance};
@@ -80,7 +80,7 @@ async function fixture({balance=100,stock=3,expiryDays=null,legacy=false,variabl
     async resolve(_tx,request){return !revoked&&request.auth?.uid===shopper?identity:null;},
     async revalidate(_tx,key){return !revoked&&key===bindingId?identity:null;},
   };
-  const api=onlineOrderService(db,{clock:()=>now,consumerIdentity});
+  const api=onlineOrderService(db,{clock:()=>now,consumerIdentity,refundsEnabled});
   const shopperCall=(action,data={},uid=shopper)=>api.loyalty.consumer({auth:{uid},data:{...data,catalogToken:token,action}});
   const merchantRequest=(order,action,uid=owner)=>({auth:{uid},data:{businessId:bid,workspaceGeneration:0,id:order.id,revision:order.revision,action}});
   const manage=(order,action,uid)=>api.loyalty.manage(merchantRequest(order,action,uid));
@@ -274,4 +274,64 @@ test('scheduled release and consumer cancellation preserve one release',async()=
   assert.equal((await f.read('products',f.productId)).onlineReservedStock,0);
   assert.equal(await f.quantity(),1);
   assert.equal((await f.root.collection('stockMovements').get()).size,0);
+});
+
+
+const refundRequest=(fixture,order,action,fields)=>{
+  const request=fixture.merchantRequest(order,action);
+  Object.assign(request.data,{allItemsReturnedReusable:true,reason:'Todos os itens devolvidos',...fields});
+  return fixture.api.loyalty.manage(request);
+};
+
+test('an integral refund compensates the original once and preserves expiring lots', async()=>{
+  const f=await fixture({variable:true,refundsEnabled:true,expiryDays:1,expiryDelay:60000});
+  const {order:pending}=await f.submit();
+  const {order}=await f.manage(pending,'confirm');
+  assert.equal(order.refundEligibility,'full_return');
+  f.advance(2000);
+  const stockBefore=await f.quantity();
+  const originalRedemption=(await f.root.collection('campaignRedemptions').get()).docs[0];
+  const originalMovement=(await f.root.collection('stockMovements').get()).docs[0];
+  const {previewVersion}=await refundRequest(f,order,'refundPreview');
+  assert.equal((await f.shopperCall('wallet')).wallet.availablePoints,40);
+  assert.equal(await f.quantity(),stockBefore);
+  assert.equal((await f.root.collection('processedOperations').get()).size,1);
+  const [a,b]=await Promise.all([refundRequest(f,order,'refund',{previewVersion}),refundRequest(f,order,'refund',{previewVersion})]);
+  assert.equal([a,b].filter(result=>result.replayed).length,1);
+  assert.ok([a,b].every(result=>result.order.refundStatus==='completed'));
+  assert.equal((await f.shopperCall('history')).orders[0].refundStatus,'completed');
+  assert.equal((await f.shopperCall('wallet')).wallet.availablePoints,100);
+  assert.equal((await f.read('products',f.productId)).estoqueAtual,3);
+  assert.equal(await f.quantity(),3);
+  const movements=(await f.root.collection('stockMovements').get()).docs.map(doc=>doc.data());
+  const restock=movements.find(row=>row.tipo==='entrada_estorno_resgate_campanha');
+  assert.equal(restock.reversesStockMovementId,originalMovement.id);
+  assert.equal(restock.quantidade,1);
+  assert.equal(movements.length,2);
+  assert.deepEqual((await originalRedemption.ref.get()).data(),originalRedemption.data());
+  assert.deepEqual((await originalMovement.ref.get()).data(),originalMovement.data());
+  const receipts=(await f.root.collection('processedOperations').get()).docs.map(doc=>doc.data());
+  assert.equal(receipts.length,2);
+  assert.equal(receipts.find(row=>row.eventKind==='campaign_redemption_refund').creditEventId,
+    (await f.shopperCall('statement')).events.find(row=>row.transition==='redemption_reversed').id);
+  for(const name of ['sales','payments','balanceEvents'])assert.equal((await f.root.collection(name).get()).size,0);
+  f.advance(60000);
+  assert.equal((await f.shopperCall('wallet')).wallet.availablePoints,0,'the original expiry still applies');
+});
+
+test('expired points, closed campaign, partial return and stale refund preview need review', async()=>{
+  const f=await fixture({refundsEnabled:true,expiryDays:1,expiryDelay:5000});
+  const {order}=await f.manage((await f.submit()).order,'confirm');
+  await assert.rejects(refundRequest(f,order,'refundPreview',{allItemsReturnedReusable:false}),{code:'failed-precondition'});
+  await f.get('campaigns','qa-campaign').update({status:'ended'});
+  await assert.rejects(refundRequest(f,order,'refundPreview'),{code:'failed-precondition'});
+  await f.get('campaigns','qa-campaign').update({status:'active'});
+  const {previewVersion}=await refundRequest(f,order,'refundPreview');
+  await f.get('products',f.productId).update({estoqueAtual:4,estoque:4,totalStock:4});
+  await assert.rejects(refundRequest(f,order,'refund',{previewVersion}),{code:'aborted'});
+  f.advance(5001);
+  await assert.rejects(refundRequest(f,order,'refundPreview'),{code:'failed-precondition'});
+  assert.equal((await f.root.collection('stockMovements').get()).size,1);
+  assert.equal((await f.root.collection('processedOperations').get()).size,1);
+  assert.equal((await f.read('campaignProgress',f.progressId)).availablePoints,40);
 });

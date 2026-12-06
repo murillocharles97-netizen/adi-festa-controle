@@ -11,7 +11,7 @@
   const pointsLabel=value=>Number.isSafeInteger(value)&&value>0
     ? `${value.toLocaleString('pt-BR')} ${value===1?'ponto':'pontos'}` : 'A conferir';
   const orderStatusLabel=order=>isPointsOrder(order)
-    ? ({recebido:'Aguardando confirmação',entregue:'Resgate confirmado',cancelado:'Cancelado',expirado:'Expirado'}[order.orderStatus] || 'A conferir')
+    ? (order.refundStatus==='completed'?'Resgate estornado':{recebido:'Aguardando confirmação',entregue:'Resgate confirmado',cancelado:'Cancelado',expirado:'Expirado'}[order.orderStatus] || 'A conferir')
     : (O.labels[order.orderStatus]||order.orderStatus);
   const dateLabel=value=>{const d=new Date(value);return Number.isNaN(d.getTime())?'Data não informada':d.toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});};
   const completedToday=o=>{const at=o.deliveredAt||o.completedAt||[...(o.statusHistory||[])].reverse().find(e=>e.status==='entregue')?.at,d=new Date(at),today=new Date();return o.orderStatus==='entregue'&&!Number.isNaN(d.getTime())&&d.toDateString()===today.toDateString();};
@@ -46,6 +46,8 @@
     const released=o.orderStatus==='recebido'&&o.reservationStatus==='released';
     const elapsed=o.orderStatus==='recebido'&&o.reservationExpiresAt&&Date.parse(o.reservationExpiresAt)<=Date.now();
     const pending=!review&&o.orderStatus==='recebido'&&Number.isSafeInteger(o.revision)&&o.revision>0;
+    const canRefund=()=>admin?.canCancelOrder()&&(window.BusinessContext?.get?.()?.role==='owner'||window.TeamAccess?.has?.('inventory.adjust')===true);
+    const refundable=o.orderStatus==='entregue'&&o.refundEligibility==='full_return'&&canRefund();
     const knownCost=Number.isSafeInteger(o.pointsTotal)&&o.pointsTotal>0;
     const items=(o.items||[]).map(item=>`<li>${esc(item.quantity)}× ${esc(item.name||item.productNameSnapshot||'Produto')}${Number.isSafeInteger(item.unitPoints)&&item.unitPoints>0? ` · ${pointsLabel(item.unitPoints)} por unidade`:''}</li>`).join('');
     modal.innerHTML=`<div class="modal-bg"><section class="modal-box mobile-modal online-v2-detail" data-points-order-detail role="dialog" aria-modal="true" aria-labelledby="order-title">
@@ -53,14 +55,16 @@
       <div class="modal-body"><h3>${esc(o.customerName||'Cliente identificado')}</h3><p>${esc(o.serviceModeLabel||'Retirada')}</p><ul>${items}</ul><p><strong>${pointsLabel(o.pointsTotal)}</strong> · ${orderStatusLabel(o)}</p>
       ${review?'<p class="online-v2-recovery">Reserva preservada. Este pedido precisa de conferência.</p>':released||elapsed?'<p class="online-v2-recovery">O prazo da reserva terminou. O pedido continua aguardando confirmação. Estoque, pontos e preço serão conferidos novamente.</p>':pending&&o.reservationExpiresAt?`<p>Reserva até ${dateLabel(o.reservationExpiresAt)}.</p>`:''}
       ${pending&&admin?.canManageOrder() ? '<p>Ao confirmar, a Loja registra o resgate, debita os pontos e dá baixa no estoque.</p>':''}
+      ${refundable?'<details><summary>Estorno integral</summary><p>Confira todos os produtos listados neste pedido. Devoluções parciais, itens sem condição de revenda e pontos vencidos precisam de revisão.</p><label><input type="checkbox" data-refund-reusable> Todos os itens foram devolvidos e podem voltar ao estoque</label><label>Motivo do estorno <textarea data-refund-reason maxlength="200" rows="2"></textarea></label><button type="button" class="btn btn-light" data-points-action="refundPreview">Revisar estorno</button></details>':''}
       <p class="muted" role="status" data-points-order-feedback></p></div>
       <footer class="modal-foot">${pending&&admin?.canManageOrder()&&knownCost?'<button type="button" class="btn btn-primary" data-points-action="confirm">Confirmar resgate</button>':''}${pending&&admin?.canCancelOrder()?'<button type="button" class="btn btn-light danger" data-points-action="cancel">Cancelar solicitação</button>':''}<button type="button" class="btn btn-light" data-points-reload hidden>Consultar pedido novamente</button></footer>
     </section></div>`;
     const dialog=modal.querySelector('[data-points-order-detail]'),status=dialog.querySelector('[data-points-order-feedback]');
     const actions=[...dialog.querySelectorAll('[data-points-action]')], reload=dialog.querySelector('[data-points-reload]');
+    let refundVersion=null;
     const close=()=>{modal.innerHTML='';trigger?.focus();};
     const stay=()=>dialog.isConnected;
-    const allow=action=>action==='cancel'?admin.canCancelOrder():admin.canManageOrder();
+    const allow=action=>action.startsWith('refund')?canRefund():action==='cancel'?admin.canCancelOrder():admin.canManageOrder();
     dialog.querySelector('[data-close-order]').onclick=close;
     dialog.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();close();}});
     dialog.querySelector('[data-close-order]').focus();
@@ -73,6 +77,13 @@
         status.textContent='Confirme para encerrar esta solicitação.';
         return;
       }
+      const refundData=action.startsWith('refund')?{allItemsReturnedReusable:dialog.querySelector('[data-refund-reusable]')?.checked===true}:{};
+      if(action.startsWith('refund')&&!refundData.allItemsReturnedReusable){status.textContent='Confirme a devolução de todos os itens para continuar.';return;}
+      if(action==='refund'){
+        refundData.previewVersion=refundVersion;
+        refundData.reason=dialog.querySelector('[data-refund-reason]').value.trim();
+        if(!refundVersion||!refundData.reason){status.textContent='Informe o motivo do estorno.';return;}
+      }
       busy=true;
       actions.forEach(button=>button.disabled=true);
       status.textContent='Aguardando confirmação da loja…';
@@ -80,12 +91,25 @@
         const origin=admin.capture();
         if(o.businessId!==origin.businessId||o.workspaceGeneration!==origin.workspaceGeneration||o.spaceId!==selectedSpace||!window.Visitas.canReadOrder(o))
           throw Error('O acesso ao pedido mudou. Consulte novamente.');
-        const data=await admin.call(origin,'manageOnlinePointsOrder',{id:o.id,revision:o.revision,action});
+        const data=await admin.call(origin,'manageOnlinePointsOrder',{id:o.id,revision:o.revision,action,...refundData});
         const updated=data?.order;
         if(updated?.id!==o.id||updated.businessId!==origin.businessId||updated.workspaceGeneration!==origin.workspaceGeneration||
           updated.spaceId!==o.spaceId||!isPointsOrder(updated)||!Number.isSafeInteger(updated.revision)||updated.revision<o.revision)
           throw Error('A loja não confirmou o estado do pedido.');
         if(!allow(action)||!window.Visitas.canReadOrder(updated))throw Error('O acesso ao pedido mudou. Consulte novamente.');
+        if(action==='refundPreview'){
+          if(!stay())return;
+          if(!/^[a-f0-9]{64}$/.test(data.previewVersion||'')||data.pointsTotal!==o.pointsTotal||data.order.orderStatus!=='entregue'||
+             data.itemCount!==(o.items||[]).reduce((sum,item)=>sum+Number(item.quantity),0))throw Error('A loja não confirmou a prévia do estorno.');
+          refundVersion=data.previewVersion;
+          button.dataset.pointsAction='refund';
+          button.textContent='Confirmar estorno integral';
+          actions.forEach(actionButton=>actionButton.disabled=false);
+          status.textContent=pointsLabel(data.pointsTotal)+' serão devolvidos. '+data.itemCount+' unidade(s) voltarão ao estoque.';
+          button.focus();
+          return;
+        }
+        if(action==='refund'&&updated.refundStatus!=='completed')throw Error('A loja ainda não confirmou o estorno.');
         const latest=data.review?{...updated,expiryEligibility:'review_required'}:updated;
         const reservationExpired=data.reservationExpired===true&&latest.orderStatus==='recebido'&&latest.reservationStatus==='released';
         if(!terminalStatuses.includes(latest.orderStatus)&&!data.review&&!reservationExpired)throw Error('A loja não confirmou o estado do pedido.');
@@ -99,9 +123,9 @@
         }
         if(stay()){
           close();
-          feedback(data.review?'O pedido precisa de conferência.':latest.orderStatus==='cancelado'?'Solicitação cancelada.':latest.orderStatus==='expirado'?'A solicitação expirou.':'Resgate confirmado.');
+          feedback(latest.refundStatus==='completed'?'Estorno integral confirmado.':data.review?'O pedido precisa de conferência.':latest.orderStatus==='cancelado'?'Solicitação cancelada.':latest.orderStatus==='expirado'?'A solicitação expirou.':'Resgate confirmado.');
         }
-        if(latest.orderStatus==='entregue')window.SyncFirebase.refreshOnlineOrderStock?.(latest)?.catch(()=>{});
+        if(latest.orderStatus==='entregue'||latest.refundStatus==='completed')window.SyncFirebase.refreshOnlineOrderStock?.(latest)?.catch(()=>{});
       }catch(error){
         if(!stay())return;
         status.textContent=`${error?.message||'Não foi possível confirmar.'} Consulte o pedido antes de tentar novamente.`;

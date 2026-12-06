@@ -10,6 +10,7 @@ const PROGRESS_FIELDS = [
   'pendingProgress', 'confirmedProgress', 'pendingPoints', 'availablePoints',
   'pointsDebt', 'availableRewards', 'redeemedRewards', 'rewardDebt', 'cycleRemainder',
 ];
+const REFUND_REVIEW = 'O estorno precisa de conferência administrativa. Nenhum ponto ou estoque foi alterado.';
 const REVIEW = 'O histórico de pontos precisa ser conferido pela loja. Nenhum ponto foi debitado.';
 const fail = (code = 'failed-precondition', message = REVIEW) => { throw new HttpsError(code, message); };
 const dateMs = value => value?.toMillis?.() ?? (value instanceof Date ? value.getTime() : Date.parse(value));
@@ -40,7 +41,7 @@ function readScopedEvents(snapshot, matches, asOf) {
 
 function verifyHistory(events, redemptions) {
   const byId = new Map(events.map(event => [event.id, event]));
-  const spent = new Set(), expired = new Set(), confirmed = new Set(), reversed = new Set();
+  const spent = new Set(), refunded = new Set(), expired = new Set(), confirmed = new Set(), reversed = new Set();
   for (const event of events) {
     const {delta, status, transition} = event;
     if (transition === 'earned') {
@@ -60,6 +61,14 @@ function verifyHistory(events, redemptions) {
           !prior || prior.status !== 'redeemed' || prior.operationId !== event.operationId ||
           delta.rewards !== -1 || delta.progress !== 0 || delta.points >= 0 || prior.rewardSnapshot?.pointsCost !== -delta.points) fail();
       spent.add(event.sourceId);
+    } else if (transition === 'redemption_reversed') {
+      const original = byId.get(event.reversesRedemptionEventId);
+      if (event.sourceType !== 'redemption_reversal' || status !== 'confirmed' || refunded.has(event.sourceId) ||
+          original?.transition !== 'redeemed' || original.sourceId !== event.sourceId || !original.onlineRedemptionOrderId ||
+          original.onlineRedemptionOrderId !== event.onlineRedemptionOrderId || original.spaceId !== event.spaceId ||
+          dateMs(event.createdAt) < dateMs(original.createdAt) || delta.progress !== 0 || delta.points !== -original.delta.points ||
+          delta.rewards !== 1 || !sameLots(original.refundableLots, event.restoredLots)) fail();
+      refunded.add(event.sourceId);
     } else if (transition === 'expired') {
       const source = byId.get(event.expiresEventId);
       if (!source || source.status !== 'confirmed' || !['earned', 'confirmed'].includes(source.transition) ||
@@ -75,6 +84,33 @@ function verifyHistory(events, redemptions) {
     }
   }
   if (spent.size !== redemptions.size) fail();
+}
+
+function sameLots(left, right) {
+  return Array.isArray(left) && Array.isArray(right) && left.length > 0 && left.length === right.length &&
+    left.every((lot, i) => lot.earningId === right[i]?.earningId && lot.points === right[i]?.points && lot.expiresAt === right[i]?.expiresAt);
+}
+
+function allocateLots(engine, events, amount) {
+  const reversed = new Set(events.filter(e => e.transition === 'reversed').map(e => e.reversedEventId));
+  const expired = new Set(events.filter(e => e.transition === 'expired').map(e => e.expiresEventId));
+  const earns = events.filter(e => ['earned', 'confirmed'].includes(e.transition) && e.status === 'confirmed' &&
+    e.delta.points > 0 && !reversed.has(e.id) && !reversed.has(e.confirmsEventId) && !expired.has(e.id))
+    .sort((a,b) => dateMs(a.createdAt) - dateMs(b.createdAt) || a.id.localeCompare(b.id));
+  // Expiry in the legacy engine breaks ties by input order. Do not claim a provable lot in that case.
+  if (earns.some((e,i) => i && e.createdAt === earns[i-1].createdAt && (e.expiresAt || earns[i-1].expiresAt))) return null;
+  let spent = engine.effectiveRedemptions(events).reduce((sum,e) => sum - e.delta.points, 0);
+  let left = amount;
+  const lots = [];
+  for (const earning of earns) {
+    const used = Math.min(spent, earning.delta.points);
+    spent = Number((spent - used).toFixed(4));
+    const points = Math.min(left, Number((earning.delta.points - used).toFixed(4)));
+    if (points > 0) lots.push({earningId:earning.id,points,expiresAt:earning.expiresAt ?? null});
+    left = Number((left - points).toFixed(4));
+    if (left === 0) return lots;
+  }
+  return null;
 }
 
 function debitItems(items, totalPoints) {
@@ -187,10 +223,12 @@ async function readLoyaltyLedger(tx, root, {campaign, clientId, at, workspaceGen
       items: lines, stockMovementId: stockMovementIds.length === 1 ? stockMovementIds[0] : null,
       stockMovementIds: [...stockMovementIds], status: 'redeemed', createdAt: asOf,
     };
+    const refundableLots = allocateLots(engine, data.eventosCampanha, totalPoints);
     const debit = {
       ...scope, id: engine.eventId(campaignId, clientId, 'redemption', id, 'redeemed'), operationId,
       spaceId, onlineRedemptionOrderId: orderId, actorUid, sourceType: 'redemption', sourceId: id,
       transition: 'redeemed', status: 'confirmed', delta: {progress: 0, points: -totalPoints, rewards: -1}, createdAt: asOf,
+      ...(refundableLots ? {refundableLots} : {}),
     };
     const plannedData = {...data, progressosCampanha: [...data.progressosCampanha], eventosCampanha: [...data.eventosCampanha, debit]};
     const next = engine.rebuildProgress(plannedData, campaignId, clientId, businessId);
@@ -208,7 +246,46 @@ async function readLoyaltyLedger(tx, root, {campaign, clientId, at, workspaceGen
     }};
   }
 
-  return {wallet, events, planDebit};
+  function planRefund({orderId, redemptionId, operationId, spaceId, totalPoints, items, actorUid}) {
+    const refuse = () => fail('failed-precondition', REFUND_REVIEW);
+    const redemption = redemptions.get(redemptionId);
+    const original = events.find(e => e.transition === 'redeemed' && e.sourceId === redemptionId);
+    if (!redemption || redemption.onlineRedemptionOrderId !== orderId || redemption.spaceId !== spaceId ||
+        redemption.rewardSnapshot?.pointsCost !== totalPoints || JSON.stringify(debitItems(redemption.items,totalPoints)) !== JSON.stringify(debitItems(items,totalPoints)) ||
+        !original || original.onlineRedemptionOrderId !== orderId || original.spaceId !== spaceId ||
+        original.delta.points !== -totalPoints || !Array.isArray(original.refundableLots) ||
+        events.some(e => e.reversesRedemptionEventId === original.id)) refuse();
+    const debitAt=dateMs(original.createdAt);
+    const proofEvents=data.eventosCampanha.filter(e => dateMs(e.createdAt) <= debitAt && e.id !== original.id);
+    const proven=allocateLots(engine,proofEvents,totalPoints);
+    const invalidEarnings=new Set(data.eventosCampanha.flatMap(e => e.transition === 'reversed' ? [e.reversedEventId,e.reversesConfirmationId] :
+      e.transition === 'expired' ? [e.expiresEventId] : []));
+    if (!sameLots(proven,original.refundableLots) || proven.some(lot => invalidEarnings.has(lot.earningId) ||
+        lot.expiresAt && dateMs(lot.expiresAt) <= cutoff) ||
+        proven.some(lot => lot.expiresAt) && engine.effectiveRedemptions(data.eventosCampanha).some(e=>e.id!==original.id&&dateMs(e.createdAt)>=debitAt) ||
+        wallet.availablePoints < 0 || current.pointsDebt > 0 || eventRows.size + expirations.length + 1 > HISTORY_LIMIT) refuse();
+
+    const event = {
+      id:engine.eventId(campaignId,clientId,'redemption_reversal',redemptionId,'redemption_reversed'),
+      operationId,businessId,workspaceGeneration,campaignId,clientId,spaceId,actorUid,
+      schemaVersion:engine.VERSION,engineVersion:engine.VERSION,onlineRedemptionOrderId:orderId,
+      sourceType:'redemption_reversal',sourceId:redemptionId,transition:'redemption_reversed',status:'confirmed',
+      reversesRedemptionEventId:original.id,restoredLots:proven,delta:{progress:0,points:totalPoints,rewards:1},createdAt:asOf,
+    };
+    const planned={...data,progressosCampanha:[...data.progressosCampanha],eventosCampanha:[...data.eventosCampanha,event]};
+    verifyHistory(planned.eventosCampanha,redemptions);
+    const next=engine.rebuildProgress(planned,campaignId,clientId,businessId);
+    if(next.availablePoints!==Number((wallet.availablePoints+totalPoints).toFixed(4))||next.pendingPoints!==wallet.pendingPoints)refuse();
+    return {eventId:event.id,redemption,signature:[progress.version,proven],commit(){
+      if(committed)fail('already-exists','Estorno já preparado nesta transação.');
+      committed=true;
+      for(const expired of expirations)tx.create(eventRefs.doc(expired.id),{...expired,businessId,workspaceGeneration});
+      tx.create(eventRefs.doc(event.id),event);
+      tx.set(progressRef,{...next,workspaceGeneration});
+    }};
+  }
+
+  return {wallet, events, planDebit, planRefund};
 }
 
 module.exports = {readLoyaltyLedger};

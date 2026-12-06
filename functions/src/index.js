@@ -163,7 +163,7 @@ exports.projectOnlineVariantAvailability=onDocumentWritten({...PUBLIC_STOCK_OPTI
 const {auditOnline}=require('./shared/online-audit');
 exports.getOnlineStore=onCall(CATALOG_OPTIONS,request=>onlineStores.load(request));
 exports.saveOnlineStore=onCall(CATALOG_OPTIONS,request=>auditOnline('STORE_CONFIGURATION',request,()=>onlineStores.save(request)));
-const onlineOrders=onlineOrderService(db);
+const onlineOrders=onlineOrderService(db,{refundsEnabled:process.env.VECONI_ONLINE_POINTS_REFUNDS_ENABLED==='true'});
 const loyaltyConfig=onlineLoyaltyConfig(db);
 exports.manageOnlineLoyaltyConfig=onCall(CATALOG_OPTIONS,request=>loyaltyConfig.manage(request));
 exports.manageOnlinePointsOrder=onCall(CATALOG_OPTIONS,request=>onlineOrders.loyalty.manage(request));

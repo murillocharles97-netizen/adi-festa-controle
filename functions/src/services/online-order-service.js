@@ -20,7 +20,7 @@ function orderPrice(store,published,product,variant){
   return override!=null&&toCents(override)===toCents(published.salePrice)?override:product.preco;
 }
 const publicOrder=o=>serialize({id:o.id,spaceId:o.spaceId,spaceName:o.spaceName,source:o.source,orderStatus:o.orderStatus,publicOrderNumber:o.publicOrderNumber,items:o.items,total:o.total,customerName:o.customerName,customerPhone:o.customerPhone,customerLocation:o.customerLocation,note:o.note,serviceModeType:o.serviceModeType,serviceModeLabel:o.serviceModeLabel,paymentPreference:o.paymentPreference,createdAt:o.createdAt,updatedAt:o.updatedAt,statusHistory:(o.statusHistory||[]).map(e=>({status:e.status,at:e.at})),finalizationStatus:o.finalizationStatus,reservationStatus:o.reservationStatus,reservationExpiresAt:o.reservationExpiresAt,expiredAt:o.expiredAt,expirationReason:o.expirationReason,expiryEligibility:o.expiryEligibility});
-function onlineOrderService(db,{clock=()=>Date.now(),consumerIdentity}={}){
+function onlineOrderService(db,{clock=()=>Date.now(),consumerIdentity,refundsEnabled=false}={}){
   async function catalogContext(tx,data){
     if(!/^[A-Za-z0-9_-]{20,128}$/.test(data.catalogToken||''))fail('invalid-argument','Loja inválida.');
     const catalogRef=db.doc(`publicCatalogs/${data.catalogToken}`),catalog=(await tx.get(catalogRef)).data(),binding=(await tx.get(db.doc(`catalogStoreBindings/${data.catalogToken}`))).data();
@@ -146,7 +146,7 @@ if(order.orderStatus==='entregue')return {order:serialize(order),idempotent:true
     const release=held.items.length?await prepareReservation(tx,c.root,{spaceId:order.spaceId},held.items,{release:true}):null,at=Timestamp.fromMillis(clock()),next={...order,orderStatus:'entregue',convertedSaleId:order.saleId,finalizationStatus:'completed',reservationStatus:'consumed',paymentStatus:order.saleStatus==='fiado'?'fiado':'pago',deliveredAt:at,updatedAt:at,revision:order.revision+1,statusHistory:[...order.statusHistory,{status:'entregue',at,actorUid:c.uid}]};
     if(release)release.commit(tx,order.workspaceGeneration);tx.update(marker,{status:'consumed',saleId:order.saleId,consumedAt:at});tx.set(c.orderRef,next);writeOnlineSignal(tx,c.root,at,{stock:true});return {order:serialize(next),idempotent:false};
   });}
-  const loyalty=onlineLoyaltyOrders(db,{catalogContext,actorContext,consumerIdentity,clock});
+  const loyalty=onlineLoyaltyOrders(db,{catalogContext,actorContext,consumerIdentity,clock,refundsEnabled});
   return {submit,status,change,claim,acknowledge,loyalty};
 }
 module.exports={onlineOrderService,publicOrder};
