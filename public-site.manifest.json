@@ -148,6 +148,8 @@
     "js/catalogo-publico.js",
     "js/checkout-mobile.js",
     "js/checkout.js",
+    "js/batch-sales.js",
+    "js/batch-sales-ui.js",
     "js/client-actions.js",
     "js/customer-account-setup.js",
     "js/customer-balance-adjustment.js",
@@ -304,6 +306,7 @@
     "js/flexible-service-ui.js",
     "css/flexible-service.css",
     "js/veconi-fluxo.js",
+    "css/batch-sales.css",
     "css/veconi-fluxo.css"
   ]
 }

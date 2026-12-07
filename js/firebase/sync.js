@@ -4948,6 +4948,45 @@ function inspectCheckoutSaleAttempt({saleId,operationId,spaceId}) {
      sale.id!==saleId||operationId&&sale.operationId!==operationId)throw review();
   return {sale,...assertSaleTracked(sale)};
 }
+async function checkBatchSaleAttempt({saleId,operationId,spaceId,batchId,clientId,payment}) {
+  const scope=captureCloudReadScope(), businessId=activeBusinessId(), generation=DB.getWorkspaceGeneration?.()??0;
+  const assertScope=()=>{
+    assertCloudReadScope(scope);
+    if(window.SpaceContext?.salesId?.()!==spaceId||!window.TeamAccess?.has?.('sales.create'))
+      throw Error('O espaço ou a permissão mudou durante a conferência do lote.');
+  };
+  assertScope();
+  if(!currentUser||navigator.onLine===false) return 'review';
+  if(inspectCheckoutSaleAttempt({saleId,operationId,spaceId})) return 'review';
+  if(window.OperationalReadPolicy?.handles?.('sales')){
+    const result=await window.OperationalReadPolicy.call({collection:'sales',mode:'own_confirmation',id:saleId,operationId,spaceId});
+    assertScope();
+    if(inspectCheckoutSaleAttempt({saleId,operationId,spaceId})) return 'review';
+    const record=result.record;
+    if(record===null) return 'absent';
+    if(result.confirmed!==true||record?.id!==saleId||record?.operationId!==operationId||record?.businessId!==businessId||
+       record?.spaceId!==spaceId||(record?.workspaceGeneration??0)!==generation||
+       (record.saleBatchId!==undefined&&record.saleBatchId!==batchId)||(record.clienteId!==undefined&&record.clienteId!==clientId)||
+       (['fiado','crediario'].includes(payment)&&!record.financialAppliedAt)) return 'review';
+    return 'confirmed';
+  }
+  const [sale,marker]=await Promise.all([
+    readOperationalDocument('sales',saleId,{presence:true,operationId}),
+    getDocFromServer(doc(db,'businesses',businessId,'processedOperations',operationId)),
+  ]);
+  assertScope();
+  if([sale,marker].some(snapshot=>snapshot.metadata?.fromCache||snapshot.metadata?.hasPendingWrites)) return 'review';
+  if(inspectCheckoutSaleAttempt({saleId,operationId,spaceId})) return 'review';
+  if(!sale.exists()&&!marker.exists()) return 'absent';
+  const record=sale.data(), receipt=marker.data();
+  if(record?.operationId!==operationId||record?.saleBatchId!==batchId||record?.clienteId!==clientId||
+     record?.businessId!==businessId||record?.actorUid!==currentUser.uid||record?.spaceId!==spaceId||
+     (record?.workspaceGeneration??0)!==generation||receipt?.status!=='processed'||
+     receipt.businessId!==businessId||(receipt.workspaceGeneration??0)!==generation||
+     (receipt.actorUid||receipt.ownerId)!==currentUser.uid||
+     (record.status==='fiado'&&!record.financialAppliedAt)) return 'review';
+  return 'confirmed';
+}
 function assertPaymentTracked(payment) {
   if (payment?.applicationStatus === "applied" || payment?.syncConfirmedAt) return;
   resumePreparedSales(payment.operationId);
@@ -8138,6 +8177,7 @@ window.SyncFirebase = {
   createPaymentOperation,
   assertSaleTracked,
   inspectCheckoutSaleAttempt,
+  checkBatchSaleAttempt,
   prepareOperationalCustomer,
   prepareSaleCustomer,
   assertCustomerForSale,
