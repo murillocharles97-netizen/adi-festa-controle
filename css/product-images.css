@@ -50,6 +50,9 @@
 
 /* Motor de enquadramento: margem interna (só no modo Encaixar; 0 nos demais) e central de apresentação do cadastro. */
 .product-photo-shell>img{box-sizing:border-box;padding:calc(var(--product-image-inset,0) * 1%)}
+/* A foto ocupa o quadro inteiro, como no editor (css/image-framing.css). Sem isso, uma foto mais alta que o card ficava
+   na altura natural, era cortada embaixo e o ajuste "Vender (PDV)" (Encaixar, posição, zoom) não aparecia nos cards. */
+.product-photo-shell>img{position:absolute;inset:0}
 .product-framing-strip{display:flex;flex-wrap:wrap;gap:8px}
 .product-framing-strip>button{display:flex;align-items:center;gap:9px;min-height:52px;padding:6px 12px 6px 6px;border:1px solid var(--vf-line,#dbe3ea);border-radius:14px;background:var(--vf-surface,#fff);color:var(--vf-text,#192943);font:inherit;text-align:left;cursor:pointer}
 .product-framing-strip>button:hover{border-color:#0a9e7a}

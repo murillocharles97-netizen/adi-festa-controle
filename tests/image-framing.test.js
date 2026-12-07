@@ -100,6 +100,42 @@ test('vitrine: mesma regra de desenho do cadastro e precedência por contexto', 
   assert.match(read('css/product-images.css'), /\.product-photo-shell>img\{box-sizing:border-box;padding:calc\(var\(--product-image-inset,0\) \* 1%\)\}/);
 });
 
+// Bug V242.25: o ajuste "Vender (PDV)" ficava salvo, mas o card não mudava. A foto do card ficava na altura natural
+// (o grid da caixa cresce com a foto), passava do quadro e era cortada embaixo; Encaixar, posição e zoom não apareciam.
+// O editor já desenhava a foto preenchendo o quadro. Teste no navegador: scripts/audit-pdv-framing-cards.cjs.
+test('PDV: a foto do card preenche o quadro como no editor, em qualquer proporção de foto', () => {
+  const rules = (css, selector) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(m => m[1].split(',').map(s => s.trim()).includes(selector)).map(m => m[2]).join(';');
+  const card = rules(read('css/product-images.css'), '.product-photo-shell>img'), editor = rules(read('css/image-framing.css'), '.ifr-stage>img');
+  for (const decl of ['position:absolute', 'inset:0']) {
+    assert.ok(editor.includes(decl), 'editor: ' + decl);
+    assert.ok(card.includes(decl), 'card do PDV igual ao editor: ' + decl);
+  }
+  assert.match(rules(read('css/product-images.css'), '.product-photo-shell'), /position:relative/, 'a caixa é a referência da foto');
+});
+
+test('PDV: cards de Produtos e Vender usam o ajuste salvo; sem ajuste ou ao restaurar, automático', () => {
+  // Mapa: todos desenham a foto por ProductImages.markup (mesmo ajuste, image.presentation); muda só a proporção da caixa.
+  const renderers = {
+    'js/app.js': 'desktop-product-card-photo', // Produtos no computador (133 × 181)
+    'js/produtos-mobile.js': 'mobile-product-card-photo', // Produtos no celular (lista 48 × 70, grade 3:2)
+    'js/desktop-sales.js': 'ProductImages?.markup?.(product, { className, variant })', // Vender no computador (86 × 104, recentes, carrinho)
+    'js/checkout.js': 'sale-product-photo', // Vender no celular (1,45:1) e carrinho (sale-cart-photo)
+  };
+  for (const [file, marker] of Object.entries(renderers)) {
+    const source = read(file);
+    assert.ok(source.includes(marker), file + ': ' + marker);
+    assert.match(source, /ProductImages\??\.markup/, file + ' usa o desenho único da foto');
+  }
+  const { ProductImages: P } = images(), photo = { url: 'https://img.exemplo.test/bolo.webp', thumbnailUrl: 'https://img.exemplo.test/bolo-thumb.webp' };
+  const style = product => P.markup(product, { className: 'sale-product-photo' }).match(/style="([^"]*)"/)[1];
+  const automatic = '--product-image-fit:cover;--product-image-position-x:50%;--product-image-position-y:50%;--product-image-zoom:1;--product-image-inset:0';
+  assert.equal(style({ id: 'p1', nome: 'Bolo fictício', image: photo }), automatic, 'sem ajuste: automático');
+  assert.equal(style({ id: 'p1', nome: 'Bolo fictício', image: { ...photo, presentation: { fit: 'contain', positionX: 20, positionY: 30, zoom: 1.6 } } }),
+    '--product-image-fit:contain;--product-image-position-x:20%;--product-image-position-y:30%;--product-image-zoom:1.6;--product-image-inset:0', 'com ajuste: o ajuste');
+  assert.equal(style({ id: 'p1', nome: 'Bolo fictício', image: { ...photo, presentation: { fit: 'cover', positionX: 50, positionY: 50, zoom: 1 } } }), automatic, 'Restaurar padrão: automático');
+});
+
 test('PDV só exibe: nenhum controle de edição nos cards de venda e o editor carrega sob demanda', () => {
   for (const file of ['js/vendas.js', 'js/checkout.js', 'js/checkout-mobile.js', 'js/home-mobile.js'])
     assert.doesNotMatch(read(file), /ImageFraming|openFraming|data-framing-open|image-framing/, file);
