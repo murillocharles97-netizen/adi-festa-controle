@@ -30,8 +30,14 @@ async function upload(scope, entityId, processed, old = {}) {
   } catch (error) {
     await Promise.all(uploaded.map((path) => safeDelete(path).catch(() => null)));
     console.error('[Catalog image upload]', { code: error.code || 'unknown', scope, entityId });
-    if (error.code === 'storage/unauthorized') throw Error('Sua conta não tem permissão para enviar esta imagem.');
-    throw Error('Não foi possível enviar a imagem do catálogo.');
+    // Mensagens por causa: permissão, sessão, conexão, tamanho e espaço; o código fica no console para diagnóstico.
+    const code = String(error.code || '');
+    if (code === 'storage/unauthorized') throw Error(scope === 'store' ? 'Somente a conta proprietária da empresa pode enviar imagens da loja.' : 'Sua conta não tem permissão para enviar esta imagem.');
+    if (code === 'storage/unauthenticated') throw Error('Sua sessão expirou. Entre novamente para enviar a imagem.');
+    if (['storage/retry-limit-exceeded', 'storage/canceled', 'storage/server-file-wrong-size', 'storage/invalid-checksum'].includes(code) || !navigator.onLine)
+      throw Error('A conexão caiu durante o envio. Verifique a internet e tente de novo.');
+    if (code === 'storage/quota-exceeded') throw Error('O espaço de armazenamento de imagens está cheio. Fale com o suporte.');
+    throw Error('Não foi possível enviar a imagem. Tente de novo em instantes.');
   }
 }
 async function remove(scope, entityId, subject = {}) { const info = scopeInfo(scope, entityId), prefix = `${info.folder}/`, paths = [subject.imageStoragePath, subject.imageThumbStoragePath].filter((path) => String(path || '').startsWith(prefix)); await Promise.all(paths.map(safeDelete)); return { removed: paths.length }; }

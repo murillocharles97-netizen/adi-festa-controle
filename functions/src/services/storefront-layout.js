@@ -30,7 +30,7 @@ function image(value,scope,legacyImages,kind='banner'){
   const businessFolder=`businesses/${scope.businessId}/catalog/`;
   const folder=`${businessFolder}spaces/${scope.spaceId}/`;
   const newBanner=object?.startsWith(folder)&&(kind==='product'
-    ?/^product\/(main|thumb)-[a-zA-Z0-9_-]{1,80}\.(webp|jpg)$/:/^banner\/main-[a-zA-Z0-9_-]{1,80}\.(webp|jpg)$/).test(object.slice(folder.length));
+    ?/^product\/(main|thumb)-[a-zA-Z0-9_-]{1,80}\.(webp|jpg|png)$/:/^banner\/main-[a-zA-Z0-9_-]{1,80}\.(webp|jpg|png)$/).test(object.slice(folder.length));
   // Retain exact links already saved for this store, including Storage objects
   // created by the previous banner editor and its thumbnail convention.
   const oldBanner=legacyImages.has(value)&&(

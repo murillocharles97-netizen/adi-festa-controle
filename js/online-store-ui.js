@@ -277,7 +277,7 @@
       products:()=>state.draft.productIds.map(id=>index.byId.get(id)).filter(Boolean).map(p=>({id:p.id,name:p.name,image:p.image,category:categoryOf(p)})),
       categories:()=>{try{return M.publicPresentation(state.draft.presentation).categories;}catch{return [];}},
       featuredCount:()=>[...state.sel].filter(id=>featured(id)).length,
-      upload:async file=>{const ticket=state.sequence,spaceId=state.spaceId,processed=await ProductImages.processImage(file);
+      upload:async file=>{const ticket=state.sequence,spaceId=state.spaceId,processed=await ProductImages.processImage(file,{keepAlpha:true});
         if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
         const asset=await CatalogImageStorage.upload('store',{spaceId,slot:'product'},processed);
         if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
@@ -285,7 +285,7 @@
       fullPreview:()=>openSheet('preview'),go:v=>goView(v),repaint:()=>paint('main')};
   }
   // Mesmo endereço-base dos outros recursos da loja (ex.: QR Code), para funcionar fora da raiz do app.
-  const studioUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/template-studio.js?v=243-tpl`,document.baseURI).href;
+  const studioUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/template-studio.js?v=24224-loja`,document.baseURI).href;
   function mountStudioThen(fn){if(studio)return fn(studio);studioLoading||=import(studioUrl()).then(m=>{studio=m.createStudio(studioApi());});studioLoading.then(()=>studio&&fn(studio)).catch(()=>toast('Não foi possível abrir o editor de fotos.',true));}
   function mountStudio(){
     const els=document.querySelectorAll('#store-v2 [data-studio]');if(!els.length||!studioOn())return;
@@ -585,7 +585,7 @@
   }
   async function uploadBannerImage(file){
     const ticket=state.sequence,spaceId=state.spaceId;
-    const processed=await ProductImages.processImage(file);
+    const processed=await ProductImages.processImage(file,{keepAlpha:true});
     if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
     const asset=await CatalogImageStorage.upload('store',{spaceId,slot:'banner'},processed);
     if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
@@ -676,12 +676,12 @@
       changedLayout();
     } else if(el.hasAttribute('data-slide-image') && event.type==='change') {
       const file=el.files?.[0]; if(!file)return;
-      if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>4*1024*1024){toast('Escolha uma imagem JPG, PNG ou WebP de até 4 MB.',true);return;}
+      if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024){toast(file.size>10*1024*1024?'A imagem passa de 10 MB. Escolha uma imagem menor.':'Formato não suportado. Escolha uma imagem JPG, PNG ou WebP.',true);return;}
       if(supportsLayout()){
         const ticket=state.sequence, spaceId=state.spaceId;
         el.disabled=true;
         try{
-          const processed=await ProductImages.processImage(file);
+          const processed=await ProductImages.processImage(file,{keepAlpha:true});
           if(ticket!==state.sequence || !el.isConnected)return;
           const asset=await CatalogImageStorage.upload('store',{spaceId,slot:'banner'},processed);
           if(ticket!==state.sequence || !el.isConnected)return;
@@ -722,7 +722,7 @@
         <details class="lo-custom"><summary>Formas de pagamento aceitas</summary><p class="lo-note">O cliente indica a preferência no pedido. Nada é cobrado pela loja online.</p><div class="lo-pay">${[['pix','Pix'],['dinheiro','Dinheiro'],['cartao','Cartão na entrega ou retirada'],['entrega','A combinar']].map(([id,label])=>`<label class="lo-check"><input type="checkbox" data-pay="${id}" ${pay.includes(id)?'checked':''} ${ro?'disabled':''}><span><b>${label}</b></span></label>`).join('')}</div></details>
       </section></div></div>`;
   }
-  const UPLOADS={logo:['Logo','Imagem quadrada. JPG, PNG ou WebP até 3 MB.'],cover:['Capa','Foto larga que aparece atrás do nome. Opcional.']};
+  const UPLOADS={logo:['Logo','Imagem quadrada. JPG, PNG ou WebP até 10 MB.'],cover:['Capa','Foto larga que aparece atrás do nome. Opcional.']};
   function uploadHtml(slot){
     const d=state.draft.settings,ro=!owner(),url=d[slot+'Url']||(slot==='cover'?d.bannerUrl:''),[label,hint]=UPLOADS[slot];
     return `<div class="lo-upload" data-upload-slot="${slot}"><span class="lo-upload-thumb lo-upload-${slot}">${url?`<img src="${esc(url)}" alt="">`:icon(slot==='logo'?'image':'image-plus')}</span><div class="lo-upload-copy"><b>${label}</b><small>${hint}</small></div><div class="lo-upload-actions"><label class="lo-btn lo-btn-quiet lo-btn-sm ${ro?'is-disabled':''}">${icon('upload')}<span>${url?'Trocar':'Enviar'}</span><input type="file" accept="image/jpeg,image/png,image/webp" data-upload="${slot}" class="lo-sr" ${ro?'disabled':''}></label>${url?`<button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-act="remove-image" data-slot="${slot}" ${ro?'disabled':''}>Remover</button>`:''}</div></div>`;
@@ -776,7 +776,7 @@
     const c=scope(),ticket=state.sequence;input.disabled=true;toast('Enviando imagem…');
     try{
       if(!window.ProductImages?.processImage||!window.CatalogImageStorage)throw Error('O serviço de imagens ainda está carregando. Tente de novo em instantes.');
-      const processed=await ProductImages.processImage(file);if(ticket!==state.sequence)return;
+      const processed=await ProductImages.processImage(file,{keepAlpha:true});if(ticket!==state.sequence)return;
       const asset=await CatalogImageStorage.upload('store',{spaceId:c.spaceId,slot},processed);if(ticket!==state.sequence)return;
       queue({t:'setting',key:slot+'Url',value:asset.imageUrl});flush();syncUpload(slot);if(slot==='logo')paint('head');toast('Imagem enviada. Salvando no rascunho…');
     }catch(e){toast(e.message||'Não foi possível enviar a imagem.',true);}finally{input.disabled=false;}

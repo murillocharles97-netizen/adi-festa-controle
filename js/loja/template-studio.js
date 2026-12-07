@@ -208,7 +208,7 @@ export function createStudio(api) {
   function guidePanel() {
     const t = th(), g = GUIDE, r = T.RATIOS[t.card.ratio], first = api.products()[0], bg = ui.photoBg || 'claro';
     return `<section class="lo-panel ts-guide" aria-labelledby="ts-guide-title"><header class="lo-panel-head"><div><h2 id="ts-guide-title">Fotos dos produtos</h2><p>Qualquer foto funciona em qualquer template e trocar de template não muda suas fotos. Estas são só sugestões.</p></div></header>
-      <div class="ts-guide-body">${exampleSvg(t.card.ratio, bg)}<dl class="ts-specs"><div><dt>Tamanho</dt><dd>${r.w} × ${r.h} px (${r.label}), como o card atual</dd></div><div><dt>Arquivo</dt><dd>${g.format}, até 3 MB</dd></div><div><dt>Fundo</dt><dd>${g.bg}</dd></div><div><dt>Posição</dt><dd>${g.place}</dd></div><div><dt>Margem segura</dt><dd>8% livre em cada lado (linha tracejada). O canto inferior direito fica para o botão de adicionar.</dd></div></dl></div>
+      <div class="ts-guide-body">${exampleSvg(t.card.ratio, bg)}<dl class="ts-specs"><div><dt>Tamanho</dt><dd>${r.w} × ${r.h} px (${r.label}), como o card atual</dd></div><div><dt>Arquivo</dt><dd>${g.format}, até 10 MB</dd></div><div><dt>Fundo</dt><dd>${g.bg}</dd></div><div><dt>Posição</dt><dd>${g.place}</dd></div><div><dt>Margem segura</dt><dd>8% livre em cada lado (linha tracejada). O canto inferior direito fica para o botão de adicionar.</dd></div></dl></div>
       <div class="ts-field"><span class="ts-label">Fundo pedido no prompt</span>${bgSeg('data-ts')}</div>
       <div class="ts-guide-actions"><button type="button" class="lo-btn lo-btn-quiet" data-ts="copy-prompt" data-v="${esc(first?.id || '')}">${icon('copy')}<span>Copiar prompt para IA</span></button><small>Cole no ChatGPT ou na IA que preferir, junto com a foto original. Depois envie a imagem pronta em Produtos › Foto na loja.</small></div></section>`;
   }
@@ -256,7 +256,7 @@ export function createStudio(api) {
     const b = BANNER_GUIDE[ui.model];
     return `<section class="lo-panel ts-guide" aria-labelledby="ts-bguide-title"><header class="lo-panel-head"><div><h2 id="ts-bguide-title">Imagens para os banners</h2><p>Tamanhos certos para os quatro modelos e para a arte própria.</p></div></header>
       <div class="ts-chips" role="tablist" aria-label="Modelo de banner">${Object.entries(B.MODELS).map(([id, m]) => `<button type="button" role="tab" aria-selected="${ui.model === id}" data-ts="model" data-v="${id}">${esc(m.name)}</button>`).join('')}</div>
-      <div class="ts-guide-body"><span class="ts-bframe" style="aspect-ratio:${b.w}/${b.h}"><i></i></span><dl class="ts-specs"><div><dt>Tamanho</dt><dd>${b.w} × ${b.h} px (${b.ratio})</dd></div><div><dt>Como aparece</dt><dd>${b.about}</dd></div><div><dt>Posição</dt><dd>${b.place}</dd></div><div><dt>Arquivo</dt><dd>JPG, PNG ou WebP até 3 MB</dd></div></dl></div>
+      <div class="ts-guide-body"><span class="ts-bframe" style="aspect-ratio:${b.w}/${b.h}"><i></i></span><dl class="ts-specs"><div><dt>Tamanho</dt><dd>${b.w} × ${b.h} px (${b.ratio})</dd></div><div><dt>Como aparece</dt><dd>${b.about}</dd></div><div><dt>Posição</dt><dd>${b.place}</dd></div><div><dt>Arquivo</dt><dd>JPG, PNG ou WebP até 10 MB</dd></div></dl></div>
       <div class="ts-guide-actions"><button type="button" class="lo-btn lo-btn-quiet" data-ts="copy-banner" data-v="${ui.model}">${icon('copy')}<span>Copiar prompt para IA</span></button><small>Sugestão para qualquer template. ${ui.model === 'art' ? 'Na arte própria, os textos fazem parte da imagem.' : 'A IA não precisa escrever textos: o banner já tem título e botão.'}</small></div></section>`;
   }
 
@@ -396,7 +396,7 @@ export function createStudio(api) {
       <label class="ts-range"><span>Posição vertical</span><input type="range" min="0" max="100" step="1" value="${w.positionY}" data-ph="positionY" ${dis()}></label>
       <button type="button" class="lo-link-btn" data-dlg="reset" ${dis()}>Voltar ao enquadramento padrão</button>
       <p class="ts-hint">A foto do cadastro do produto não muda: este ajuste vale só para a loja online.</p></div>
-      <details class="ts-ph-guide"><summary>Sugestões para uma foto melhor</summary><div class="ts-guide-body">${exampleSvg(t.card.ratio, ui.photoBg || 'claro')}<dl class="ts-specs"><div><dt>Tamanho</dt><dd>${r.w} × ${r.h} px (${r.label})</dd></div><div><dt>Arquivo</dt><dd>${g.format}, até 3 MB</dd></div><div><dt>Fundo</dt><dd>${g.bg}</dd></div><div><dt>Posição</dt><dd>${g.place}; margem livre de 8% em cada lado</dd></div></dl></div>
+      <details class="ts-ph-guide"><summary>Sugestões para uma foto melhor</summary><div class="ts-guide-body">${exampleSvg(t.card.ratio, ui.photoBg || 'claro')}<dl class="ts-specs"><div><dt>Tamanho</dt><dd>${r.w} × ${r.h} px (${r.label})</dd></div><div><dt>Arquivo</dt><dd>${g.format}, até 10 MB</dd></div><div><dt>Fundo</dt><dd>${g.bg}</dd></div><div><dt>Posição</dt><dd>${g.place}; margem livre de 8% em cada lado</dd></div></dl></div>
       <div class="ts-field"><span class="ts-label">Fundo pedido no prompt</span>${bgSeg('data-dlg')}</div>
       <div class="ts-guide-actions"><button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-dlg="prompt">${icon('copy')}<span>Copiar prompt para IA</span></button><small>Use com a foto original no ChatGPT ou na IA que preferir e envie aqui a imagem pronta.</small></div></details></div>
       <footer class="ts-dlg-foot"><button type="button" class="lo-btn lo-btn-quiet" data-dlg="close">Cancelar</button><button type="button" class="lo-btn lo-btn-primary" data-dlg="apply" ${dis()} ${busy || (w.source === 'store' && !w.url) ? 'disabled' : ''}>Aplicar na loja</button></footer>`;
@@ -423,7 +423,7 @@ export function createStudio(api) {
       if (e.target.matches('[data-ph-cut]')) { w.cut = e.target.checked; w.cutSet = true; return; }
       if (!e.target.matches('[data-ph-file]')) return;
       const file = e.target.files?.[0]; if (!file) return;
-      if (file.size > 12 * 1024 * 1024) { err = 'Escolha uma imagem de até 12 MB. Ela é reduzida antes do envio.'; paint(); return; }
+      if (file.size > 10 * 1024 * 1024) { err = 'A imagem passa de 10 MB. Escolha uma imagem menor; ela é reduzida antes do envio.'; paint(); return; }
       busy = true; err = ''; paint();
       const local = URL.createObjectURL(file), cut = detectCut(local).finally(() => URL.revokeObjectURL(local));
       try { const r2 = await api.upload(file); Object.assign(w, { source: 'store', url: r2.url, thumb: r2.thumb }); const v = await cut; if (v != null && !w.cutSet) w.cut = v; }

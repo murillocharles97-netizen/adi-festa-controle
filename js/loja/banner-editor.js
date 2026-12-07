@@ -126,7 +126,7 @@
       const src = b.model === 'art' ? '' : seg('src' + i, tab, [['product', 'Foto de produto'], ['upload', 'Enviar foto']]);
       const prods = data().products.filter(p => p.imageUrl);
       const pick = tab === 'product' ? (prods.length ? `<div class="ed-prods" role="listbox" aria-label="Produtos da loja">${prods.map(p => `<button type="button" role="option" class="ed-prod${p.id === img.productId ? ' on' : ''}" aria-selected="${p.id === img.productId}" data-e="prod" data-i="${i}" data-id="${esc(p.id)}" title="${esc(p.name)}"><img src="${esc(p.imageUrl)}" alt="${esc(p.name)}" loading="lazy">${p.stock === 0 ? '<small>Esgotado</small>' : ''}</button>`).join('')}</div>` : '<p class="ed-hint">Os produtos da loja ainda não têm foto. Envie uma imagem.</p>')
-        : `<label class="ed-upload"><input type="file" accept="image/jpeg,image/png,image/webp" data-upload="${i}"${E.busy ? ' disabled' : ''}><span>${E.busy ? 'Enviando a imagem…' : img.url ? 'Trocar imagem' : 'Escolher imagem do aparelho'}</span><small>JPG, PNG ou WebP de até 4 MB. Ideal: 1800 × 800 px.</small></label>`;
+        : `<label class="ed-upload"><input type="file" accept="image/jpeg,image/png,image/webp" data-upload="${i}"${E.busy ? ' disabled' : ''}><span>${E.busy ? 'Enviando a imagem…' : img.url ? 'Trocar imagem' : 'Escolher imagem do aparelho'}</span><small>JPG, PNG ou WebP de até 10 MB. Ideal: 1800 × 800 px.</small></label>`;
       return `<div class="ed-slot">${b.images.length > 1 || i > 0 ? `<div class="ed-slot-head"><b>${i + 1}ª foto</b>${i > 0 ? `<button type="button" class="ed-link" data-e="rmimg" data-i="${i}">Remover</button>` : ''}</div>` : ''}${src}${pick}${b.images[i] && tab === img.source ? framing(b, i) : ''}</div>`;
     }
     function form(b) {
@@ -257,7 +257,7 @@
       else if (el.dataset.t === 'url') { const v = el.value.trim(); el.setCustomValidity(!v || /^https:\/\/[^\s"'<>]{3,2000}$/i.test(v) ? '' : 'Use um endereço que comece com https://'); el.reportValidity(); b.target.url = v; commit(); }
       else if (el.dataset.upload !== undefined) {
         const n = Number(el.dataset.upload), file = el.files?.[0]; if (!file) return;
-        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 4 * 1024 * 1024) { opts.toast('Escolha uma imagem JPG, PNG ou WebP de até 4 MB.', true); return; }
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) { opts.toast(file.size > 10 * 1024 * 1024 ? 'A imagem passa de 10 MB. Escolha uma imagem menor.' : 'Formato não suportado. Escolha uma imagem JPG, PNG ou WebP.', true); return; }
         const id = b.id; E.busy = true; draw();
         try {
           const url = await opts.upload(file);

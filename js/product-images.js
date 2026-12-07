@@ -240,26 +240,58 @@
       height: Math.max(1, Math.round(height * scale)),
     };
   }
-  function render(image, maximum) {
+  // keepAlpha: imagens da loja (logo, banners, fotos sem fundo) mantêm a transparência; o catálogo segue com fundo branco.
+  function render(image, maximum, keepAlpha = false) {
     const size = dimensions(image, maximum),
       canvas = document.createElement("canvas");
     canvas.width = size.width;
     canvas.height = size.height;
-    const context = canvas.getContext("2d", { alpha: false });
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, size.width, size.height);
+    const context = canvas.getContext("2d", { alpha: keepAlpha });
+    if (!keepAlpha) {
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, size.width, size.height);
+    }
     context.drawImage(image, 0, 0, size.width, size.height);
     return { canvas, ...size };
   }
-  async function processImage(file) {
-    const image = await decode(file),
-      main = render(image, MAIN_MAX_DIMENSION),
-      thumb = render(image, THUMB_MAX_DIMENSION);
+  function transparent(canvas) {
+    try {
+      const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+      for (let i = 3; i < data.length; i += 4) if (data[i] < 250) return true;
+    } catch {}
+    return false;
+  }
+  // Limite do Storage para as imagens da loja (3 MB); fica uma folga para os metadados.
+  const STORE_MAX_BYTES = 2.9 * 1024 * 1024;
+  async function processImage(file, options = {}) {
+    const keepAlpha = options.keepAlpha === true,
+      image = await decode(file),
+      main = render(image, MAIN_MAX_DIMENSION, keepAlpha),
+      thumb = render(image, THUMB_MAX_DIMENSION, keepAlpha);
     let contentType = "image/webp",
       extension = "webp",
       mainBlob = await toBlob(main.canvas, contentType, MAIN_QUALITY),
       thumbBlob = await toBlob(thumb.canvas, contentType, THUMB_QUALITY);
-    if (!mainBlob || !thumbBlob || mainBlob.type !== "image/webp") {
+    // Aparelhos sem WebP (ex.: Safari): PNG só quando a imagem tem transparência e cabe no limite; senão JPG.
+    if (keepAlpha && (!mainBlob || !thumbBlob || mainBlob.type !== "image/webp") && transparent(thumb.canvas)) {
+      const png = await toBlob(main.canvas, "image/png"), pngThumb = await toBlob(thumb.canvas, "image/png");
+      if (png && pngThumb && png.type === "image/png" && png.size < STORE_MAX_BYTES) {
+        contentType = "image/png";
+        extension = "png";
+        mainBlob = png;
+        thumbBlob = pngThumb;
+      }
+    }
+    if (contentType !== "image/png" && (!mainBlob || !thumbBlob || mainBlob.type !== "image/webp")) {
+      if (keepAlpha) {
+        // JPG não tem transparência: fundo branco, como no catálogo.
+        for (const c of [main.canvas, thumb.canvas]) {
+          const flat = document.createElement("canvas"), ctx = flat.getContext("2d", { alpha: false });
+          flat.width = c.width; flat.height = c.height;
+          ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(c, 0, 0);
+          c.getContext("2d").drawImage(flat, 0, 0);
+        }
+      }
       contentType = "image/jpeg";
       extension = "jpg";
       mainBlob = await toBlob(main.canvas, contentType, 0.84);
@@ -268,6 +300,8 @@
     image.close?.();
     if (!mainBlob || !thumbBlob)
       throw Error("Não foi possível otimizar esta imagem.");
+    if (keepAlpha && mainBlob.size >= STORE_MAX_BYTES)
+      throw Error("A imagem ficou grande demais depois de otimizada (máximo de 3 MB). Escolha uma imagem menor.");
     return {
       mainBlob,
       thumbBlob,

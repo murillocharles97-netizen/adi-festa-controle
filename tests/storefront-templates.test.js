@@ -146,7 +146,7 @@ test('cache: todo arquivo novo com etiqueta 243-tpl está na lista do service wo
   const list = new Set(vm.runInContext('ARQUIVOS', ctx).map(f => f.replace(/^\.\//, '')));
   const refs = new Set();
   for (const file of ['js/loja/storefront-pilot.js', 'js/loja/template-studio.js', 'js/online-store-ui.js']) {
-    for (const m of read(file).matchAll(/(?<=['"`}])([./a-z0-9_-]+\.(?:js|css)\?v=243-tpl)['"`]/gi)) refs.add(path.posix.normalize(path.posix.join(m[1].startsWith('../') ? path.posix.dirname(file) : '.', m[1])).replace(/^\.\//, ''));
+    for (const m of read(file).matchAll(/(?<=['"`}])([./a-z0-9_-]+\.(?:js|css)\?v=(?:243-tpl|24224-loja))['"`]/gi)) refs.add(path.posix.normalize(path.posix.join(m[1].startsWith('../') ? path.posix.dirname(file) : '.', m[1])).replace(/^\.\//, ''));
   }
   assert.ok(refs.size >= 7, 'acha as referências');
   for (const ref of refs) { assert.ok(list.has(ref), `faltando no cache: ${ref}`); assert.ok(fs.existsSync(path.join(__dirname, '..', ref.split('?')[0])), `arquivo ausente: ${ref}`); }
@@ -167,4 +167,52 @@ test('liberação própria: "templates" no painel master exige o editor de banne
   assert.match(ui, /if\(!tplOn\(\)\)return `<nav class="lo-tabs"/, 'sem liberação, as quatro áreas de antes');
   const svc = read('functions/src/services/online-store-service.js');
   assert.match(svc, /pilot\.templates!==true\)layout=withoutTemplate\(layout\)/, 'loja pública sem template quando desligado');
+});
+
+// O Storage em produção nega a verificação que lê mais de 2 documentos do Firestore; o Emulator não aplica o limite.
+function storageDocReads(rules, matchHeader) {
+  const start = rules.indexOf(matchHeader);
+  assert.ok(start >= 0, 'bloco não encontrado: ' + matchHeader);
+  let depth = 0, end = start;
+  for (let i = start + matchHeader.length - 1; i < rules.length; i++) { if (rules[i] === '{') depth++; else if (rules[i] === '}' && --depth === 0) { end = i; break; } }
+  const block = rules.slice(start, end), defs = new Map();
+  for (const m of rules.matchAll(/function\s+(\w+)\s*\([^)]*\)\s*\{/g)) {
+    let d = 0, j = m.index + m[0].length - 1;
+    for (; j < rules.length; j++) { if (rules[j] === '{') d++; else if (rules[j] === '}' && --d === 0) break; }
+    defs.set(m[1], rules.slice(m.index + m[0].length, j));
+  }
+  const docs = new Set(), seen = new Set();
+  const walk = text => {
+    for (const m of text.matchAll(/firestore\.(?:get|exists)\(\/databases\/\(default\)\/documents\/((?:\w+\/\$\([\w.]+\)\/?)+)\)/g)) docs.add(m[1]);
+    for (const m of text.matchAll(/\b(\w+)\s*\(/g)) if (defs.has(m[1]) && !seen.has(m[1])) { seen.add(m[1]); walk(defs.get(m[1])); }
+  };
+  walk(block.replace(/function\s+\w+\s*\([^)]*\)\s*\{[\s\S]*?\n\s{6}\}/g, ''));
+  return [...docs];
+}
+
+test('imagens da loja: a regra do Storage lê no máximo 2 documentos (empresa e Espaço) e aceita PNG', () => {
+  const rules = read('storage.rules').replace(/\r\n/g, '\n');
+  const docs = storageDocReads(rules, 'match /businesses/{businessId}/catalog/spaces/{spaceId}/{slot}/{fileName} {');
+  assert.ok(docs.length <= 2, 'documentos lidos: ' + docs.join(' | '));
+  assert.deepEqual(docs.sort(), ['businesses/$(businessId)', 'financialSpaces/$(spaceId)']);
+  // O verificador enxerga o problema da regra anterior (empresa, membro e Espaço = 3 documentos).
+  const withMember = rules.replace("let data=business(businessId);\n        return signedIn()", "let data=business(businessId);\n        return member(businessId).role == 'owner' && signedIn()");
+  assert.notEqual(withMember, rules);
+  assert.equal(storageDocReads(withMember, 'match /businesses/{businessId}/catalog/spaces/{spaceId}/{slot}/{fileName} {').length, 3);
+  assert.match(rules, /data\.get\('ownerId',''\) == request\.auth\.uid/);
+  assert.match(rules, /\(webp\|jpg\|png\)\$'\)\n\s+&& request\.resource\.size < 3 \* 1024 \* 1024\n\s+&& request\.resource\.contentType\.matches\('image\/\(webp\|jpeg\|png\)'\)/);
+  // Servidor aceita o mesmo formato nos banners e fotos do layout.
+  assert.equal((read('functions/src/services/storefront-layout.js').match(/\{1,80\}\\\.\(webp\|jpg\|png\)\$\//g) || []).length, 2);
+});
+
+test('imagens da loja: transparência preservada e mensagens por causa (formato, tamanho, conexão, permissão)', () => {
+  const ui = read('js/online-store-ui.js'), pi = read('js/product-images.js'), st = read('js/firebase/catalog-image-storage.js');
+  assert.equal((ui.match(/ProductImages\.processImage\(file,\{keepAlpha:true\}\)/g) || []).length, 4, 'logo, capa, banners e fotos da loja');
+  assert.match(pi, /getContext\("2d", \{ alpha: keepAlpha \}\)/);
+  assert.match(pi, /contentType = "image\/png"/);
+  assert.match(pi, /Formato não suportado/); assert.match(pi, /menor que 10 MB/);
+  for (const msg of ['Somente a conta proprietária', 'Sua sessão expirou', 'A conexão caiu durante o envio', 'Não foi possível enviar a imagem. Tente de novo'])
+    assert.ok(st.includes(msg), msg);
+  for (const f of ['js/loja/banner-editor.js', 'js/online-store-ui.js', 'js/loja/template-studio.js'])
+    assert.doesNotMatch(read(f), /até (3|4|12) MB|> (4|12) \* 1024 \* 1024|>(4|12)\*1024\*1024/, f + ': limite único de 10 MB');
 });
