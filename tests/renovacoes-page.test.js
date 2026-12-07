@@ -367,7 +367,7 @@ test("leitura de um espaço falhando em Todos não declara total; sem espaço ca
 
 test("Central volta para Renovações; Perfil/Renovar após troca de espaço preserva a intenção de renovação", () => {
   const center = fs.readFileSync("js/mensagens-mobile.js", "utf8"), checkout = fs.readFileSync("js/checkout.js", "utf8"), sync = fs.readFileSync("js/firebase/sync.js", "utf8");
-  assert.match(center, /RETURN_LABELS = \{renovacoes:'Renovações'\}/);
+  assert.match(center, /RETURN_LABELS\s*=\s*\{[^}]*\brenovacoes:'Renovações'(?=[,}])/);
   assert.match(center, /Voltar para \$\{RETURN_LABELS\[returnRoute\]\|\|'Clientes'\}/);
   assert.match(center, /if \(back && window\.Router\?\.atual\?\.\(\) === back\)/);
   assert.doesNotMatch(checkout, /samePrincipal/, "checkout.js permanece igual à main nesta release");

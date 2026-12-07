@@ -22,6 +22,7 @@ const projectId = 'demo-veconi-v24216-qa';
 const primaryProduct = 'qa-product';
 const secondaryProduct = 'qa-other-product';
 const customerId = 'qa-client';
+const batchPaidCustomer = 'qa-batch-paid';
 const initialStock = 12;
 let app, db;
 
@@ -31,13 +32,17 @@ test.before(() => {
 });
 test.after(async () => deleteApp(app));
 
-async function setup({emptyAccount = false} = {}) {
+async function setup({emptyAccount = false, batchCustomer = false} = {}) {
   const businessId = 'qa-discount-' + randomUUID();
   const spaceId = businessId + '-space', uid = businessId + '-owner';
   process.env.VECONI_ITEM_DISCOUNT_SCOPE=businessId+':0';
   const root = db.doc('businesses/' + businessId);
   const frontend = harness({ businessId, spaceId, uid });
   const data = frontend.data();
+  if (batchCustomer) data.clientes.push({
+    ...data.clientes[0], id: batchPaidCustomer, nome: 'Cliente de venda paga QA',
+    saldo: 0, financialVersion: 0, totalComprado: 0, quantidadeVendas: 0,
+  });
   if (emptyAccount) Object.assign(data.clientes[0], {
     saldo:0,financialVersion:0,totalComprado:0,quantidadeVendas:0,workspaceGeneration:0,
     active:true,ativo:true,customerSpaceIds:[spaceId],
@@ -399,6 +404,64 @@ test('Fiado usa o líquido para saldo e recibo sem repetir o débito', async () 
     data: { businessId: fixture.businessId, spaceId: fixture.spaceId, saleId: sale.id, operationId: sale.operationId },
   });
   assert.equal(receipt.confirmed, true);
+});
+
+test('lote preserva vendas independentes e cancela uma sem reverter a outra', async () => {
+  const fixture = await setup({batchCustomer:true});
+  const saleBatchId = randomUUID();
+  const paid = discounted(fixture, 'pago', { saleBatchId, clienteId: batchPaidCustomer });
+  const credit = discounted(fixture, 'fiado', { saleBatchId });
+  assert.notEqual(paid.sale.id, credit.sale.id);
+  assert.notEqual(paid.packet.operationId, credit.packet.operationId);
+  await fixture.commit(paid.packet);
+  await fixture.commit(credit.packet);
+  for (const entry of [paid, credit]) {
+    assert.equal((await fixture.commit(structuredClone(entry.packet))).replayed, true);
+    const saved = await fixture.read('sales', entry.sale.id);
+    assert.equal(saved.saleBatchId, saleBatchId);
+    assert.equal(saved.spaceId, fixture.spaceId);
+    assert.equal(saved.clienteId, entry.sale.clienteId);
+    assertDiscounted(saved);
+  }
+  assert.equal(await fixture.count('sales'), 2);
+  assert.equal(await fixture.count('processedOperations'), 2);
+  assert.equal(await fixture.count('stockMovements'), 4);
+  assert.equal((await fixture.read('clients', batchPaidCustomer)).saldo, 0);
+  assert.equal((await fixture.read('clients', customerId)).saldo, -25.01);
+  const {saleCancellationService} = require('../../functions/src/services/sale-cancellation-service');
+  const cancellation = saleCancellationService(db);
+  const request = {auth:{uid:fixture.uid}, data:{
+    businessId:fixture.businessId, spaceId:fixture.spaceId, workspaceGeneration:0, saleId:paid.sale.id,
+  }};
+  const preview = await cancellation.preview(request);
+  const confirmation = {...request,data:{...request.data, operationId:preview.operationId,
+    fingerprint:preview.fingerprint, reason:'Cancelamento fictício QA do lote', confirmed:true,
+    refundHandling:'external_refund_confirmed',
+  }};
+  await cancellation.confirm(confirmation);
+  assert.equal((await cancellation.confirm(confirmation)).replayed, true);
+  assert.equal((await fixture.read('sales', paid.sale.id)).status, 'cancelado');
+  assert.equal((await fixture.read('sales', credit.sale.id)).status, 'fiado');
+  assert.equal((await fixture.read('clients', customerId)).saldo, -25.01);
+  assert.equal((await fixture.read('products', primaryProduct)).estoqueAtual, initialStock - 3);
+  assert.equal(await fixture.count('stockMovements'), 6);
+});
+
+test('lote permite Desfazer da última venda comum sem remover a primeira', async () => {
+  const fixture = await setup({batchCustomer:true});
+  const saleBatchId = randomUUID();
+  const itens = [{ produtoId: primaryProduct, quantidade: 1, precoOriginal: 3.3333, precoFinalUnitario: 3.3333 }];
+  const first = draft(fixture, {saleBatchId, clienteId:batchPaidCustomer, itens});
+  const last = draft(fixture, {saleBatchId, itens});
+  await fixture.commit(first.packet);
+  await fixture.commit(last.packet);
+  const {packet} = fixture.frontend.undo(last.sale.id);
+  await fixture.commit({...packet, workspaceGeneration:0, syncProtocolVersion:1, createdByAppVersion:MIN_MANAGED_VERSION});
+  assert.equal((await fixture.read('sales', first.sale.id)).status, 'pago');
+  assert.equal((await fixture.read('sales', last.sale.id)).status, 'cancelado');
+  assert.equal((await fixture.read('products', primaryProduct)).estoqueAtual, initialStock - 1);
+  assert.equal(await fixture.count('sales'), 2);
+  assert.equal(await fixture.count('stockMovements'), 3);
 });
 
 test('desconto ou subtotal incoerente é rejeitado sem efeitos comerciais', async () => {

@@ -215,6 +215,37 @@
     flush(); return result;
   }
   const cancel = seq => change(seq, current => { current.status = 'CANCELLED'; current.current = null; });
+  async function confirmSaleReceipt(record, details, assertReceiptScope) {
+    allowed();
+    const ctx = context(), at = stamp();
+    const event = { ...details, id: record.eventId, operationId: record.eventId, idempotencyKey: record.eventId, workspaceWriteId: record.eventId,
+      businessId: ctx.businessId, spaceId: record.spaceId, workspaceGeneration: record.workspaceGeneration,
+      actorUid: ctx.actorUid, actorNameSnapshot: ctx.actor.actorNameSnapshot, actorRoleSnapshot: ctx.actor.actorRoleSnapshot,
+      saleId: record.saleId, type: 'custom', messageType: 'custom', source: 'sale_receipt', channel: 'whatsapp',
+      sequenceId: 'sale-receipts', status: 'sent_confirmed', confirmedByUser: true, deliveryVerified: false,
+      sentAt: at, confirmedAt: at, createdAt: at, updatedAt: at, confirmation: 'operator',
+      preparedAt: record.createdAt, whatsappOpenedAt: record.openedAt };
+    const result = await DB.localRecords.transaction('readwrite', (store, done, fail) => {
+      const req = store.get(record.key);
+      req.onsuccess = () => {
+        try {
+          assertContext(ctx);
+          assertReceiptScope();
+          const current = req.result;
+          if (current?.status === 'sent_confirmed') return done(current);
+          if (current?.status !== 'opened' || current.openedAt !== record.openedAt || current.eventId !== event.id)
+            throw fault('Confira a abertura deste comprovante antes de confirmar o envio.');
+          const saved = { ...current, status: 'sent_confirmed', updatedAt: at };
+          write(store, saved);
+          write(store, { key: `message-event:${ctx.scope}:${event.id}`, scope: ctx.scope, kind: 'event', event, syncedAt: null, updatedAt: at });
+          done(saved);
+        } catch (error) { fail(error); }
+      };
+    });
+    assertReceiptScope();
+    void refreshHistory(ctx).then(flush).catch(() => {});
+    return result;
+  }
   async function refreshHistory(ctx) {
     const records = await DB.localRecords.list(ctx.scope); assertContext(ctx);
     histories.set(ctx.scope, records.filter(record => record.kind === 'event').map(record => record.event));
@@ -227,6 +258,7 @@
       const ctx = context(); await ready(); allowed();
       for (const record of await DB.localRecords.list(ctx.scope)) {
         if (record.kind !== 'event' || record.syncedAt) continue;
+        if (record.event.source === 'sale_receipt' && record.event.workspaceGeneration !== (DB.getWorkspaceGeneration?.() ?? 0)) continue;
         assertContext(ctx); allowed();
         await SyncFirebase.publishConfirmedMessage(record.event);
         assertContext(ctx);
@@ -247,5 +279,5 @@
   }
   addEventListener('online', flush);
   addEventListener('firebase-auth-ready', () => { if (Mensagens.canSend()) ready().then(flush).catch(error => console.error('[SEQUENCE INIT]', error)); });
-  window.MessageSequence = Object.freeze({ ready, active, start, draft, edit, prepare, markOpened, unprepare, advance, cancel, pause, history, flush, friendly, tabId });
+  window.MessageSequence = Object.freeze({ ready, active, start, draft, edit, prepare, markOpened, unprepare, advance, cancel, pause, confirmSaleReceipt, history, flush, friendly, tabId });
 })();

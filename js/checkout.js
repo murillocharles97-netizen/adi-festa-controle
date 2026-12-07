@@ -113,6 +113,8 @@ window.Checkout = (() => {
     return `<article class="pos-product ${mobile ? "mobile-catalog-card" : ""} ${variable ? "is-variable" : ""} ${recurring ? "is-recurring" : ""}" ${addAttribute}="${p.id}" data-search="${escapar(mobileSearch(p, variants))}" data-category="${escapar(norm(p.categoria))}" title="${escapar(p.nome)}"><span class="pos-qty" ${stockAttribute}="${p.id}" hidden>0</span>${!mobile && p.favorito ? '<span class="pos-favorite" aria-label="Favorito">★</span>' : ""}${content}<button class="pos-product-hit" type="button" aria-label="Adicionar ${escapar(p.nome)}"></button>${mobile || options.consignment ? "" : `<button class="sale-product-actions" type="button" data-sale-product-menu aria-haspopup="dialog" aria-label="Opções de ${escapar(p.nome)}"><i data-lucide="ellipsis-vertical"></i></button>`}</article>`;
   };
   const durationUnitLabel = (unit, value = 2) => ({ days: value === 1 ? "dia" : "dias", weeks: value === 1 ? "semana" : "semanas", months: value === 1 ? "mês" : "meses", years: value === 1 ? "ano" : "anos" }[unit] || (value === 1 ? "dia" : "dias"));
+  const batchEntry = () => window.TeamAccess?.has?.("sales.create") && window.BatchSalesUI
+    ? '<button type="button" class="btn btn-light" data-open-batch-sales>Venda em lote</button>' : "";
   function view() {
     retireSpaceDraft();
     restoreDraft();
@@ -130,7 +132,7 @@ window.Checkout = (() => {
         gridHTML: initialCatalog(),
       })}`;
     }
-    return `<div class="pos-page">${spaceBar}<div class="pos-head"><h2>Nova venda</h2><p>Toque nos produtos para adicionar à sacola.</p></div><div class="prior-sale-entry" data-prior-entry>${window.PriorSales?.actionMarkup?.()||''}</div><section class="pos-tools"><div class="pos-search-wrap"><i data-lucide="search"></i><input class="search" id="product-search" autocomplete="off" placeholder="Buscar produto, código ou categoria"><button class="icon-btn" id="clear-product-search"><i data-lucide="x"></i></button><button type="button" data-scan-sale aria-label="Ler código de barras"><i data-lucide="scan-barcode"></i></button></div><select id="pos-category"><option value="">Categorias</option>${cats.map((c) => `<option value="${escapar(norm(c))}">${escapar(c)}</option>`).join("")}</select><select id="pos-filter"><option value="todos">Todos</option><option value="favoritos">Favoritos</option><option value="estoque">Em estoque</option><option value="baixo">Estoque baixo</option></select><select id="pos-sort"><option value="favoritos">Favoritos primeiro</option><option value="nome">Nome</option><option value="vendidos">Mais vendidos</option><option value="categoria">Categoria</option><option value="preco">Preço</option></select></section><section class="pos-grid" id="pos-grid">${initialCatalog()}</section><div class="pos-summary-overlay" data-sale-cart-overlay hidden></div><section class="pos-summary" id="pos-summary" role="dialog" aria-modal="true" aria-labelledby="sale-summary-title" aria-hidden="true" hidden><div class="pos-summary-head"><div><h3 id="sale-summary-title">Carrinho</h3><p>Revise os itens, cliente e pagamento.</p></div><button class="icon-btn" id="close-sale-summary" aria-label="Fechar carrinho"><i data-lucide="x"></i></button></div><div id="cart"></div><div class="discount-grid"><div class="field"><label>Desconto em R$</label><input id="discount-value" type="number" inputmode="decimal" min="0" step=".01" value="0"></div><div class="field"><label>Desconto em %</label><input id="discount-percent" type="number" inputmode="decimal" min="0" max="100" step=".01" value="0"></div></div><div class="field"><label>Valor final da venda</label><input id="manual-total" type="number" inputmode="decimal" min="0" step=".01" value="0"></div><div id="sale-totals"></div><div class="pos-client-card" id="selected-client-card"></div><select id="sale-client" class="visually-hidden" data-deferred-customers="true"><option value="">Venda avulsa</option></select><button class="btn btn-light pos-client-select" id="open-client-picker"><i data-lucide="users"></i><span>Selecionar cliente ou venda avulsa</span></button><div class="field sale-payment-method-field"><label>Forma de pagamento</label><select id="sale-payment-method"><option value="pix">Pix</option><option value="dinheiro">Dinheiro</option><option value="cartao">Cartão</option><option value="cartao_presencial" hidden disabled>Maquininha integrada</option><option value="fiado">Fiado</option>${window.AdiFestaBuild?.installmentCreationPaused||window.OperationalReadPolicy?.restricted?.()?'':'<option value="crediario">Parcelado</option>'}</select></div>${window.InstallmentCredit?.fields()||''}<select id="sale-status" class="visually-hidden" aria-hidden="true" tabindex="-1"><option value="pago">Pago agora</option><option value="fiado">Fiado</option></select><div id="debt-preview"></div><div class="field"><label>Observação</label><textarea id="sale-note" placeholder="Opcional"></textarea></div><div class="sale-submit-feedback" id="sale-submit-feedback" role="status" aria-live="polite" hidden></div><button class="btn btn-primary" id="finish-sale" data-sale-state="normal"><i data-lucide="check"></i> Concluir venda</button></section><button class="pos-bag is-empty" id="open-sale-summary" aria-controls="pos-summary" aria-expanded="false" aria-label="Sacola vazia"><i data-lucide="shopping-bag"></i><span class="visually-hidden" id="pos-bag-label">Nenhum item selecionado</span><b class="visually-hidden" id="pos-bag-total">${dinheiro(0)}</b></button></div>`;
+    return `<div class="pos-page">${spaceBar}<div class="pos-head"><h2>Nova venda</h2><p>Toque nos produtos para adicionar à sacola.</p>${batchEntry()}</div><div class="prior-sale-entry" data-prior-entry>${window.PriorSales?.actionMarkup?.()||''}</div><section class="pos-tools"><div class="pos-search-wrap"><i data-lucide="search"></i><input class="search" id="product-search" autocomplete="off" placeholder="Buscar produto, código ou categoria"><button class="icon-btn" id="clear-product-search"><i data-lucide="x"></i></button><button type="button" data-scan-sale aria-label="Ler código de barras"><i data-lucide="scan-barcode"></i></button></div><select id="pos-category"><option value="">Categorias</option>${cats.map((c) => `<option value="${escapar(norm(c))}">${escapar(c)}</option>`).join("")}</select><select id="pos-filter"><option value="todos">Todos</option><option value="favoritos">Favoritos</option><option value="estoque">Em estoque</option><option value="baixo">Estoque baixo</option></select><select id="pos-sort"><option value="favoritos">Favoritos primeiro</option><option value="nome">Nome</option><option value="vendidos">Mais vendidos</option><option value="categoria">Categoria</option><option value="preco">Preço</option></select></section><section class="pos-grid" id="pos-grid">${initialCatalog()}</section><div class="pos-summary-overlay" data-sale-cart-overlay hidden></div><section class="pos-summary" id="pos-summary" role="dialog" aria-modal="true" aria-labelledby="sale-summary-title" aria-hidden="true" hidden><div class="pos-summary-head"><div><h3 id="sale-summary-title">Carrinho</h3><p>Revise os itens, cliente e pagamento.</p></div><button class="icon-btn" id="close-sale-summary" aria-label="Fechar carrinho"><i data-lucide="x"></i></button></div><div id="cart"></div><div class="discount-grid"><div class="field"><label>Desconto em R$</label><input id="discount-value" type="number" inputmode="decimal" min="0" step=".01" value="0"></div><div class="field"><label>Desconto em %</label><input id="discount-percent" type="number" inputmode="decimal" min="0" max="100" step=".01" value="0"></div></div><div class="field"><label>Valor final da venda</label><input id="manual-total" type="number" inputmode="decimal" min="0" step=".01" value="0"></div><div id="sale-totals"></div><div class="pos-client-card" id="selected-client-card"></div><select id="sale-client" class="visually-hidden" data-deferred-customers="true"><option value="">Venda avulsa</option></select><button class="btn btn-light pos-client-select" id="open-client-picker"><i data-lucide="users"></i><span>Selecionar cliente ou venda avulsa</span></button><div class="field sale-payment-method-field"><label>Forma de pagamento</label><select id="sale-payment-method"><option value="pix">Pix</option><option value="dinheiro">Dinheiro</option><option value="cartao">Cartão</option><option value="cartao_presencial" hidden disabled>Maquininha integrada</option><option value="fiado">Fiado</option>${window.AdiFestaBuild?.installmentCreationPaused||window.OperationalReadPolicy?.restricted?.()?'':'<option value="crediario">Parcelado</option>'}</select></div>${window.InstallmentCredit?.fields()||''}<select id="sale-status" class="visually-hidden" aria-hidden="true" tabindex="-1"><option value="pago">Pago agora</option><option value="fiado">Fiado</option></select><div id="debt-preview"></div><div class="field"><label>Observação</label><textarea id="sale-note" placeholder="Opcional"></textarea></div><div class="sale-submit-feedback" id="sale-submit-feedback" role="status" aria-live="polite" hidden></div><button class="btn btn-primary" id="finish-sale" data-sale-state="normal"><i data-lucide="check"></i> Concluir venda</button></section><button class="pos-bag is-empty" id="open-sale-summary" aria-controls="pos-summary" aria-expanded="false" aria-label="Sacola vazia"><i data-lucide="shopping-bag"></i><span class="visually-hidden" id="pos-bag-label">Nenhum item selecionado</span><b class="visually-hidden" id="pos-bag-total">${dinheiro(0)}</b></button></div>`;
   }
   const updateText = (node, value) => {
     if (node && node.textContent !== value) node.textContent = value;
@@ -1224,7 +1226,7 @@ window.Checkout = (() => {
     cart = items;
     return true;
   }
-  function discountSnapshot(quote) {
+  function discountSnapshot(quote, items = cart) {
     if (!quote) return {};
     if (quote.totalCents===0) throw Error('O total da venda após os descontos precisa ser maior que zero.');
     const {discountBreakdown} = quote;
@@ -1234,7 +1236,7 @@ window.Checkout = (() => {
       descontoTotal:(discountBreakdown.itemCents+discountBreakdown.generalCents)/100,
       valorFinal:quote.totalCents/100,valorTotal:quote.totalCents/100,
       ajusteManual:true,appliedCampaignIds:[],
-      itens:cart.map((item,index)=>{
+      itens:items.map((item,index)=>{
         const line=quote.lines[index];
         return {...item,precoBaseUnitario:item.precoBaseUnitario??item.precoOriginal,
           precoFinalUnitario:line.receiptUnit,subtotalOriginal:line.baseCents/100,subtotalFinal:line.totalCents/100,
@@ -1631,6 +1633,12 @@ window.Checkout = (() => {
     return true;
   }
   function standalone() {
+    const batchButton = document.querySelector("[data-open-batch-sales]");
+    if (batchButton) batchButton.onclick = () => {
+      if (finishing || window.PriorSales?.active?.())
+        return toast("Conclua a operação atual antes de abrir a venda em lote.", true);
+      window.BatchSalesUI.open();
+    };
     const customer = document.querySelector("#sale-client");
     if (customer?.dataset?.deferredCustomers) customer.addEventListener("focus", () => {
       delete customer.dataset.deferredCustomers;
@@ -1802,6 +1810,7 @@ window.Checkout = (() => {
     document.querySelector("#sale-note")?.addEventListener("input", () => { invalidateAttempt(); saveDraft(); });
     document.querySelector("#finish-sale").onclick = async () => {
       traceSale("[SALE] submit clicked", { finishing, items: cartCount() });
+      if (window.BatchSales?.busy?.()) return toast("Aguarde o registro das vendas em lote.", true);
       if (activeConflict && document.querySelector("#sale-payment-method")?.value === "fiado" &&
         document.querySelector("#sale-client")?.value === activeConflict.customerId) {
         dispatchEvent(new CustomEvent("resolve-sale-conflict", { detail: activeConflict }));
@@ -2315,12 +2324,16 @@ window.Checkout = (() => {
     refreshClients,
     setSaleCustomer,
     availableCustomers,
+    batchEntry,
+    batchCapabilities: () => ({canDiscount: window.TeamAccess?.has?.("sales.create") === true, canItemDiscount: canEditItemDiscount()}),
+    batchDiscountSnapshot: discountSnapshot,
+    refreshBatchDiscountAvailability: () => refreshItemDiscountAvailability(catalogPage()),
     retireSpaceDraft,
     resumeAfterReconciliation,
     finalizeTerminalPayment,
     completeTerminalPayment,
     restoreTerminalDraft,
     cartCount,
-    state: () => ({ finishing, items: cartCount(), activeOperationId: activeAttempt?.operationId || null, draftKey: draftKey() }),
+    state: () => ({ finishing: finishing || Boolean(window.BatchSales?.busy?.()), items: cartCount(), activeOperationId: activeAttempt?.operationId || null, draftKey: draftKey() }),
   };
 })();

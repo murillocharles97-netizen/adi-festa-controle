@@ -267,6 +267,8 @@ window.Vendas = (() => {
         operationId,
         idempotencyKey: operationId,
         syncPipelineVersion: 2,
+        ...(typeof d.saleBatchId === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(d.saleBatchId)
+          ? { saleBatchId: d.saleBatchId, workspaceGeneration: DB.getWorkspaceGeneration?.() ?? 0 } : {}),
         ...(monetary ? {monetaryPolicy: individual ? discountQuote.policy : window.SaleMoney.POLICY} : {}),
         ...(individual ? {discountBreakdown: discountQuote.discountBreakdown} : {}),
         clienteId: d.clienteId || null,

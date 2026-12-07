@@ -105,6 +105,136 @@ window.Mensagens=(()=>{
     const stamp=now(),id=Utils.uuid(),businessId=DB.getBusinessId?.()||window.BusinessContext?.get?.().businessId||'',actor=window.TeamAccess?.actor?.()||{},spaceId=activeSpaceId();let record;
     DB.alterar(db=>{db.messageHistory??=[];const duplicate=db.messageHistory.find(item=>String(item.operationId)===stableOperationId);if(duplicate){record=duplicate;return}const client=db.clientes.find(item=>item.id===clientId);if(!client)throw Error('Cliente não encontrado');if(!validPhone(client))throw Error('Telefone inválido. Revise o DDD e o número do cliente.');record={id,operationId:stableOperationId,idempotencyKey:stableOperationId,businessId,spaceId,actorUid:actor.actorUid||null,actorNameSnapshot:actor.actorNameSnapshot||null,actorRoleSnapshot:actor.actorRoleSnapshot||null,clientId:client.id,customerId:client.id,clientName:client.nome,phone:normalizedPhone(client),type:TYPES.includes(type)?type:'custom',messageType:TYPES.includes(type)?type:'custom',channel:'whatsapp',source,templateId:templateId||null,sequenceId:sequenceId||null,finalMessage:String(finalMessage||''),amountAtSend:type==='charge'?Math.abs(Number(scopedBalance??client.saldo??0)):null,status:'opened_whatsapp',sentAt:stamp,openedWhatsAppAt:stamp,createdAt:stamp,updatedAt:stamp};db.messageHistory.push(record);if(type==='charge'){client.lastChargeAt=stamp;client.lastChargeMessageId=id;client.atualizadoEm=stamp;db.cobrancas??=[];db.cobrancas.push({id:Utils.uuid(),operationId:stableOperationId,messageId:id,businessId,spaceId,actorUid:actor.actorUid||null,clienteId:client.id,customerId:client.id,clienteNome:client.nome,valorCobrado:record.amountAtSend,mensagem:record.finalMessage,channel:'whatsapp',status:'opened_whatsapp',sentAt:stamp,data:stamp});db.movimentacoes??=[];db.movimentacoes.push({id:Utils.uuid(),operationId:stableOperationId,businessId,spaceId,actorUid:actor.actorUid||null,clienteId:client.id,clienteNome:client.nome,tipo:'cobranca_whatsapp_aberta',valor:record.amountAtSend,status:'opened_whatsapp',messageId:id,data:stamp})}});dispatchEvent(new CustomEvent('message-history-updated',{detail:{record}}));console.info('[WHATSAPP] charge event recorded');return record}
   function markNotSent(id){DB.alterar(db=>{const item=(db.messageHistory||[]).find(entry=>entry.id===id);if(!item)return;const stamp=now();item.status='not_sent';item.updatedAt=stamp;db.cobrancas=(db.cobrancas||[]).filter(entry=>entry.messageId!==id);const movement=(db.movimentacoes||[]).find(entry=>entry.messageId===id);if(movement){movement.status='not_sent';movement.updatedAt=stamp}if(item.type==='charge'){const client=db.clientes.find(entry=>entry.id===item.clientId),previous=(db.messageHistory||[]).filter(entry=>entry.clientId===item.clientId&&entry.type==='charge'&&entry.status==='opened_whatsapp'&&entry.id!==id).sort((a,b)=>new Date(b.openedWhatsAppAt||b.createdAt)-new Date(a.openedWhatsAppAt||a.createdAt))[0];if(client){client.lastChargeAt=previous?.openedWhatsAppAt||previous?.createdAt||null;client.lastChargeMessageId=previous?.id||null;client.atualizadoEm=stamp}}});dispatchEvent(new CustomEvent('message-history-updated',{detail:{id,status:'not_sent'}}))}
+  const RECEIPT_LIMIT=20;
+  const cancelledSale=sale=>sale?.active===false||sale?.deletedAt||sale?.cancelledAt||sale?.canceledAt||
+    [sale?.status,sale?.applicationStatus].some(value=>/^(cancelad[oa]|cancelled|canceled|desfeit[oa]|venda_desfeita|estornad[oa]|refunded|source_deleted)$/.test(String(value||'').toLowerCase()));
+  function receiptScope(){
+    const businessId=DB.getBusinessId?.(),spaceId=activeSpaceId(),workspaceGeneration=DB.getWorkspaceGeneration?.()??0,
+      uid=window.FirebaseSession?.user?.uid,session=window.TeamAccess?.captureSession?.();
+    if(!canSend()||!businessId||!uid||!session||!spaceId||window.OperationalReadPolicy?.restricted?.()||
+      !window.SpaceContext?.salesSpaces?.().some(space=>space.id===spaceId))return null;
+    return {businessId,spaceId,workspaceGeneration,uid,session,key:'sale-receipts:'+JSON.stringify([businessId,workspaceGeneration,spaceId])};
+  }
+  function assertReceiptScope(origin){
+    const current=receiptScope();
+    if(!origin||current?.key!==origin.key||current.uid!==origin.uid||current.session!==origin.session)
+      throw Error('A empresa, o Espaço ou a sessão mudou. Abra a Central novamente.');
+    window.TeamAccess.assertSession(origin.session);
+  }
+  const receiptData=()=>DB.readForView?.()||DB.carregar();
+  function eligibleReceipt(sale,scope){
+    return !!sale&&!!scope&&!!sale.clienteId&&!cancelledSale(sale)&&sale.businessId===scope.businessId&&
+      sale.spaceId===scope.spaceId&&(sale.workspaceGeneration??0)===scope.workspaceGeneration&&
+      (!sale.financialSpaceId||sale.financialSpaceId===scope.spaceId)&&
+      (window.TeamAccess?.has?.('sales.viewAll')||window.TeamAccess?.canReadOperationalSales?.()||sale.actorUid===scope.uid)&&
+      window.PerformanceAccess?.recordAllowed?.(sale)!==false;
+  }
+  function receivedByOperator(data,scope){
+    return new Set((data.messageHistory||[]).filter(row=>row.source==='sale_receipt'&&row.status==='sent_confirmed'&&
+      row.confirmedByUser===true&&row.businessId===scope.businessId&&row.spaceId===scope.spaceId&&
+      (row.workspaceGeneration??0)===scope.workspaceGeneration).map(row=>row.saleId));
+  }
+  const receiptKey=(scope,saleId)=>scope.key+':'+String(saleId);
+  async function eventId(key){
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key));
+    return 'sale_receipt_'+Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
+  }
+  async function queueReceipts(saleIds){
+    const origin=receiptScope(),ids=[...new Set(saleIds)];
+    assertReceiptScope(origin);
+    if(!ids.length||ids.length>RECEIPT_LIMIT||ids.some(id=>typeof id!=='string'||!/^[-A-Za-z0-9_]{3,128}$/.test(id)))
+      throw Error('Selecione até '+RECEIPT_LIMIT+' vendas.');
+    const keys=await Promise.all(ids.map(async saleId=>[saleId,await eventId(receiptKey(origin,saleId))]));
+    assertReceiptScope(origin);
+    const data=receiptData(),sales=new Map(data.vendas.map(sale=>[sale.id,sale])),sent=receivedByOperator(data,origin),stamp=now();
+    if(ids.some(id=>!eligibleReceipt(sales.get(id),origin)))throw Error('Uma das vendas selecionadas já não está disponível neste Espaço.');
+    return DB.localRecords.transaction('readwrite',(store,done,fail)=>{
+      const result={added:0,existing:0};
+      let left=keys.length;
+      for(const [saleId,stableId] of keys){
+        const key=receiptKey(origin,saleId),req=store.get(key);
+        req.onsuccess=()=>{
+          try{
+            assertReceiptScope(origin);
+            if(req.result||sent.has(saleId))result.existing++;
+            else{
+              store.add({key,scope:origin.key,kind:'sale-receipt',saleId,eventId:stableId,
+                workspaceGeneration:origin.workspaceGeneration,spaceId:origin.spaceId,status:'prepared',createdAt:stamp,updatedAt:stamp});
+              result.added++;
+            }
+            if(--left===0)done(result);
+          }catch(error){fail(error);}
+        };
+      }
+    });
+  }
+  async function listReceipts(){
+    const origin=receiptScope();
+    if(!origin)return [];
+    const saved=await DB.localRecords.list(origin.key);
+    assertReceiptScope(origin);
+    const data=receiptData(),sales=new Map(data.vendas.map(sale=>[sale.id,sale])),sent=receivedByOperator(data,origin);
+    return saved.filter(row=>row.kind==='sale-receipt'&&eligibleReceipt(sales.get(row.saleId),origin))
+      .map(row=>({...row,
+        status:sent.has(row.saleId)?'sent_confirmed':row.status,
+        sale:sales.get(row.saleId)
+      })).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  }
+  function receiptContents(origin,saleId){
+    assertReceiptScope(origin);
+    const data=receiptData(),sale=data.vendas.find(row=>row.id===saleId),
+      client=sale&&data.clientes.find(row=>row.id===sale.clienteId);
+    if(!eligibleReceipt(sale,origin)||!client||client.active===false||client.ativo===false||client.deletedAt||
+      client.businessId&&client.businessId!==origin.businessId||
+      client.workspaceGeneration!==undefined&&client.workspaceGeneration!==origin.workspaceGeneration)
+      throw Error('Confira a venda e o cliente no Espaço de origem.');
+    if(receivedByOperator(data,origin).has(saleId))throw Error('O envio deste comprovante já foi confirmado.');
+    if(!validPhone(client))throw Error('Confira o telefone do cliente antes de abrir o WhatsApp.');
+    const text=window.Recibos.saleMessage(sale,client),phone=normalizedPhone(client);
+    return {clientId:client.id,customerId:client.id,clientName:client.nome,phone,finalMessage:text,
+      url:whatsappUrl(client,text)};
+  }
+  async function previewReceipt(saleId){
+    const origin=receiptScope(),context=receiptContents(origin,saleId);
+    const record=await DB.localRecords.read(receiptKey(origin,saleId));
+    if(!record||!['prepared','opened'].includes(record.status))throw Error('O comprovante já foi confirmado ou precisa ser encaminhado pelo Histórico.');
+    if(navigator.onLine===false||!window.FirestoreRepositories?.sales?.getSaleStatusFromServer)
+      throw Error('Conecte-se para confirmar a venda antes de compartilhá-la.');
+    const remote=await window.FirestoreRepositories.sales.getSaleStatusFromServer(saleId);
+    if(remote?.id!==saleId||remote.businessId!==origin.businessId||remote.spaceId!==origin.spaceId||
+      (remote.workspaceGeneration??0)!==origin.workspaceGeneration||cancelledSale(remote))
+      throw Error('A venda ainda não está confirmada ou foi cancelada. O comprovante permanece na Central.');
+    const current=receiptContents(origin,saleId);
+    if(current.url!==context.url||current.clientId!==context.clientId)throw Error('O comprovante mudou. Abra uma nova prévia.');
+    return {origin,record,details:current};
+  }
+  async function openReceipt(preview){
+    const {origin,record,details}=preview,current=receiptContents(origin,record.saleId);
+    if(current.clientId!==details.clientId||current.url!==details.url)throw Error('O comprovante mudou. Abra uma nova prévia.');
+    if(!openWhatsApp(details.url,{mobile:false}).opened)throw Error('O navegador não abriu o WhatsApp. Desbloqueie a janela e tente novamente.');
+    return DB.localRecords.transaction('readwrite',(store,done,fail)=>{
+      const req=store.get(record.key);
+      req.onsuccess=()=>{
+        try{
+          assertReceiptScope(origin);
+          const saved=req.result,at=now();
+          if(saved?.status==='sent_confirmed')return done(saved);
+          if(!saved||saved.eventId!==record.eventId)throw Error('Confira o comprovante na Central.');
+          const next={...saved,status:'opened',openedAt:at,updatedAt:at};
+          store.put(next);
+          done(next);
+        }catch(error){fail(error);}
+      };
+    });
+  }
+  function confirmReceipt(preview,record){
+    const {origin,details}=preview,current=receiptContents(origin,record.saleId);
+    if(current.clientId!==details.clientId||current.url!==details.url)throw Error('O comprovante mudou. Confira uma nova prévia.');
+    const {url,...event}=details;
+    return window.MessageSequence.confirmSaleReceipt(record,event,()=>assertReceiptScope(origin));
+  }
+  const saleReceipts=Object.freeze({limit:RECEIPT_LIMIT,scope:receiptScope,eligible:eligibleReceipt,
+    queue:queueReceipts,list:listReceipts,preview:previewReceipt,open:openReceipt,confirm:confirmReceipt});
   addEventListener('message-history-updated',()=>{readCache=null;readCacheQueued=false});
-  return{TYPES,DEFAULTS,ensureTemplates,templates,defaultTemplate,saveTemplate,duplicateTemplate,restoreTemplate,history,latestCharge,latestCharges,wasChargedToday,formatLastChargeDate,chargeBand,variables,resolve,canSend,normalizedPhone,validPhone,whatsappUrl,refreshCanonicalClient,openWhatsApp,registerOpened,markNotSent,dayKey};
+  return{TYPES,DEFAULTS,ensureTemplates,templates,defaultTemplate,saveTemplate,duplicateTemplate,restoreTemplate,history,latestCharge,latestCharges,wasChargedToday,formatLastChargeDate,chargeBand,variables,resolve,canSend,normalizedPhone,validPhone,whatsappUrl,refreshCanonicalClient,openWhatsApp,registerOpened,markNotSent,dayKey,saleReceipts};
 })();
