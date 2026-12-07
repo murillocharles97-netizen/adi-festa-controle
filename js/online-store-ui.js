@@ -276,11 +276,13 @@
         return {url:asset.imageUrl,thumb:asset.imageThumbUrl||''};},
       fullPreview:()=>openSheet('preview'),go:v=>goView(v),repaint:()=>paint('main')};
   }
-  function mountStudioThen(fn){if(studio)return fn(studio);studioLoading||=import(new URL('js/loja/template-studio.js?v=243-tpl',document.baseURI).href).then(m=>{studio=m.createStudio(studioApi());});studioLoading.then(()=>studio&&fn(studio)).catch(()=>toast('Não foi possível abrir o editor de fotos.',true));}
+  // Mesmo endereço-base dos outros recursos da loja (ex.: QR Code), para funcionar fora da raiz do app.
+  const studioUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/template-studio.js?v=243-tpl`,document.baseURI).href;
+  function mountStudioThen(fn){if(studio)return fn(studio);studioLoading||=import(studioUrl()).then(m=>{studio=m.createStudio(studioApi());});studioLoading.then(()=>studio&&fn(studio)).catch(()=>toast('Não foi possível abrir o editor de fotos.',true));}
   function mountStudio(){
     const els=document.querySelectorAll('#store-v2 [data-studio]');if(!els.length||!studioOn())return;
     if(!studio){
-      studioLoading||=import(new URL('js/loja/template-studio.js?v=243-tpl',document.baseURI).href).then(m=>{studio=m.createStudio(studioApi());})
+      studioLoading||=import(studioUrl()).then(m=>{studio=m.createStudio(studioApi());})
         .catch(e=>{studioLoading=null;console.warn('[Store studio]',e?.message);document.querySelectorAll('#store-v2 [data-studio] .lo-loading').forEach(el=>{el.textContent='Não foi possível abrir esta área. Verifique a conexão e tente de novo.';});});
       studioLoading.then(()=>{if(studio)mountStudio();});return;
     }
@@ -903,7 +905,7 @@
   function toast(message,error=false){const el=document.querySelector('#store-v2 .lo-toast');if(!el){window.Utils?.toast?.(message,error);return;}el.textContent=message;el.classList.toggle('is-error',!!error);el.classList.add('is-on');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('is-on'),error?6000:3200);}
   function goView(v,focus){
     if(state.view===v&&!focus)return;state.view=v;state.selecting=false;state.picked=new Set();
-    if(['layout','banners','design'].includes(v))void checkLayoutSupport(state.data,state.sequence,scope());
+    if(['layout','banners'].includes(v))void checkLayoutSupport(state.data,state.sequence,scope());
     paint('view');
     document.querySelectorAll('#store-v2 .lo-tabs [data-v]').forEach(b=>b.setAttribute('aria-current',b.dataset.v===v?'page':'false'));
     const root=document.querySelector('#store-v2');root.dataset.view=v;

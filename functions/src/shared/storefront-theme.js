@@ -34,11 +34,11 @@
 
   /* ---------- Templates ---------- */
   const TEMPLATES=Object.freeze({
-    essencial:Object.freeze({id:'essencial',name:'Essencial',about:'Minimalista e elegante: fundo neutro, fotos centralizadas e muito respiro.',
+    essencial:Object.freeze({id:'essencial',name:'Essencial',about:'Clássico e elegante: banner grande, grades organizadas e muito respiro.',
       font:'classica',density:'arejada',header:{logo:'livre',name:true,align:'centro'},card:{size:'m',style:'plano',ratio:'quadrado',fit:'contain',info:{stock:true,options:true,desc:false}},price:'simples',points:'junto',dark:'auto'}),
-    criativo:Object.freeze({id:'criativo',name:'Criativo',about:'Cores vivas, formas geométricas e cards com personalidade.',
+    criativo:Object.freeze({id:'criativo',name:'Criativo',about:'Mosaicos, blocos coloridos e seções de tamanhos variados.',
       font:'marcante',density:'normal',header:{logo:'circulo',name:true,align:'inicio'},card:{size:'m',style:'colorido',ratio:'retrato',fit:'cover',info:{stock:true,options:true,desc:false}},price:'destaque',points:'selo',dark:'claro'}),
-    imersivo:Object.freeze({id:'imersivo',name:'Imersivo',about:'Profundidade, luz e sombra: o produto parece sair da tela.',
+    imersivo:Object.freeze({id:'imersivo',name:'Imersivo',about:'Camadas, luz e profundidade, com banners de impacto.',
       font:'moderna',density:'normal',header:{logo:'circulo',name:true,align:'inicio'},card:{size:'m',style:'elevado',ratio:'quadrado',fit:'contain',info:{stock:true,options:true,desc:false}},price:'destaque',points:'junto',dark:'auto'})
   });
   const CHOICES=Object.freeze({
@@ -116,7 +116,7 @@
       if(!PID.test(id)||(allowed&&!allowed.has(id))||!p||typeof p!=='object')continue;
       const store=p.source==='store'&&typeof p.url==='string'&&p.url;
       out[id]={source:store?'store':'catalog',...(store?{url:String(p.url).slice(0,2200),thumb:typeof p.thumb==='string'?p.thumb.slice(0,2200):''}:{}),
-        fit:p.fit==='cover'?'cover':p.fit==='contain'?'contain':'',positionX:num(p.positionX,0,100,50),positionY:num(p.positionY,0,100,50),zoom:num(p.zoom,1,3,1)};
+        fit:p.fit==='cover'?'cover':p.fit==='contain'?'contain':'',positionX:num(p.positionX,0,100,50),positionY:num(p.positionY,0,100,50),zoom:num(p.zoom,1,3,1),...(typeof p.cut==='boolean'?{cut:p.cut}:{})};
       if(++n>=400)break;
     }
     return out;
@@ -185,15 +185,16 @@
     const colSecs=cols.slice(0,maxCols).map(c=>sec('collection',{collection:c.id})),rest=cols.length>maxCols?[sec('all')]:[];
     const sections=small?[sec('banners'),sec('featured'),sec('all')]
       :tpl==='criativo'?[sec('banners'),sec('categories'),sec('featured'),...colSecs,...rest]
-      :tpl==='imersivo'?[sec('featured'),sec('banners'),...colSecs,...rest]
       :[sec('banners'),sec('featured'),...colSecs,...rest];
     const colors=palette(tpl,ctx.brand||{}),themeValue=theme({template:tpl,colors});
     const out={theme:themeValue,sections,collections:cols.map(({count,...c})=>c)};
     if(!(ctx.banners||[]).length){
       const withPhoto=items.filter(i=>i.productImage),lead=withPhoto.find(i=>i.featured)||withPhoto[0],biggest=ordered[0];
-      const bg=tpl==='criativo'?themeValue.colors.header:tpl==='imersivo'?mix(themeValue.colors.page,themeValue.colors.accent,0.22):mix(themeValue.colors.page,INK,0.05);
+      // Imersivo: fundo profundo na cor da marca. Foto sem fundo (ctx.cutouts) ocupa a metade do banner; foto com fundo vira um quadro.
+      const band=hex(ctx.brand?.header)||themeValue.colors.accent,cut=new Set(ctx.cutouts||[]);
+      const bg=tpl==='criativo'?themeValue.colors.header:tpl==='imersivo'?mix(themeValue.colors.page,band,0.55):mix(themeValue.colors.page,INK,0.05);
       const banner=(n,model,fields,product)=>({id:`b-auto-${n}`,model,active:true,kicker:'',text:'',button:'',...fields,target:fields.target||{type:'catalog'},
-        images:product?[{source:'product',productId:pid(product),focus:{x:50,y:50},zoom:1}]:[],colors:{bg,fg:readable(bg)},options:{side:'end',frame:tpl==='essencial'?'card':'fill',align:'start'}});
+        images:product?[{source:'product',productId:pid(product),focus:{x:50,y:50},zoom:1}]:[],colors:{bg,fg:readable(bg)},options:{side:'end',frame:tpl==='criativo'||(tpl==='imersivo'&&product&&cut.has(pid(product)))?'fill':'card',align:'start'}});
       const list=[];
       if(lead)list.push(banner(1,'split',{title:clean(ctx.storeName||'Nossa loja',60),text:clean(ctx.welcomeText,110),button:'Ver produtos'},lead));
       const catPhoto=biggest&&withPhoto.find(i=>(i.category||'Outros')===biggest[0]&&i!==lead);

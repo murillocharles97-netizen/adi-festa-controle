@@ -8,16 +8,20 @@ const B = window.StoreBanners;
 const INK = '#15171c';
 (function loadCss() {
   if (document.querySelector('link[data-store-studio]')) return;
-  const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = new URL('css/store-studio.css?v=243-tpl', document.baseURI).href; link.dataset.storeStudio = '1';
+  const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = new URL('../../css/store-studio.css?v=243-tpl', import.meta.url).href; link.dataset.storeStudio = '1';
   document.head.appendChild(link);
 })();
 
 /* ---------- Guias de imagem (dimensões reais do layout implementado) ---------- */
-const GUIDE = {
-  essencial: { bg: 'fundo branco ou creme liso (#FFFFFF ou #F6F1E8)', light: 'luz suave e uniforme, com uma sombra leve logo abaixo do produto', place: 'produto de frente, centralizado, ocupando cerca de 70% da foto', format: 'JPG ou WebP (PNG também funciona)', tip: 'Fundo limpo e muito respiro: o template valoriza a foto centralizada.' },
-  criativo: { bg: 'fundo colorido liso ou com formas geométricas simples, com elementos gráficos ligados ao produto (confete, laços, folhas, estrelas)', light: 'luz forte e alegre; sombras marcadas são bem-vindas', place: 'produto centralizado ou um pouco deslocado, ocupando cerca de 65% da foto', format: 'JPG ou WebP', tip: 'Cores vivas combinam com o template; o produto continua sendo o foco.' },
-  imersivo: { bg: 'sem fundo: PNG com fundo transparente (o template cria a luz, a sombra de chão e a profundidade)', light: 'luz de estúdio, sem sombra no recorte', place: 'produto inteiro, sem cortes, ocupando cerca de 80% da altura', format: 'PNG com fundo transparente', tip: 'Com o fundo transparente, o produto parece flutuar sobre o palco do template.' }
+// Fotos não dependem do template: qualquer imagem funciona em qualquer um. O guia traz sugestões, não regras.
+// "bg" é o fundo pedido no prompt (o lojista escolhe); foto sem fundo é opcional.
+const PHOTO_BG = {
+  claro: { name: 'Fundo claro', prompt: 'fundo liso claro (branco, cinza-claro ou creme), com uma sombra suave logo abaixo do produto' },
+  recorte: { name: 'Sem fundo', prompt: 'sem fundo: PNG com fundo transparente, só o produto recortado, sem sombra no recorte' },
+  cor: { name: 'Fundo colorido', prompt: 'fundo liso em uma cor que combine com a embalagem, sem outros objetos' }
 };
+const GUIDE = { light: 'luz suave e uniforme, sem reflexos fortes', place: 'produto de frente, inteiro e centralizado, ocupando cerca de 70% da foto', format: 'JPG, WebP ou PNG (PNG sem fundo é opcional)',
+  bg: 'qualquer fundo funciona. Fundo liso claro costuma ficar mais limpo; sem fundo (PNG) o produto pode sair do card no Imersivo' };
 const BANNER_GUIDE = {
   split: { w: 1200, h: 1200, ratio: '1:1', about: 'Foto ao lado do texto. O banner mostra a parte central da foto e corta um pouco as bordas.', place: 'produto centralizado, com margem de 15% em volta' },
   spotlight: { w: 1200, h: 533, ratio: '9:4', about: 'A foto ocupa o banner inteiro e o texto fica por cima, do lado esquerdo.', place: 'produto no terço direito da imagem e o lado esquerdo mais limpo, para o texto' },
@@ -26,30 +30,28 @@ const BANNER_GUIDE = {
   art: { w: 1200, h: 533, ratio: '9:4', about: 'Arte pronta, enviada por você. Com um único banner no computador, ele fica mais largo (4:1).', place: 'textos e produtos na faixa central, ocupando no máximo 60% da altura' }
 };
 const PRESERVE = 'Preserve fielmente o produto: formato, cores, embalagem, logotipo, rótulos, textos e proporções. Não invente detalhes, não troque cores, não adicione outros produtos, pessoas, preços, textos ou marcas d’água.';
-function productPrompt({ template, product, store, ratio }) {
-  const g = GUIDE[template], r = T.RATIOS[ratio];
+function productPrompt({ product, store, ratio, bg = 'claro' }) {
+  const g = GUIDE, r = T.RATIOS[ratio] || T.RATIOS.quadrado;
   return [`Edite a foto anexada${product ? ` do produto "${product}"` : ''} para a loja online ${store}.`,
-    `Formato final: ${r.w} × ${r.h} px (proporção ${r.label}), ${g.format}.`,
-    `Fundo: ${g.bg}.`,
+    `Formato final: ${r.w} × ${r.h} px (proporção ${r.label}), ${bg === 'recorte' ? 'PNG' : 'JPG ou WebP'}.`,
+    `Fundo: ${(PHOTO_BG[bg] || PHOTO_BG.claro).prompt}.`,
     `Enquadramento: ${g.place}. Deixe pelo menos 8% de margem livre em cada lado e nada importante no canto inferior direito (ali fica o botão de adicionar).`,
     `Luz: ${g.light}.`, PRESERVE, 'Entregue somente a imagem final, sem moldura.'].join('\n');
 }
-function bannerPrompt({ model, template, store, product }) {
-  const b = BANNER_GUIDE[model], g = GUIDE[template] || GUIDE.essencial;
+function bannerPrompt({ model, store, product }) {
+  const b = BANNER_GUIDE[model], g = GUIDE;
   return [`Crie uma imagem para um banner da loja online ${store}${product ? ` usando a foto anexada do produto "${product}"` : ''}.`,
     `Formato final: ${b.w} × ${b.h} px (proporção ${b.ratio}), JPG ou WebP.`,
-    `Composição: ${b.place}.`, `Estilo: ${g.bg}; ${g.light}.`,
+    `Composição: ${b.place}.`, `Estilo: fundo simples e limpo, que combine com as cores da loja; ${g.light}.`,
     model === 'art' ? 'Se a arte tiver textos, use letras grandes e legíveis, dentro da faixa central.' : 'Não escreva textos na imagem: o título e o botão do banner são colocados pela VECONI.',
     product ? PRESERVE : 'Não invente produtos, preços, descontos ou marcas.', 'Entregue somente a imagem final.'].join('\n');
 }
-// Ilustração do enquadramento recomendado (sem foto real): fundo, produto, margem segura e o canto do botão.
-function exampleSvg(template, ratio = 'quadrado') {
-  const r = T.RATIOS[ratio] || T.RATIOS.quadrado, w = 120, h = Math.round(120 * r.n), cx = w / 2, cy = h / 2;
-  const bg = template === 'criativo' ? '<rect width="100%" height="100%" fill="#ffd6e4"/><circle cx="96" cy="22" r="26" fill="#ffb4cd"/><path d="M8 ' + (h - 10) + 'l18-26 18 26z" fill="#ff8fb5"/>'
-    : template === 'imersivo' ? '<defs><pattern id="ck" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#e6e6e6"/><rect x="5" y="5" width="5" height="5" fill="#e6e6e6"/></pattern></defs><rect width="100%" height="100%" fill="#fff"/><rect width="100%" height="100%" fill="url(#ck)"/>'
-    : '<rect width="100%" height="100%" fill="#f6f1e8"/><ellipse cx="' + cx + '" cy="' + (cy + h * .28) + '" rx="30" ry="5" fill="#000" opacity=".12"/>';
-  const ph = h * (template === 'imersivo' ? .62 : .5);
-  return `<svg class="ts-example" viewBox="0 0 ${w} ${h}" role="img" aria-label="Exemplo de enquadramento para o template ${T.TEMPLATES[template]?.name || ''}">${bg}
+// Ilustração do enquadramento sugerido (sem foto real): fundo escolhido, produto, margem segura e o canto do botão.
+function exampleSvg(ratio = 'quadrado', bg = 'claro') {
+  const r = T.RATIOS[ratio] || T.RATIOS.quadrado, w = 120, h = Math.round(120 * r.n), cx = w / 2, cy = h / 2, ph = h * .56;
+  const back = bg === 'recorte' ? '<defs><pattern id="ck" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#e6e6e6"/><rect x="5" y="5" width="5" height="5" fill="#e6e6e6"/></pattern></defs><rect width="100%" height="100%" fill="#fff"/><rect width="100%" height="100%" fill="url(#ck)"/>'
+    : `<rect width="100%" height="100%" fill="${bg === 'cor' ? '#ffd6e4' : '#f4f4f2'}"/><ellipse cx="${cx}" cy="${cy + ph / 2 + 3}" rx="28" ry="4.5" fill="#000" opacity=".12"/>`;
+  return `<svg class="ts-example" viewBox="0 0 ${w} ${h}" role="img" aria-label="Exemplo de enquadramento: produto centralizado com margem livre">${back}
     <rect x="${cx - 22}" y="${cy - ph / 2}" width="44" height="${ph}" rx="10" fill="#3d7b5b"/><rect x="${cx - 14}" y="${cy - ph / 2 + 8}" width="28" height="10" rx="3" fill="#fff" opacity=".8"/>
     <rect x="${w * .08}" y="${h * .08}" width="${w * .84}" height="${h * .84}" fill="none" stroke="#1d4ed8" stroke-width="1" stroke-dasharray="3 3"/>
     <circle cx="${w - 14}" cy="${h - 14}" r="9" fill="none" stroke="#b42318" stroke-width="1.2" stroke-dasharray="2 2"/></svg>`;
@@ -78,6 +80,26 @@ function sampleLogo(url) {
       } catch { resolve(null); }
     };
     img.onerror = () => resolve(null); img.src = url;
+  });
+}
+
+// Foto sem fundo: a borda da imagem é transparente (amostra de 24 × 24 px, sem biblioteca). null = não deu para ler.
+function detectCut(url) {
+  return new Promise(resolve => {
+    if (!url) { resolve(null); return; }
+    const img = new Image(), timer = setTimeout(() => done(null), 4000);
+    function done(v) { clearTimeout(timer); img.onload = img.onerror = null; resolve(v); }
+    if (!/^(blob|data):/.test(url)) img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const n = 24, c = document.createElement('canvas'); c.width = c.height = n;
+        const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, n, n);
+        const d = g.getImageData(0, 0, n, n).data; let rim = 0, clear = 0;
+        for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { if (x > 1 && y > 1 && x < n - 2 && y < n - 2) continue; rim++; if (d[(y * n + x) * 4 + 3] < 40) clear++; }
+        done(clear > rim * .6);
+      } catch { done(null); }
+    };
+    img.onerror = () => done(null); img.src = url;
   });
 }
 
@@ -119,11 +141,15 @@ export function createStudio(api) {
   const ratio = (a, b) => T.contrast(a, b).toFixed(1).replace('.', ',');
 
   /* ---------- Templates e aparência ---------- */
-  function mini(id) {
-    // Miniatura da composição de cada template (não é só troca de cor).
-    if (id === 'essencial') return '<span class="ts-mini ts-mini-essencial" aria-hidden="true"><i class="h"></i><i class="lead"></i><i class="c"></i><i class="c"></i></span>';
-    if (id === 'criativo') return '<span class="ts-mini ts-mini-criativo" aria-hidden="true"><i class="h"></i><i class="t"></i><i class="t"></i><i class="r"></i><i class="r"></i></span>';
-    return '<span class="ts-mini ts-mini-imersivo" aria-hidden="true"><i class="h"></i><i class="spot"></i><i class="r"></i><i class="r"></i></span>';
+  // Capturas reais de cada template (loja fictícia de bebidas, logo depois de gerar, sem ajustes). Só carregam aqui.
+  const shot = (id, kind) => new URL(`../../assets/loja-templates/${id}-${kind}.webp`, import.meta.url).href;
+  const thumb = id => `<img class="ts-shot" src="${shot(id, 'celular')}" width="360" height="720" alt="" loading="lazy" decoding="async">`;
+  function example(id) {
+    const x = T.TEMPLATES[id], current = th()?.template;
+    dialog(`<header class="ts-dlg-head"><div><h2>Exemplo do ${x.name}</h2><p>Loja fictícia de bebidas e lanches, logo depois de gerar, sem ajustes. Qualquer foto funciona em qualquer template.</p></div><button type="button" class="lo-icon-btn" data-dlg="close" aria-label="Fechar">${icon('x')}</button></header>
+      <div class="ts-dlg-body ts-shots"><figure><img src="${shot(id, 'exemplo-computador')}" width="960" height="1125" alt="Página inicial no computador com o template ${x.name}" decoding="async"><figcaption>Computador</figcaption></figure><figure><img src="${shot(id, 'exemplo-celular')}" width="390" height="2000" alt="Página inicial no celular com o template ${x.name}" decoding="async"><figcaption>Celular</figcaption></figure></div>
+      <footer class="ts-dlg-foot"><button type="button" class="lo-btn lo-btn-quiet" data-dlg="close">Fechar</button>${current === id || ro() ? '' : `<button type="button" class="lo-btn lo-btn-primary" data-dlg="choose">Escolher o ${x.name}</button>`}</footer>`,
+      act => { if (act === 'choose') { ui.pick = id; rerender(); return true; } }, 'ts-dialog-wide');
   }
   function templatesPanel() {
     const t = th(), current = t?.template || '', pick = ui.pick || current || 'essencial', name = T.TEMPLATES[pick].name;
@@ -132,7 +158,8 @@ export function createStudio(api) {
       : pick !== current ? `<button type="button" class="lo-btn lo-btn-primary" data-ts="ask-apply" ${dis()}>${icon('wand-sparkles')}<span>Usar o ${name}</span></button><small>Você escolhe o que manter antes de aplicar.</small>`
         : `<button type="button" class="lo-btn lo-btn-quiet" data-ts="ask-apply" data-v="regen" ${dis()}>${icon('refresh-cw')}<span>Gerar de novo</span></button><small>Em uso. Ajuste os detalhes abaixo.</small>`;
     return `<section class="lo-panel ts-templates" aria-labelledby="ts-tpl-title"><header class="lo-panel-head"><div><h2 id="ts-tpl-title">Template da loja</h2><p>${t ? 'A loja pública segue o template. O painel continua com a cara da VECONI.' : 'Escolha um ponto de partida. A VECONI monta a loja com o que você já cadastrou.'}</p></div></header>
-      <div class="ts-tpl-grid" role="radiogroup" aria-label="Templates">${Object.values(T.TEMPLATES).map(x => `<button type="button" class="ts-tpl" role="radio" aria-checked="${pick === x.id}" data-ts="pick" data-v="${x.id}">${mini(x.id)}<span class="ts-tpl-copy"><b>${x.name}${current === x.id ? '<span class="ts-badge">Em uso</span>' : ''}</b><small>${x.about}</small></span></button>`).join('')}</div>
+      <div class="ts-tpl-grid" role="radiogroup" aria-label="Templates">${Object.values(T.TEMPLATES).map(x => `<button type="button" class="ts-tpl" role="radio" aria-checked="${pick === x.id}" data-ts="pick" data-v="${x.id}">${thumb(x.id)}<span class="ts-tpl-copy"><b>${x.name}${current === x.id ? '<span class="ts-badge">Em uso</span>' : ''}</b><small>${x.about}</small></span></button>`).join('')}</div>
+      <button type="button" class="lo-link-btn ts-example-btn" data-ts="example" data-v="${pick}">${icon('maximize-2')}<span>Ver o ${name} em tamanho maior</span></button>
       <div class="ts-tpl-actions">${actions}</div>${ui.notice ? `<p class="ts-notice" role="status">${icon('circle-check')}<span>${esc(ui.notice)}</span>${ui.undo ? `<button type="button" class="lo-link-btn" data-ts="undo">Desfazer</button>` : ''}</p>` : ''}</section>`;
   }
   function suggestions() {
@@ -177,10 +204,12 @@ export function createStudio(api) {
     return `${seg('Preço', 'price', T.CHOICES.price)}${seg('Preço em pontos', 'points', T.CHOICES.points, { disabled: !loyal })}
       <p class="ts-hint">${loyal ? 'Os pontos aparecem só nos produtos com preço em pontos na campanha ativa, para clientes que podem resgatar. Aqui muda apenas a aparência: preços, saldos e regras continuam os mesmos.' : 'Os pontos aparecem quando a loja tiver resgates em pontos liberados e uma campanha ativa.'}</p>`;
   }
+  const bgSeg = attr => `<div class="ts-seg" role="radiogroup" aria-label="Fundo pedido no prompt">${Object.entries(PHOTO_BG).map(([id, x]) => `<button type="button" role="radio" aria-checked="${(ui.photoBg || 'claro') === id}" ${attr}="photo-bg" data-v="${id}">${x.name}</button>`).join('')}</div>`;
   function guidePanel() {
-    const t = th(), g = GUIDE[t.template], r = T.RATIOS[t.card.ratio], first = api.products()[0];
-    return `<section class="lo-panel ts-guide" aria-labelledby="ts-guide-title"><header class="lo-panel-head"><div><h2 id="ts-guide-title">Fotos para o ${T.TEMPLATES[t.template].name}</h2><p>${g.tip}</p></div></header>
-      <div class="ts-guide-body">${exampleSvg(t.template, t.card.ratio)}<dl class="ts-specs"><div><dt>Tamanho</dt><dd>${r.w} × ${r.h} px (${r.label})</dd></div><div><dt>Arquivo</dt><dd>${g.format}, até 3 MB</dd></div><div><dt>Fundo</dt><dd>${g.bg}</dd></div><div><dt>Posição</dt><dd>${g.place}</dd></div><div><dt>Margem segura</dt><dd>8% livre em cada lado (linha tracejada). O canto inferior direito fica para o botão de adicionar.</dd></div></dl></div>
+    const t = th(), g = GUIDE, r = T.RATIOS[t.card.ratio], first = api.products()[0], bg = ui.photoBg || 'claro';
+    return `<section class="lo-panel ts-guide" aria-labelledby="ts-guide-title"><header class="lo-panel-head"><div><h2 id="ts-guide-title">Fotos dos produtos</h2><p>Qualquer foto funciona em qualquer template e trocar de template não muda suas fotos. Estas são só sugestões.</p></div></header>
+      <div class="ts-guide-body">${exampleSvg(t.card.ratio, bg)}<dl class="ts-specs"><div><dt>Tamanho</dt><dd>${r.w} × ${r.h} px (${r.label}), como o card atual</dd></div><div><dt>Arquivo</dt><dd>${g.format}, até 3 MB</dd></div><div><dt>Fundo</dt><dd>${g.bg}</dd></div><div><dt>Posição</dt><dd>${g.place}</dd></div><div><dt>Margem segura</dt><dd>8% livre em cada lado (linha tracejada). O canto inferior direito fica para o botão de adicionar.</dd></div></dl></div>
+      <div class="ts-field"><span class="ts-label">Fundo pedido no prompt</span>${bgSeg('data-ts')}</div>
       <div class="ts-guide-actions"><button type="button" class="lo-btn lo-btn-quiet" data-ts="copy-prompt" data-v="${esc(first?.id || '')}">${icon('copy')}<span>Copiar prompt para IA</span></button><small>Cole no ChatGPT ou na IA que preferir, junto com a foto original. Depois envie a imagem pronta em Produtos › Foto na loja.</small></div></section>`;
   }
   function designHtml() {
@@ -224,26 +253,37 @@ export function createStudio(api) {
 
   /* ---------- Banners: guia de imagens ---------- */
   function bannersHtml() {
-    const t = th()?.template || 'essencial', b = BANNER_GUIDE[ui.model];
+    const b = BANNER_GUIDE[ui.model];
     return `<section class="lo-panel ts-guide" aria-labelledby="ts-bguide-title"><header class="lo-panel-head"><div><h2 id="ts-bguide-title">Imagens para os banners</h2><p>Tamanhos certos para os quatro modelos e para a arte própria.</p></div></header>
       <div class="ts-chips" role="tablist" aria-label="Modelo de banner">${Object.entries(B.MODELS).map(([id, m]) => `<button type="button" role="tab" aria-selected="${ui.model === id}" data-ts="model" data-v="${id}">${esc(m.name)}</button>`).join('')}</div>
       <div class="ts-guide-body"><span class="ts-bframe" style="aspect-ratio:${b.w}/${b.h}"><i></i></span><dl class="ts-specs"><div><dt>Tamanho</dt><dd>${b.w} × ${b.h} px (${b.ratio})</dd></div><div><dt>Como aparece</dt><dd>${b.about}</dd></div><div><dt>Posição</dt><dd>${b.place}</dd></div><div><dt>Arquivo</dt><dd>JPG, PNG ou WebP até 3 MB</dd></div></dl></div>
-      <div class="ts-guide-actions"><button type="button" class="lo-btn lo-btn-quiet" data-ts="copy-banner" data-v="${ui.model}">${icon('copy')}<span>Copiar prompt para IA</span></button><small>Estilo do template ${T.TEMPLATES[t].name}. ${ui.model === 'art' ? 'Na arte própria, os textos fazem parte da imagem.' : 'A IA não precisa escrever textos: o banner já tem título e botão.'}</small></div></section>`;
+      <div class="ts-guide-actions"><button type="button" class="lo-btn lo-btn-quiet" data-ts="copy-banner" data-v="${ui.model}">${icon('copy')}<span>Copiar prompt para IA</span></button><small>Sugestão para qualquer template. ${ui.model === 'art' ? 'Na arte própria, os textos fazem parte da imagem.' : 'A IA não precisa escrever textos: o banner já tem título e botão.'}</small></div></section>`;
   }
 
   function html(area) { return area === 'design' ? designHtml() : area === 'layout' ? layoutHtml() : bannersHtml(); }
 
   /* ---------- Gerar, trocar e desfazer ---------- */
-  const KEYS = ['theme', 'sections', 'collections', 'banners'];
+  const KEYS = ['theme', 'sections', 'collections', 'banners', 'photos'];
   const snapshot = () => Object.fromEntries(KEYS.map(k => [k, clone(L()[k])]));
   function restore(s) { const l = L(); for (const k of KEYS) { if (s[k] == null) delete l[k]; else l[k] = s[k]; } }
   function brand() {
     const st = api.settings(), s = ui.logo.sample;
     return { accent: s?.main || st.primaryColor, header: s?.edge || st.secondaryColor };
   }
-  function run(mode) {
+  // Fotos do cadastro sem fundo (até 80, destaques primeiro). Marca só o que o lojista ainda não decidiu.
+  async function cutouts() {
+    const l = L(), list = live().filter(i => i.productImage).sort((a, b) => (b.featured === true) - (a.featured === true)).slice(0, 80), found = [];
+    for (let i = 0; i < list.length; i += 8) {
+      await Promise.all(list.slice(i, i + 8).map(async it => { const p = l.photos?.[it.productId]; if (p?.source === 'store' || typeof p?.cut === 'boolean') { if (p?.cut) found.push(it.productId); return; } if (await detectCut(it.productImage) === true) found.push(it.productId); }));
+    }
+    return found;
+  }
+  async function run(mode) {
+    if (ui.running) return; ui.running = true;
     const id = ui.pick || th()?.template || 'essencial', l = L(), before = snapshot();
-    const g = T.generate(id, { items: live(), categories: api.categories(), brand: brand(), storeName: store(), welcomeText: api.settings().welcomeText, banners: l.banners });
+    let cut = []; try { cut = await cutouts(); } catch { cut = []; } finally { ui.running = false; }
+    const g = T.generate(id, { items: live(), categories: api.categories(), brand: brand(), storeName: store(), welcomeText: api.settings().welcomeText, banners: l.banners, cutouts: cut });
+    for (const pid of cut) { const p = l.photos?.[pid]; if (p?.source === 'store' || typeof p?.cut === 'boolean') continue; l.photos = { ...(l.photos || {}), [pid]: { source: 'catalog', fit: '', positionX: 50, positionY: 50, zoom: 1, ...p, cut: true } }; }
     l.theme = g.theme;
     if (mode !== 'style' || !Array.isArray(l.sections)) { l.sections = g.sections; l.collections = g.collections; }
     if (g.banners?.length && !l.banners.length) l.banners = g.banners.map(b => B.normalize(b)).filter(Boolean);
@@ -344,29 +384,32 @@ export function createStudio(api) {
     const src = () => w.source === 'store' && w.url ? w.url : p.image;
     const fit = () => w.fit || t.card.fit;
     const stage = () => `<div class="ts-ph-stage" data-ph-stage style="aspect-ratio:${r.css};background:${well}">${src() ? `<img src="${esc(src())}" alt="" draggable="false" style="object-fit:${fit()};object-position:${w.positionX}% ${w.positionY}%;transform:scale(${w.zoom});transform-origin:${w.positionX}% ${w.positionY}%;${fit() === 'contain' ? 'padding:7%;' : ''}">` : '<span class="ts-hint">Sem foto</span>'}<span class="ts-ph-add" aria-hidden="true"></span></div>`;
-    const g = GUIDE[t.template];
+    const g = GUIDE;
     const body = () => `<header class="ts-dlg-head"><div><h2>Foto na loja</h2><p>${esc(p.name)}</p></div><button type="button" class="lo-icon-btn" data-dlg="close" aria-label="Fechar">${icon('x')}</button></header>
       <div class="ts-dlg-body ts-ph"><div class="ts-ph-view">${stage()}<small>Arraste a foto para mudar a posição. Como no card do ${T.TEMPLATES[t.template].name} (${r.label}).</small></div>
       <div class="ts-ph-controls"><div class="ts-field"><span class="ts-label">Foto usada na loja</span><div class="ts-seg" role="radiogroup" aria-label="Foto usada na loja"><button type="button" role="radio" aria-checked="${w.source === 'catalog'}" data-dlg="source" data-v="catalog" ${ro() ? 'disabled' : ''}>Do cadastro</button><button type="button" role="radio" aria-checked="${w.source === 'store'}" data-dlg="source" data-v="store" ${ro() ? 'disabled' : ''}>Só da loja online</button></div></div>
       ${w.source === 'store' ? `<div class="ts-upload"><label class="lo-btn lo-btn-quiet lo-btn-sm ${ro() || busy ? 'is-disabled' : ''}">${icon('upload')}<span>${busy ? 'Enviando…' : w.url ? 'Trocar foto' : 'Enviar foto'}</span><input type="file" accept="image/jpeg,image/png,image/webp" data-ph-file class="lo-sr" ${ro() || busy ? 'disabled' : ''}></label>${w.url ? `<button type="button" class="lo-link-btn" data-dlg="restore" ${dis()}>Restaurar a foto do cadastro</button>` : ''}</div>${err ? `<p class="lo-error" role="alert">${esc(err)}</p>` : ''}` : ''}
+      <label class="lo-toggle ts-toggle"><input type="checkbox" data-ph-cut ${w.cut ? 'checked' : ''} ${dis()}><span class="lo-switch" aria-hidden="true"></span><span><b>Foto sem fundo</b><small>Com fundo transparente, o produto pode sair um pouco do card no Imersivo. A VECONI marca sozinha quando percebe.</small></span></label>
       <div class="ts-field"><span class="ts-label">Encaixe</span><div class="ts-seg" role="radiogroup" aria-label="Encaixe"><button type="button" role="radio" aria-checked="${!w.fit}" data-dlg="fit" data-v="" ${dis()}>Padrão</button><button type="button" role="radio" aria-checked="${w.fit === 'cover'}" data-dlg="fit" data-v="cover" ${dis()}>Preencher</button><button type="button" role="radio" aria-checked="${w.fit === 'contain'}" data-dlg="fit" data-v="contain" ${dis()}>Imagem inteira</button></div></div>
       <label class="ts-range"><span>Zoom <output>${Math.round(w.zoom * 100)}%</output></span><input type="range" min="1" max="3" step="0.05" value="${w.zoom}" data-ph="zoom" ${dis()}></label>
       <label class="ts-range"><span>Posição horizontal</span><input type="range" min="0" max="100" step="1" value="${w.positionX}" data-ph="positionX" ${dis()}></label>
       <label class="ts-range"><span>Posição vertical</span><input type="range" min="0" max="100" step="1" value="${w.positionY}" data-ph="positionY" ${dis()}></label>
       <button type="button" class="lo-link-btn" data-dlg="reset" ${dis()}>Voltar ao enquadramento padrão</button>
       <p class="ts-hint">A foto do cadastro do produto não muda: este ajuste vale só para a loja online.</p></div>
-      <details class="ts-ph-guide"><summary>Como fazer uma foto melhor para o ${T.TEMPLATES[t.template].name}</summary><div class="ts-guide-body">${exampleSvg(t.template, t.card.ratio)}<dl class="ts-specs"><div><dt>Tamanho</dt><dd>${r.w} × ${r.h} px (${r.label})</dd></div><div><dt>Arquivo</dt><dd>${g.format}, até 3 MB</dd></div><div><dt>Fundo</dt><dd>${g.bg}</dd></div><div><dt>Posição</dt><dd>${g.place}; margem livre de 8% em cada lado</dd></div></dl></div>
+      <details class="ts-ph-guide"><summary>Sugestões para uma foto melhor</summary><div class="ts-guide-body">${exampleSvg(t.card.ratio, ui.photoBg || 'claro')}<dl class="ts-specs"><div><dt>Tamanho</dt><dd>${r.w} × ${r.h} px (${r.label})</dd></div><div><dt>Arquivo</dt><dd>${g.format}, até 3 MB</dd></div><div><dt>Fundo</dt><dd>${g.bg}</dd></div><div><dt>Posição</dt><dd>${g.place}; margem livre de 8% em cada lado</dd></div></dl></div>
+      <div class="ts-field"><span class="ts-label">Fundo pedido no prompt</span>${bgSeg('data-dlg')}</div>
       <div class="ts-guide-actions"><button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-dlg="prompt">${icon('copy')}<span>Copiar prompt para IA</span></button><small>Use com a foto original no ChatGPT ou na IA que preferir e envie aqui a imagem pronta.</small></div></details></div>
       <footer class="ts-dlg-foot"><button type="button" class="lo-btn lo-btn-quiet" data-dlg="close">Cancelar</button><button type="button" class="lo-btn lo-btn-primary" data-dlg="apply" ${dis()} ${busy || (w.source === 'store' && !w.url) ? 'disabled' : ''}>Aplicar na loja</button></footer>`;
     const d = dialog(body(), (act, dlg, b) => {
       if (act === 'source') { w.source = b.dataset.v; paint(`[data-dlg="source"][data-v="${w.source}"]`); return; }
       if (act === 'fit') { w.fit = b.dataset.v; paint(`[data-dlg="fit"][data-v="${w.fit}"]`); return; }
-      if (act === 'restore') { w.source = 'catalog'; w.url = ''; w.thumb = ''; paint(); return; }
+      if (act === 'restore') { w.source = 'catalog'; w.url = ''; w.thumb = ''; w.cutSet = false; delete w.cut; paint(); detectCut(p.image).then(v => { if (v != null && !w.cutSet) { w.cut = v; if (d.open) paint(); } }); return; }
       if (act === 'reset') { Object.assign(w, { fit: '', positionX: 50, positionY: 50, zoom: 1 }); paint(); return; }
-      if (act === 'prompt') { copy(productPrompt({ template: t.template, product: p.name, store: store(), ratio: t.card.ratio })); return; }
+      if (act === 'prompt') { copy(productPrompt({ product: p.name, store: store(), ratio: t.card.ratio, bg: ui.photoBg })); return; }
+      if (act === 'photo-bg') { ui.photoBg = b.dataset.v; paint(`[data-dlg="photo-bg"][data-v="${ui.photoBg}"]`); const g2 = d.querySelector('.ts-ph-guide'); if (g2) g2.open = true; return; }
       if (act === 'apply') {
-        const l = L(), value = { source: w.source, ...(w.source === 'store' ? { url: w.url, thumb: w.thumb } : {}), fit: w.fit, positionX: w.positionX, positionY: w.positionY, zoom: w.zoom };
-        const plain = value.source === 'catalog' && !value.fit && value.positionX === 50 && value.positionY === 50 && value.zoom === 1;
+        const l = L(), value = { source: w.source, ...(w.source === 'store' ? { url: w.url, thumb: w.thumb } : {}), fit: w.fit, positionX: w.positionX, positionY: w.positionY, zoom: w.zoom, ...(w.cut === true || w.cutSet ? { cut: w.cut === true } : {}) };
+        const plain = value.source === 'catalog' && !value.fit && value.positionX === 50 && value.positionY === 50 && value.zoom === 1 && !('cut' in value);
         l.photos = { ...(l.photos || {}) }; if (plain) delete l.photos[productId]; else l.photos[productId] = value;
         save(); api.repaint(); api.toast('Foto da loja salva no rascunho.'); return true;
       }
@@ -375,12 +418,15 @@ export function createStudio(api) {
     function paint(focusSel) { d.innerHTML = body(); window.lucide?.createIcons?.(); if (focusSel) d.querySelector(focusSel)?.focus(); }
     function view() { const img = d.querySelector('[data-ph-stage] img'); if (img) { img.style.objectPosition = `${w.positionX}% ${w.positionY}%`; img.style.transform = `scale(${w.zoom})`; img.style.transformOrigin = `${w.positionX}% ${w.positionY}%`; } const o = d.querySelector('.ts-range output'); if (o) o.textContent = `${Math.round(w.zoom * 100)}%`; }
     d.addEventListener('input', e => { const k = e.target.dataset.ph; if (!k) return; w[k] = Number(e.target.value); view(); });
+    if (typeof w.cut !== 'boolean' && w.source === 'catalog') detectCut(p.image).then(v => { if (v != null && !w.cutSet) { w.cut = v; const c = d.querySelector('[data-ph-cut]'); if (c) c.checked = v; } });
     d.addEventListener('change', async e => {
+      if (e.target.matches('[data-ph-cut]')) { w.cut = e.target.checked; w.cutSet = true; return; }
       if (!e.target.matches('[data-ph-file]')) return;
       const file = e.target.files?.[0]; if (!file) return;
       if (file.size > 12 * 1024 * 1024) { err = 'Escolha uma imagem de até 12 MB. Ela é reduzida antes do envio.'; paint(); return; }
       busy = true; err = ''; paint();
-      try { const r2 = await api.upload(file); Object.assign(w, { source: 'store', url: r2.url, thumb: r2.thumb }); }
+      const local = URL.createObjectURL(file), cut = detectCut(local).finally(() => URL.revokeObjectURL(local));
+      try { const r2 = await api.upload(file); Object.assign(w, { source: 'store', url: r2.url, thumb: r2.thumb }); const v = await cut; if (v != null && !w.cutSet) w.cut = v; }
       catch (error) { err = error?.message || 'Não foi possível enviar a foto. Tente de novo.'; }
       finally { busy = false; if (d.open) paint(); }
     });
@@ -407,14 +453,16 @@ export function createStudio(api) {
     switch (b.dataset.ts) {
       case 'pick': ui.pick = v; ui.notice = ''; rerender(); return;
       case 'generate': if (!ro()) run('all'); return;
+      case 'example': example(v); return;
       case 'ask-apply': if (!ro()) askApply(v === 'regen'); return;
       case 'undo': if (ui.undo) { restore(ui.undo); ui.undo = null; ui.pick = th()?.template || ''; ui.notice = 'Alteração desfeita.'; save(); rerender(); } return;
       case 'set': if (ro()) return; setPath(b.dataset.path, v); save(); rerender(); return;
       case 'sugg': { if (ro()) return; const x = suggestions()[Number(v)]; Object.assign(l.theme.colors, x.colors); l.theme.header.logo = x.logo; save(); rerender(); api.toast('Cores aplicadas ao rascunho.'); return; }
       case 'fix-header': if (ro()) return; l.theme.colors.header = T.legible(l.theme.colors.header); save(); rerender(); api.toast('Tom do cabeçalho ajustado para leitura.'); return;
       case 'logo-bg': if (ro()) return; l.theme.colors.header = ui.logo.sample.edge; l.theme.header.logo = 'livre'; save(); rerender(); return;
-      case 'copy-prompt': { const p = api.products().find(x => x.id === v); copy(productPrompt({ template: th().template, product: p?.name || '', store: store(), ratio: th().card.ratio })); return; }
-      case 'copy-banner': copy(bannerPrompt({ model: v, template: th()?.template || 'essencial', store: store() })); return;
+      case 'copy-prompt': { const p = api.products().find(x => x.id === v); copy(productPrompt({ product: p?.name || '', store: store(), ratio: th().card.ratio, bg: ui.photoBg })); return; }
+      case 'photo-bg': ui.photoBg = v; rerender(); return;
+      case 'copy-banner': copy(bannerPrompt({ model: v, store: store() })); return;
       case 'model': ui.model = v; rerender(); return;
       case 'go': api.go(v); return;
       case 'sec-move': case 'col-move': {

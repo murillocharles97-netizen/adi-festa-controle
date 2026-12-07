@@ -61,10 +61,40 @@ test('geração: só dados reais, sem ofertas, descontos ou popularidade inventa
     assert.deepEqual(T.extras(g, { productIds: all }).sections, g.sections, 'saída já normalizada');
   }
   const kinds = Object.keys(T.TEMPLATES).map(id => T.generate(id, { items: festa }).sections.map(s => s.type).join());
-  assert.equal(new Set(kinds).size, 3, 'cada template monta a página de um jeito');
+  assert.ok(new Set(kinds).size >= 2, 'o Criativo abre com as categorias em blocos');
+  assert.equal(T.generate('imersivo', { items: festa }).sections[0].type, 'banners', 'o Imersivo abre com o banner de impacto');
   const small = T.generate('criativo', { items: doces });
   assert.deepEqual(small.sections.map(s => s.type), ['banners', 'featured', 'all'], 'catálogo pequeno fica simples');
   assert.equal(T.generate('essencial', { items: festa, banners: [{ id: 'b1' }] }).banners, undefined, 'banners existentes nunca são trocados');
+});
+
+test('composição: cada template monta a página com estruturas próprias, não só com cores', () => {
+  const pilot = read('js/loja/storefront-pilot.js'), shape = pilot.slice(pilot.indexOf('const SHAPE = {'), pilot.indexOf('function block('));
+  const want = { essencial: ['tp-grade'], criativo: ['tp-mosaic', 'tp-band', 'tp-varied', 'tp-tiles'], imersivo: ['tp-spot', 'tp-depth', 'tp-after-hero'] };
+  const uses = (css, c) => new RegExp(`\\.${c}(?![\\w-])`).test(css);
+  for (const [id, classes] of Object.entries(want)) {
+    const css = read(`css/store-tpl-${id}.css`);
+    for (const c of classes) { assert.ok(uses(css, c), `${id} estiliza ${c}`); if (c !== 'tp-tiles' && c !== 'tp-after-hero') assert.match(shape, new RegExp(c), `${c} sai da composição`); }
+    for (const [other, list] of Object.entries(want)) if (other !== id) for (const c of list.filter(x => x !== 'tp-tiles')) assert.ok(!uses(css, c), `${id} não reaproveita a estrutura ${c} do ${other}`);
+  }
+  assert.match(read('css/store-tpl-imersivo.css'), /prefers-reduced-motion: no-preference/, 'movimento só sem "reduzir movimento"');
+  assert.doesNotMatch(read('css/store-tpl-essencial.css'), /animation|@keyframes/, 'Essencial quase sem movimento');
+});
+
+test('fotos: independentes do template; "sem fundo" é só uma marca da foto na loja', () => {
+  const once = T.extras({ photos: { ba0: { source: 'catalog', cut: true }, ba1: { source: 'catalog', cut: 'sim' }, ba2: { source: 'catalog', cut: false } } });
+  assert.equal(once.photos.ba0.cut, true); assert.equal('cut' in once.photos.ba1, false); assert.equal(once.photos.ba2.cut, false);
+  const lead = festa.find(i => i.featured), frame = cut => T.generate('imersivo', { items: festa, cutouts: cut }).banners[0].options.frame;
+  assert.equal(frame([lead.productId]), 'fill', 'produto sem fundo ocupa a metade do banner'); assert.equal(frame([]), 'card', 'foto com fundo vira um quadro');
+  for (const id of Object.keys(T.TEMPLATES)) assert.equal(T.generate(id, { items: festa }).photos, undefined, 'gerar ou trocar de template não cria nem apaga fotos');
+  const studio = read('js/loja/template-studio.js');
+  assert.doesNotMatch(studio, /(?<!\w)GUIDE\[/, 'guia de fotos não depende do template');
+  assert.match(studio, /Qualquer foto funciona em qualquer template/); assert.match(studio, /PNG sem fundo é opcional/);
+  assert.match(studio, /function productPrompt\(\{ product, store, ratio, bg/, 'prompt para IA externa continua');
+  for (const t of Object.keys(T.TEMPLATES)) for (const kind of ['celular', 'exemplo-celular', 'exemplo-computador']) {
+    const f = path.join(__dirname, '..', 'assets', 'loja-templates', `${t}-${kind}.webp`);
+    assert.ok(fs.existsSync(f), `captura ${t}-${kind}`); assert.ok(fs.statSync(f).size < 80 * 1024, `captura ${t}-${kind} otimizada`);
+  }
 });
 
 test('categoria da loja: automática com inclusão e exclusão, ordem própria e sem duplicar produto', () => {
@@ -116,7 +146,7 @@ test('cache: todo arquivo novo com etiqueta 243-tpl está na lista do service wo
   const list = new Set(vm.runInContext('ARQUIVOS', ctx).map(f => f.replace(/^\.\//, '')));
   const refs = new Set();
   for (const file of ['js/loja/storefront-pilot.js', 'js/loja/template-studio.js', 'js/online-store-ui.js']) {
-    for (const m of read(file).matchAll(/['"`]([./a-z0-9_-]+\.(?:js|css)\?v=243-tpl)['"`]/gi)) refs.add(path.posix.normalize(path.posix.join(m[1].startsWith('../') ? path.posix.dirname(file) : '.', m[1])).replace(/^\.\//, ''));
+    for (const m of read(file).matchAll(/(?<=['"`}])([./a-z0-9_-]+\.(?:js|css)\?v=243-tpl)['"`]/gi)) refs.add(path.posix.normalize(path.posix.join(m[1].startsWith('../') ? path.posix.dirname(file) : '.', m[1])).replace(/^\.\//, ''));
   }
   assert.ok(refs.size >= 7, 'acha as referências');
   for (const ref of refs) { assert.ok(list.has(ref), `faltando no cache: ${ref}`); assert.ok(fs.existsSync(path.join(__dirname, '..', ref.split('?')[0])), `arquivo ausente: ${ref}`); }

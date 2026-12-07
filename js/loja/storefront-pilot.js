@@ -130,7 +130,7 @@ export function createPilot(api) {
     if (!v && !p) return null;
     const store = p?.source === 'store' && p.url;
     return { src: store ? (p.thumb || p.url) : item.productImage, main: store ? p.url : '',
-      pres: { fit: p?.fit || v?.theme.card.fit || 'cover', positionX: p?.positionX ?? 50, positionY: p?.positionY ?? 50, zoom: p?.zoom ?? 1 } };
+      pres: { fit: p?.fit || v?.theme.card.fit || 'cover', positionX: p?.positionX ?? 50, positionY: p?.positionY ?? 50, zoom: p?.zoom ?? 1 }, cut: p?.cut === true };
   }
   function cardBadge(item) {
     const p = loyalty() && theme()?.theme.points === 'selo' ? itemPoints(item) : 0;
@@ -143,21 +143,27 @@ export function createPilot(api) {
   }
   const composes = category => !!theme() && (!category || String(category).startsWith('col:'));
   const HOME_LIMIT = 8;
-  // Composição de cada template: Essencial abre os destaques com um produto grande, Criativo usa fileiras roláveis,
-  // Imersivo põe o primeiro destaque em palco (foto grande ao lado do nome) e as categorias em fileiras.
-  const SHAPE = { essencial: { featured: 'tp-lead', col: '' }, criativo: { featured: 'tp-rail', col: 'tp-rail' }, imersivo: { featured: 'tp-spot', col: 'tp-rail' } };
-  function block(kind, title, items, card, more) {
+  // Composição de cada template (estrutura, não só cor):
+  // Essencial: grades tradicionais em todas as seções. Criativo: destaques em mosaico e categorias que alternam
+  // carrossel em faixa colorida com grade de tamanhos variados. Imersivo: primeiro destaque em palco e fileiras em camadas.
+  const SHAPE = {
+    essencial: { featured: () => 'tp-grade', col: () => 'tp-grade' },
+    criativo: { featured: () => 'tp-mosaic', col: n => n % 2 ? 'tp-grade tp-varied' : 'tp-rail tp-band' },
+    imersivo: { featured: () => 'tp-spot', col: () => 'tp-rail tp-depth' }
+  };
+  function block(kind, title, items, card, more, n = 0, extra = '') {
     if (!items.length) return '';
-    const shown = items.slice(0, HOME_LIMIT), id = `tp-${kind}-${Math.random().toString(36).slice(2, 7)}`;
-    const shape = SHAPE[theme().theme.template]?.[kind === 'featured' ? 'featured' : 'col'] || '';
-    return `<section class="sf-section tp-sec tp-${kind} ${shape}" aria-labelledby="${id}"><header class="sf-section-head tp-head"><h2 id="${id}" tabindex="-1">${esc(title)}</h2>${more && items.length > shown.length ? `<button type="button" class="tp-more" data-cat="${esc(more)}">Ver todos <span>(${items.length})</span></button>` : ''}</header>
-      <div class="tp-row" data-n="${shown.length}">${shown.map((i, n) => card(i, n === 0 ? 'tp-first' : '')).join('')}</div></section>`;
+    const shape = SHAPE[theme().theme.template]?.[kind === 'featured' ? 'featured' : 'col']?.(n) || '';
+    // Na grade de tamanhos variados o primeiro card ocupa duas colunas: 7 produtos fecham as fileiras.
+    const shown = items.slice(0, shape.includes('tp-varied') ? HOME_LIMIT - 1 : HOME_LIMIT), id = `tp-${kind}-${Math.random().toString(36).slice(2, 7)}`;
+    return `<section class="sf-section tp-sec tp-${kind} ${shape}${extra}" aria-labelledby="${id}"><header class="sf-section-head tp-head"><h2 id="${id}" tabindex="-1">${esc(title)}</h2>${more && items.length > shown.length ? `<button type="button" class="tp-more" data-cat="${esc(more)}">Ver todos <span>(${items.length})</span></button>` : ''}</header>
+      <div class="tp-row" data-n="${shown.length}">${shown.map((i, k) => card(i, k === 0 ? 'tp-first' : '')).join('')}</div></section>`;
   }
-  function tiles(title) {
+  function tiles(title, extra = '') {
     const list = collections().filter(c => c.menu).map(c => ({ c, items: members(c) })).filter(x => x.items.length);
     if (list.length < 2) return '';
     const img = items => { const i = items.find(x => photo(x)?.src || x.productImage); const src = i ? (photo(i)?.src || i.productImage) : ''; return src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : ''; };
-    return `<section class="sf-section tp-sec tp-cats" aria-label="${esc(title || 'Categorias')}">${title ? `<header class="sf-section-head tp-head"><h2>${esc(title)}</h2></header>` : ''}<div class="tp-tiles">${list.map(({ c, items }, n) => `<button type="button" class="tp-tile" data-cat="col:${esc(c.id)}" style="--n:${n % 4}"><span class="tp-tile-img">${img(items)}</span><b>${esc(c.name)}</b><small>${items.length} ${items.length === 1 ? 'produto' : 'produtos'}</small></button>`).join('')}</div></section>`;
+    return `<section class="sf-section tp-sec tp-cats${extra}" aria-label="${esc(title || 'Categorias')}">${title ? `<header class="sf-section-head tp-head"><h2>${esc(title)}</h2></header>` : ''}<div class="tp-tiles">${list.map(({ c, items }, n) => `<button type="button" class="tp-tile" data-cat="col:${esc(c.id)}" style="--n:${n % 4}"><span class="tp-tile-img">${img(items)}</span><b>${esc(c.name)}</b><small>${items.length} ${items.length === 1 ? 'produto' : 'produtos'}</small></button>`).join('')}</div></section>`;
   }
   // Página inicial montada pelas seções do template. ctx: card(), visible() (lotes), featured e sortItems da loja.
   function home(ctx) {
@@ -169,12 +175,15 @@ export function createPilot(api) {
       return `<section class="sf-section tp-sec tp-colview" aria-labelledby="tp-colview"><header class="sf-section-head tp-head"><h2 id="tp-colview" tabindex="-1">${esc(c.name)}</h2><small>${items.length} ${items.length === 1 ? 'produto' : 'produtos'}</small></header><div class="sf-grid tp-grid">${ctx.visible(items).map(i => ctx.card(i)).join('')}</div></section>`;
     }
     const secs = homeSections(), layout = designed();
+    // A primeira seção depois do banner de abertura recebe tp-after-hero (o Imersivo a sobrepõe ao banner).
+    let cols = 0; const hero = secs[0]?.type === 'banners' && !!banners('top');
     return secs.map((s, n) => {
+      const after = hero && n === 1 ? ' tp-after-hero' : '';
       if (s.type === 'banners') return n === 0 ? '' : banners('main');
-      if (s.type === 'featured') return layout.featured === false ? '' : block('featured', s.title || layout.home?.featuredTitle || 'Destaques', ctx.featured, ctx.card, '');
-      if (s.type === 'categories') return tiles(s.title);
-      if (s.type === 'collection') { const c = collections().find(x => x.id === s.collection); return c ? block('col', s.title || c.name, members(c), ctx.card, `col:${c.id}`) : ''; }
-      if (s.type === 'all') { const items = ctx.sortItems(live()); return items.length ? `<section class="sf-section tp-sec tp-all" aria-labelledby="tp-all"><header class="sf-section-head tp-head"><h2 id="tp-all" tabindex="-1">${esc(s.title || 'Todos os produtos')}</h2></header><div class="sf-grid tp-grid">${ctx.visible(items).map(i => ctx.card(i)).join('')}</div></section>` : ''; }
+      if (s.type === 'featured') return layout.featured === false ? '' : block('featured', s.title || layout.home?.featuredTitle || 'Destaques', ctx.featured, ctx.card, '', 0, after);
+      if (s.type === 'categories') return tiles(s.title, after);
+      if (s.type === 'collection') { const c = collections().find(x => x.id === s.collection); return c ? block('col', s.title || c.name, members(c), ctx.card, `col:${c.id}`, cols++, after) : ''; }
+      if (s.type === 'all') { const items = ctx.sortItems(live()); return items.length ? `<section class="sf-section tp-sec tp-all${after}" aria-labelledby="tp-all"><header class="sf-section-head tp-head"><h2 id="tp-all" tabindex="-1">${esc(s.title || 'Todos os produtos')}</h2></header><div class="sf-grid tp-grid">${ctx.visible(items).map(i => ctx.card(i)).join('')}</div></section>` : ''; }
       return '';
     }).join('');
   }

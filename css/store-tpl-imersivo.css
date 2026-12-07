@@ -1,30 +1,73 @@
-/* Template Imersivo — palco: fundo profundo com luz, cabeçalho translúcido e produtos flutuando com sombra.
-   Funciona melhor com fotos em PNG transparente: o próprio template aplica a profundidade. */
+/* Template Imersivo — palco: fundo profundo com luz, banner de abertura de ponta a ponta que se funde na página,
+   a primeira seção sobreposta ao banner, produtos que saem do card e seções que surgem ao rolar.
+   Serve para qualquer foto: só a foto sem fundo (marcada em Foto na loja) passa da borda do card. */
 .sf[data-tpl="imersivo"] { --t-r: 20px;
   background: radial-gradient(900px 520px at 78% -8%, color-mix(in srgb, var(--t-accent) 24%, transparent), transparent 62%),
     radial-gradient(760px 460px at -12% 26%, color-mix(in srgb, var(--t-header) 55%, transparent), transparent 64%), var(--t-page); }
 .sf[data-tpl="imersivo"] .vt-top { background: color-mix(in srgb, var(--t-header) 74%, transparent); border-bottom-color: color-mix(in srgb, var(--t-on-header) 10%, transparent);
   -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); }
 .sf[data-tpl="imersivo"] .tp-head h2 { font-size: clamp(22px, 3vw, 34px); font-weight: calc(var(--t-font-w) - 150); }
-.sf[data-tpl="imersivo"] .sf-card-img { overflow: visible; background: radial-gradient(70% 62% at 50% 42%, color-mix(in srgb, var(--t-accent) 20%, var(--t-well)), var(--t-well) 72%); }
-.sf[data-tpl="imersivo"] .sf-card-img img { position: relative; z-index: 1; border-radius: inherit; }
-.sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"] img { padding: 9%; border-radius: 0; translate: 0 -5%; filter: drop-shadow(0 20px 18px rgba(0, 0, 0, .34)); }
-/* Sombra de chão sob o produto. */
-.sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"]::after { content: ""; position: absolute; left: 24%; right: 24%; bottom: 8%; height: 6%; border-radius: 50%; background: rgba(0, 0, 0, .38); filter: blur(7px); }
+
+/* Banner de abertura de ponta a ponta, com o pé esmaecendo no fundo da página. */
+.sf[data-tpl="imersivo"] .vt-banners.vt-wrap { position: relative; width: 100%; max-width: none; padding: 0; }
+.sf[data-tpl="imersivo"] .vt-banners.vt-wrap .sb-rail { grid-auto-columns: 100%; gap: 0; margin: 0; padding: 0; scroll-padding: 0; }
+.sf[data-tpl="imersivo"] .vt-banners.vt-wrap .sb { --sb-radius: 0px; }
+.sf[data-tpl="imersivo"] .vt-banners.vt-wrap .sb:not(.sb-art) { aspect-ratio: 3 / 2; }
+.sf[data-tpl="imersivo"] .vt-banners.vt-wrap .sb .sb-text { padding-bottom: clamp(40px, 22cqh, 120px); }
+.sf[data-tpl="imersivo"] .vt-banners.vt-wrap::after { content: ""; position: absolute; inset: auto 0 0; height: 34%; background: linear-gradient(180deg, transparent, var(--t-page)); pointer-events: none; }
+.sf[data-tpl="imersivo"] .vt-banners.vt-wrap .sb-dots { position: absolute; z-index: 2; top: 12px; right: 16px; padding: 0; }
+.sf[data-tpl="imersivo"] .vt-banners.vt-wrap .sb-dots i { background: rgba(255, 255, 255, .35); }
+.sf[data-tpl="imersivo"] .vt-banners.vt-wrap .sb-dots i.on { background: #fff; }
+.sf[data-tpl="imersivo"] .vt-banners:not(.vt-wrap) .sb { --sb-radius: 22px; box-shadow: 0 30px 60px -30px color-mix(in srgb, var(--t-accent) 70%, #000); }
+/* Camadas: a primeira seção sobe por cima do pé do banner. */
+.sf[data-tpl="imersivo"] .sf-main > .tp-after-hero { position: relative; z-index: 2; margin-top: -56px; }
+
+/* Cards de vidro com luz no topo. */
+.sf[data-tpl="imersivo"] .sf-card-img { background: radial-gradient(70% 62% at 50% 42%, color-mix(in srgb, var(--t-accent) 20%, var(--t-well)), var(--t-well) 72%); }
 .sf[data-tpl="imersivo"] .sf-card-img > :is(.sf-flag, .tp-pts-badge) { z-index: 2; }
 .sf[data-tpl="imersivo"][data-card="elevado"] .sf-card { border: 1px solid var(--t-line); background: linear-gradient(180deg, color-mix(in srgb, var(--t-surface) 88%, #fff), var(--t-surface) 55%);
   box-shadow: 0 1px 0 color-mix(in srgb, #fff 8%, transparent) inset, 0 24px 44px -24px rgba(0, 0, 0, .55); }
 .sf[data-tpl="imersivo"] .sf-card-name { font-size: 15px; font-weight: 600; }
 .sf[data-tpl="imersivo"] .sf-add { box-shadow: 0 8px 18px -8px color-mix(in srgb, var(--t-accent) 80%, #000); }
-/* Palco: o primeiro destaque ocupa a largura toda, foto grande de um lado e nome e preço do outro. */
+
+/* Foto sem fundo em "Imagem inteira": o fundo do card começa mais abaixo e o produto passa da borda de cima,
+   com sombra de chão. Fotos com fundo ou em "Preencher o card" continuam dentro do card. */
+.sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"][data-cut] { overflow: visible; background: none; }
+.sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"][data-cut]::before { content: ""; position: absolute; inset: 16% 0 0; border-radius: inherit;
+  background: radial-gradient(70% 70% at 50% 30%, color-mix(in srgb, var(--t-accent) 26%, var(--t-well)), var(--t-well) 74%); }
+.sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"][data-cut] img { position: relative; z-index: 1; padding: 0 6% 12%; translate: 0 -14%; filter: drop-shadow(0 18px 14px rgba(0, 0, 0, .38)); }
+.sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"][data-cut]::after { content: ""; position: absolute; left: 26%; right: 26%; bottom: 9%; height: 6%; border-radius: 50%; background: rgba(0, 0, 0, .42); filter: blur(7px); }
+.sf[data-tpl="imersivo"] :is(.tp-row, .sf-grid):has(.sf-card-img[data-fit="contain"][data-cut]) { padding-top: 24px; }
+
+/* Palco: o primeiro destaque ocupa a largura toda, com o produto grande e o nome ao lado. */
 .sf[data-tpl="imersivo"] .tp-spot .tp-first { --t-pad: 14px; grid-column: 1 / -1; }
-.sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-card-img { aspect-ratio: 1; background: radial-gradient(60% 55% at 50% 45%, color-mix(in srgb, var(--t-accent) 34%, var(--t-well)), var(--t-well) 75%); }
+.sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-card-img { aspect-ratio: 1; }
+.sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-card-img[data-fit="contain"][data-cut] img { translate: 0 -10%; scale: 1.08; }
 .sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-card-name { -webkit-line-clamp: 3; font-family: var(--t-font); font-size: clamp(22px, 4vw, 38px); font-weight: var(--t-font-w); letter-spacing: var(--t-font-ls); line-height: 1.08; }
 .sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-card-price { font-size: clamp(18px, 2.4vw, 24px); }
-.sf[data-tpl="imersivo"] .tp-tile { min-height: 150px; border-color: color-mix(in srgb, var(--t-ink) 14%, transparent); background: color-mix(in srgb, var(--t-surface) 72%, transparent);
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+
+/* Fileiras: cards um pouco maiores e com espaço para o produto passar da borda. */
+.sf[data-tpl="imersivo"] .tp-depth .tp-row { grid-auto-columns: calc((100% - var(--t-gap)) / 1.6); padding-bottom: 26px; }
+
+.sf[data-tpl="imersivo"] .tp-tile { min-height: 150px; border-color: color-mix(in srgb, var(--t-ink) 14%, transparent); background: color-mix(in srgb, var(--t-surface) 86%, transparent); }
 .sf[data-tpl="imersivo"] .tp-tile-img { top: 6px; width: 54%; filter: drop-shadow(0 14px 12px rgba(0, 0, 0, .35)); }
+
+/* Movimento leve: o card sobe no toque do mouse e as seções surgem ao rolar (só sem "reduzir movimento"). */
+@media (prefers-reduced-motion: no-preference) {
+  .sf[data-tpl="imersivo"] .sf-card { transition: translate .3s ease, box-shadow .3s ease; }
+  @media (hover: hover) { .sf[data-tpl="imersivo"] .sf-card:hover { translate: 0 -4px; } }
+  @supports (animation-timeline: view()) {
+    .sf[data-tpl="imersivo"] .sf-main > .tp-sec:not(.tp-after-hero) { animation: tp-rise linear both; animation-timeline: view(); animation-range: entry 0% entry 30%; }
+  }
+}
+@keyframes tp-rise { from { opacity: .25; translate: 0 32px; } }
+
 @media (min-width: 720px) {
+  .sf[data-tpl="imersivo"] .vt-banners.vt-wrap .sb:not(.sb-art) { aspect-ratio: 12 / 5; max-height: min(72vh, 620px); }
+  .sf[data-tpl="imersivo"] .vt-banners.vt-wrap .sb .sb-text { padding-left: max(32px, calc((100vw - 1240px) / 2 + 32px)); }
+  .sf[data-tpl="imersivo"] .vt-banners.vt-wrap .sb-dots { top: auto; right: auto; bottom: 84px; left: max(32px, calc((100vw - 1240px) / 2 + 32px)); }
+  .sf[data-tpl="imersivo"] .sf-main > .tp-after-hero { margin-top: -96px; }
+  .sf[data-tpl="imersivo"] .tp-depth .tp-row { grid-auto-columns: var(--t-col); }
   .sf[data-tpl="imersivo"] .tp-spot .tp-first { --t-pad: 22px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; gap: 28px; }
   .sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-add { top: auto; right: 22px; bottom: 22px; width: 48px; height: 48px; margin: 0; }
   .sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-card-open { display: contents; }

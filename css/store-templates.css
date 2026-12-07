@@ -43,7 +43,7 @@
 .sf[data-tpl][data-logo="quadrado"] .vt-logo { border-radius: 8px; }
 /* Sem moldura: a logo fica solta no cabeçalho. Com o cabeçalho na cor do fundo da logo, ela não vira um quadrado isolado. */
 .sf[data-tpl][data-logo="livre"] .vt-logo { width: auto; max-width: 150px; height: 42px; border-radius: 0; background: none; overflow: visible; }
-.sf[data-tpl][data-logo="livre"] .vt-logo img { width: auto; max-width: 150px; height: 100%; object-fit: contain; background: none; }
+.sf[data-tpl][data-logo="livre"] .vt-logo img { width: auto; max-width: 150px; height: 42px; object-fit: contain; background: none; }
 .sf[data-tpl] .sf-top { background: var(--t-surface); color: var(--t-ink); }
 
 /* ---------- Seções ---------- */
@@ -100,7 +100,7 @@
 
 @media (min-width: 720px) {
   .sf[data-tpl] .vt-logo { width: 44px; height: 44px; }
-  .sf[data-tpl][data-logo="livre"] .vt-logo { height: 50px; }
+  .sf[data-tpl][data-logo="livre"] .vt-logo, .sf[data-tpl][data-logo="livre"] .vt-logo img { height: 50px; }
   .sf[data-tpl] .tp-rail .tp-row, .sf[data-tpl] .tp-row.tp-rail { grid-auto-columns: var(--t-col); margin: 0; padding: 4px 0 10px; }
   .sf[data-tpl] .sf-main .vt-banners .sb-rail { margin: 0; padding: 0; scroll-padding: 0; }
   /* Cabeçalho centralizado: a marca fica no meio, a busca à esquerda e as ações à direita. */

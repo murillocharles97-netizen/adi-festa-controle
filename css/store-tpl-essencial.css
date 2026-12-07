@@ -1,30 +1,45 @@
-/* Template Essencial — galeria: fundo neutro, foto centralizada no meio de muito respiro, tipografia clássica. */
-.sf[data-tpl="essencial"] { --t-r: 6px; }
+/* Template Essencial — vitrine clássica: um banner de abertura grande, grades regulares em todas as seções,
+   cards minimalistas, tipografia elegante e muito respiro. Quase sem movimento. Serve para qualquer foto. */
+.sf[data-tpl="essencial"] { --t-r: 4px; }
 .sf[data-tpl="essencial"] .vt-top { border-bottom: 1px solid color-mix(in srgb, var(--t-on-header) 12%, transparent); }
-.sf[data-tpl="essencial"] .vt-cats { gap: 26px; }
+.sf[data-tpl="essencial"] .vt-cats { gap: 28px; }
 .sf[data-tpl="essencial"] .vt-cats button { font-size: 13.5px; letter-spacing: .01em; }
-.sf[data-tpl="essencial"] .tp-head { padding-top: 6px; }
-.sf[data-tpl="essencial"] .tp-head h2 { font-size: clamp(21px, 2.6vw, 30px); }
+
+/* Banner de abertura: um por vez, na largura toda e mais alto que nos outros templates. */
+.sf[data-tpl="essencial"] .vt-banners.vt-wrap { padding: 0; }
+.sf[data-tpl="essencial"] .vt-banners .sb-rail { grid-auto-columns: 100%; gap: 0; margin: 0; padding: 0; scroll-padding: 0; }
+.sf[data-tpl="essencial"] .vt-banners .sb { --sb-radius: 0px; }
+.sf[data-tpl="essencial"] .vt-banners .sb:not(.sb-art) { aspect-ratio: 3 / 2; }
+.sf[data-tpl="essencial"] .vt-banners .sb-dots { padding-top: 12px; }
+.sf[data-tpl="essencial"] .vt-banners .sb-dots i { width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--t-ink) 22%, transparent); }
+.sf[data-tpl="essencial"] .vt-banners .sb-dots i.on { width: 6px; background: var(--t-ink); }
+
+/* Títulos centralizados, com um traço fino abaixo. */
+.sf[data-tpl="essencial"] .tp-head { flex-direction: column; align-items: center; gap: 6px; padding-top: 6px; text-align: center; }
+.sf[data-tpl="essencial"] .tp-head h2 { font-size: clamp(22px, 2.8vw, 32px); }
+.sf[data-tpl="essencial"] .tp-head h2::after { content: ""; display: block; width: 36px; height: 1px; margin: 12px auto 0; background: var(--t-accent-text); }
+.sf[data-tpl="essencial"] .tp-more { min-height: 32px; text-decoration: underline; text-underline-offset: 4px; }
+
+/* Grade tradicional: 2 colunas no celular, 4 no computador; todos os cards do mesmo tamanho. */
+.sf[data-tpl="essencial"] .tp-grade .tp-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .sf[data-tpl="essencial"] .sf-card-name { font-family: var(--t-font); font-size: 15.5px; font-weight: 500; letter-spacing: 0; line-height: 1.3; }
 .sf[data-tpl="essencial"] .sf-card-price { font-size: 14.5px; font-weight: 600; }
 .sf[data-tpl="essencial"][data-price="destaque"] .sf-card-price { font-size: 16px; }
-.sf[data-tpl="essencial"] .sf-card-img[data-fit="contain"] img { padding: 11%; filter: drop-shadow(0 10px 12px rgba(20, 22, 28, .1)); }
-.sf[data-tpl="essencial"] .sf-add { border: 1.5px solid var(--t-ink); background: var(--t-page); color: var(--t-ink); }
+.sf[data-tpl="essencial"] .sf-card-img[data-fit="contain"] img { padding: 9%; }
+.sf[data-tpl="essencial"] .sf-card-img[data-cut] img { filter: drop-shadow(0 10px 10px rgba(20, 22, 28, .14)); }
+.sf[data-tpl="essencial"] .sf-add { border: 1.5px solid var(--t-ink); background: var(--t-page); color: var(--t-ink); box-shadow: none; }
 .sf[data-tpl="essencial"] .sf-add:hover { background: var(--t-accent); border-color: var(--t-accent); color: var(--t-on-accent); }
 .sf[data-tpl="essencial"] .sf-add.has-qty { border-color: var(--t-ink); background: var(--t-ink); color: var(--t-page); }
-/* Destaques: o primeiro produto abre a seção em tamanho grande, como numa vitrine de loja. */
-.sf[data-tpl="essencial"] .tp-lead .tp-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.sf[data-tpl="essencial"] .tp-lead .tp-first { grid-column: 1 / -1; }
-.sf[data-tpl="essencial"] .tp-lead .tp-first .sf-card-img { aspect-ratio: 4 / 3; }
-@media (max-width: 719px) { .sf[data-tpl="essencial"] .tp-lead .tp-first { --t-ratio-n: .75; } }
-.sf[data-tpl="essencial"] .tp-lead .tp-first .sf-card-name { font-size: 20px; }
+@media (hover: hover) { .sf[data-tpl="essencial"] .sf-card-open:hover .sf-card-img img { scale: 1; } .sf[data-tpl="essencial"] .sf-card-open:hover .sf-card-name { text-decoration: underline; text-underline-offset: 3px; } }
+
 .sf[data-tpl="essencial"] .tp-tile { min-height: 0; padding: 0; border: 0; background: none; text-align: center; justify-items: center; }
 .sf[data-tpl="essencial"] .tp-tile-img { position: static; width: 100%; margin-bottom: 8px; border-radius: var(--t-r); background: var(--t-well); }
 .sf[data-tpl="essencial"] .tp-tile-img img { padding: 14%; }
 @media (min-width: 720px) {
-  .sf[data-tpl="essencial"] .tp-lead .tp-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .sf[data-tpl="essencial"] .tp-lead .tp-first { grid-column: span 2; grid-row: span 2; }
-  .sf[data-tpl="essencial"] .tp-lead .tp-first .sf-card-img { aspect-ratio: var(--t-ratio); }
-  .sf[data-tpl="essencial"] .tp-lead .tp-first .sf-card-name { font-size: 24px; }
+  .sf[data-tpl="essencial"] .vt-banners.vt-wrap { padding: 0 32px; }
+  .sf[data-tpl="essencial"] .vt-banners .sb-rail { padding-top: 24px; }
+  .sf[data-tpl="essencial"] .vt-banners .sb { --sb-radius: 4px; }
+  .sf[data-tpl="essencial"] .vt-banners .sb:not(.sb-art) { aspect-ratio: 5 / 2; }
+  .sf[data-tpl="essencial"] .tp-grade .tp-row, .sf[data-tpl="essencial"] .tp-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
   .sf[data-tpl="essencial"] .tp-tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 }

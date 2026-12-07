@@ -12,6 +12,14 @@
 .ts-tpl[aria-checked="true"] { border-color: var(--vf-brand-deep); box-shadow: 0 0 0 3px var(--vf-brand-soft); }
 .ts-tpl:focus-visible, .ts-seg button:focus-visible, .ts-sugg:focus-visible, .ts-chips button:focus-visible { outline: none; box-shadow: var(--vf-focus); }
 .ts-tpl-copy { display: grid; gap: 3px; }
+/* Captura real do template (celular). */
+.ts-shot { display: block; width: 100%; height: auto; aspect-ratio: 1 / 2; max-height: 300px; object-fit: cover; object-position: top; border-radius: 9px; background: var(--vf-surface-2, #eef0f2); box-shadow: 0 0 0 1px var(--vf-line); }
+.ts-example-btn { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
+.ts-example-btn svg { width: 16px; height: 16px; }
+.ts-shots { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.ts-shots figure { display: grid; gap: 6px; margin: 0; }
+.ts-shots img { display: block; width: 100%; height: auto; border-radius: 10px; box-shadow: 0 0 0 1px var(--vf-line); }
+.ts-shots figcaption { font-size: 12.5px; color: var(--vf-text-2); }
 .ts-tpl-copy b { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; }
 .ts-tpl-copy small { font-size: 12.5px; line-height: 1.35; color: var(--vf-text-2); }
 .ts-badge { padding: 2px 7px; border-radius: 99px; background: var(--vf-brand-soft); color: var(--vf-accent-text); font-size: 11px; font-weight: 800; }
@@ -22,22 +30,6 @@
 .ts-notice > span { flex: 1 1 200px; }
 
 /* Miniaturas: a composição de cada template, não só a cor */
-.ts-mini { display: grid; gap: 4px; aspect-ratio: 4 / 3; padding: 6px; border-radius: 9px; overflow: hidden; }
-.ts-mini i { display: block; border-radius: 3px; }
-.ts-mini .h { grid-column: 1 / -1; height: 9px; }
-.ts-mini-essencial { grid-template-columns: 1fr 1fr; grid-template-rows: 9px 1fr 1fr; background: #f7f4ee; }
-.ts-mini-essencial .h { background: #fff; box-shadow: 0 1px 0 #e6e0d4; margin: 0 18%; }
-.ts-mini-essencial .lead { grid-row: 2 / 4; background: #fff; box-shadow: inset 0 0 0 7px #fff, inset 0 0 0 30px #e8e2d6; }
-.ts-mini-essencial .c { background: #fff; box-shadow: inset 0 0 0 5px #fff, inset 0 0 0 20px #e8e2d6; }
-.ts-mini-criativo { grid-template-columns: repeat(4, 1fr); grid-template-rows: 9px 1fr 1fr; background: #fff4f8; }
-.ts-mini-criativo .h { background: #e0336e; }
-.ts-mini-criativo .t { grid-column: span 2; background: #ffd23f; border-radius: 10px 3px 10px 3px; }
-.ts-mini-criativo .t + .t { background: #3ec3c8; }
-.ts-mini-criativo .r { grid-column: span 2; background: #fff; box-shadow: inset 0 -8px 0 #ffd6e4; border-radius: 8px; }
-.ts-mini-imersivo { grid-template-columns: 1fr 1fr; grid-template-rows: 9px 1.4fr 1fr; background: radial-gradient(120% 90% at 30% 20%, #3a4a6b, #141a29); }
-.ts-mini-imersivo .h { background: rgba(255, 255, 255, .14); }
-.ts-mini-imersivo .spot { grid-column: 1 / -1; background: radial-gradient(40% 60% at 50% 45%, #8fb8ff 0 30%, transparent 31%), linear-gradient(160deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .04)); box-shadow: 0 6px 10px rgba(0, 0, 0, .35); }
-.ts-mini-imersivo .r { background: linear-gradient(160deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, .05)); box-shadow: 0 4px 8px rgba(0, 0, 0, .3); }
 
 /* Grupos de personalização (um aberto por vez) */
 .ts-custom { gap: 10px; }
@@ -201,6 +193,8 @@
 .ts-ph-guide > .ts-guide-actions { padding-top: 0; }
 
 @media (max-width: 640px) {
+  .ts-shots { grid-template-columns: minmax(0, 1fr); }
+  .ts-shots figure:last-child { order: -1; width: min(100%, 300px); margin: 0 auto; }
   .ts-tpl-grid { grid-template-columns: 1fr; }
   .ts-tpl { grid-template-columns: 112px minmax(0, 1fr); align-items: center; }
   .ts-sugg-bar b { display: none; }
