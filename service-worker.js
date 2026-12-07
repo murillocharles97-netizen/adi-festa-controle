@@ -190,7 +190,7 @@ ARQUIVOS.push('./functions/src/shared/storefront-theme.js?v=243-tpl','./css/stor
 ARQUIVOS.push('./css/online-store.css?v=24223-loja','./js/online-store-ui.js?v=24223-loja','./js/loja/store-kit.js?v=24223-loja','./js/loja/storefront-banners.js?v=24223-loja','./js/firebase/catalog-image-storage.js?v=24223-loja','./js/catalogo-publico.js?v=24223-loja','./js/loja/storefront-pilot.js?v=24223-loja');
 
 // V242.24: envio de imagens da loja (regra com 2 documentos, PNG transparente e mensagens por causa).
-ARQUIVOS.push('./js/product-images.js?v=24224-loja','./js/firebase/catalog-image-storage.js?v=24224-loja','./js/loja/banner-editor.js?v=24224-loja','./js/online-store-ui.js?v=24224-loja','./js/loja/template-studio.js?v=24224-loja');
+ARQUIVOS.push('./js/product-images.js?v=24224-loja','./js/firebase/catalog-image-storage.js?v=24224-loja','./js/loja/banner-editor.js?v=24224-loja','./js/online-store-ui.js?v=24224-loja','./js/loja/template-studio.js?v=24224-loja','./js/photo-guide.js?v=24224-loja','./css/product-images.css?v=24224-loja');
 
 ARQUIVOS.push('./css/online-orders.css?v=24221-loja','./js/online-orders-ui.js?v=24221-loja');
 ARQUIVOS.push('./js/online-loyalty-admin.js','./js/online-loyalty-admin.js?v=24221-loja');

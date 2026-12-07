@@ -346,6 +346,67 @@
     if (draft.remove) return "";
     return draft.previewUrl || ownImage(draft.subject).url;
   }
+  // Orientação de foto (textos, prompt e ilustração vêm do guia da Loja Online: js/photo-guide.js).
+  // Medidas reais: o app guarda até 1200 px no maior lado e cada card corta as bordas (object-fit: cover).
+  // Cards horizontais do celular (3:2 e 1,45:1) mostram ~67% da altura; os verticais do computador
+  // (133 × 181 e 86 × 104 px; quadro de ajuste 145:205) mostram ~71% da largura. Por isso 17% de margem.
+  const PHOTO_SPEC = Object.freeze({ w: MAIN_MAX_DIMENSION, h: MAIN_MAX_DIMENSION, label: "1:1", margin: 0.17 });
+  function photoPrompt(product) {
+    return window.PhotoGuide.productPrompt({
+      product,
+      where: "o cadastro de produtos da loja",
+      w: PHOTO_SPEC.w,
+      h: PHOTO_SPEC.h,
+      label: PHOTO_SPEC.label,
+      framing:
+        "produto de frente, inteiro e centralizado. Deixe pelo menos 17% de margem livre em cada lado: os cards do app cortam as bordas da foto (na horizontal no celular e na vertical no computador)",
+    });
+  }
+  function photoGuideMarkup() {
+    const guide = window.PhotoGuide;
+    if (!guide) return `<p>JPG, PNG ou WebP · até 10 MB · redimensionada automaticamente.</p>`;
+    return `<details class="product-photo-guide"><summary><i data-lucide="lightbulb"></i><span><b>Foto ideal: ${PHOTO_SPEC.w} × ${PHOTO_SPEC.h} px (quadrada), JPG, PNG ou WebP até 10 MB</b><small>Produto centralizado, com 17% de margem livre em cada lado. Abra para ver o exemplo e copiar um prompt para IA.</small></span></summary>
+      <div class="product-photo-guide-body">${guide.exampleSvg({ n: 1, margin: PHOTO_SPEC.margin, corner: false, className: "product-photo-guide-example" })}<dl>
+        <div><dt>Tamanho</dt><dd>${PHOTO_SPEC.w} × ${PHOTO_SPEC.h} px (${PHOTO_SPEC.label}). O app guarda até ${MAIN_MAX_DIMENSION} px; fotos maiores são reduzidas.</dd></div>
+        <div><dt>Cards</dt><dd>No computador a foto fica na vertical (Produtos 133 × 181 px, Vender 86 × 104 px). No celular, na horizontal (Produtos 3:2, Vender 1,45:1). Cada card corta as bordas para preencher o quadro.</dd></div>
+        <div><dt>Arquivo</dt><dd>JPG, PNG ou WebP, até 10 MB. Áreas transparentes ficam brancas.</dd></div>
+        <div><dt>Posição</dt><dd>Produto de frente, inteiro e centralizado, com luz suave.</dd></div>
+        <div><dt>Margem segura</dt><dd>17% livre em cada lado (linha tracejada), para nada importante ser cortado em nenhum card.</dd></div>
+        <div><dt>Loja Online</dt><dd>A mesma foto quadrada serve na loja: Essencial e Imersivo usam 1:1 e o Criativo (4:5) corta um pouco as laterais.</dd></div>
+      </dl></div>
+      <div class="product-photo-guide-actions"><button type="button" data-photo-prompt><i data-lucide="copy"></i> Copiar prompt para IA</button><small>Cole no ChatGPT ou na IA que preferir, junto com a foto original.</small></div></details>`;
+  }
+  function promptName(root, draft) {
+    const field = root?.querySelector?.('[name="nome"]'),
+      subject = draft?.subject || {};
+    return String(field?.value || subject.nome || subject.productName || subject.displayName || "").trim();
+  }
+  async function copyPhotoPrompt(product) {
+    const text = photoPrompt(product),
+      toast = (message, error) => window.Utils?.toast?.(message, error);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Prompt copiado. Cole na IA junto com a foto original.");
+    } catch {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+      document.body.append(area);
+      area.select();
+      const copied = document.execCommand?.("copy");
+      area.remove();
+      toast(copied ? "Prompt copiado. Cole na IA junto com a foto original." : "Não foi possível copiar o prompt neste aparelho.", !copied);
+    }
+  }
+  function bindPhotoGuide(scope, name) {
+    scope.querySelectorAll("[data-photo-prompt]").forEach((button) => {
+      button.onclick = (event) => {
+        event.preventDefault();
+        copyPhotoPrompt(name());
+      };
+    });
+  }
   function editorMarkup(draft, options = {}) {
     const preview = previewForDraft(draft),
       label = options.label || "Foto do produto",
@@ -371,7 +432,7 @@
         ${preview ? `<button type="button" class="danger" data-image-remove><i data-lucide="trash-2"></i> Remover</button>` : ""}
         ${preview ? `<button type="button" data-image-adjust><i data-lucide="scan"></i> Ajustar enquadramento</button>` : ""}
       </div>
-      <p>JPG, PNG ou WebP · até 10 MB · redimensionada automaticamente.</p>
+      ${inherited ? "" : photoGuideMarkup()}
       <div class="product-image-state ${draft.status}" role="status">${
         draft.status === "optimizing"
           ? "Otimizando imagem..."
@@ -397,7 +458,7 @@
     if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
     draft.previewUrl = "";
   }
-  function openPresentationEditor({ src, presentation, title = "Ajustar foto" } = {}) {
+  function openPresentationEditor({ src, presentation, title = "Ajustar foto", guideName = null } = {}) {
     if (!src) return Promise.resolve(null);
     const current = normalizePresentation(presentation),
       overlay = document.createElement("div");
@@ -413,10 +474,12 @@
         </div>
         <section class="product-image-zoom-control" aria-label="Zoom da foto"><div><b>Zoom</b><output data-adjust-zoom-output>100%</output></div><div><button type="button" data-adjust-zoom-out aria-label="Diminuir zoom"><i data-lucide="minus"></i></button><input data-adjust-zoom type="range" min="${MIN_ZOOM}" max="${MAX_ZOOM}" step="0.05" value="${current.zoom}" aria-label="Zoom"><button type="button" data-adjust-zoom-in aria-label="Aumentar zoom"><i data-lucide="plus"></i></button></div></section>
         <div class="product-image-adjust-secondary"><button type="button" data-adjust-center><i data-lucide="focus"></i> Centralizar</button><button type="button" data-adjust-reset><i data-lucide="rotate-ccw"></i> Redefinir</button></div>
+        ${guideName ? photoGuideMarkup() : ""}
       </div>
       <footer><button type="button" class="btn btn-light" data-adjust-cancel>Cancelar</button><button type="button" class="btn btn-primary" data-adjust-use>Usar foto</button></footer>
     </section>`;
     document.body.append(overlay);
+    if (guideName) bindPhotoGuide(overlay, guideName);
     document.body.classList.add("product-image-adjust-open");
     window.lucide?.createIcons();
     const stage = $("[data-adjust-stage]", overlay),
@@ -543,6 +606,7 @@
     const section = root.querySelector(`[data-image-editor="${draft.id}"]`);
     if (!section || section.dataset.bound === "true") return;
     section.dataset.bound = "true";
+    bindPhotoGuide(section, () => promptName(root, draft));
     const camera = $("[data-image-camera-input]", section),
       gallery = $("[data-image-gallery-input]", section);
     const choose = async (file) => {
@@ -556,6 +620,7 @@
           adjusted = await openPresentationEditor({
             src: previewUrl,
             presentation: DEFAULT_PRESENTATION,
+            guideName: () => promptName(root, draft),
           });
         if (!adjusted) {
           URL.revokeObjectURL(previewUrl);
@@ -587,6 +652,7 @@
       const adjusted = await openPresentationEditor({
         src: previewForDraft(draft),
         presentation: draft.presentation,
+        guideName: () => promptName(root, draft),
       });
       if (!adjusted) return;
       draft.presentation = adjusted;

@@ -2,6 +2,7 @@
 // Carregado só quando a área abre (js/online-store-ui.js). Tudo fica no rascunho do layout V2 até "Publicar".
 // Aparência nunca muda preço, estoque, pontos ou regras de fidelidade: só como a loja mostra esses dados.
 import '../../functions/src/shared/storefront-theme.js?v=243-tpl';
+import '../photo-guide.js?v=24224-loja';
 
 const T = window.StorefrontTheme;
 const B = window.StoreBanners;
@@ -15,13 +16,7 @@ const INK = '#15171c';
 /* ---------- Guias de imagem (dimensões reais do layout implementado) ---------- */
 // Fotos não dependem do template: qualquer imagem funciona em qualquer um. O guia traz sugestões, não regras.
 // "bg" é o fundo pedido no prompt (o lojista escolhe); foto sem fundo é opcional.
-const PHOTO_BG = {
-  claro: { name: 'Fundo claro', prompt: 'fundo liso claro (branco, cinza-claro ou creme), com uma sombra suave logo abaixo do produto' },
-  recorte: { name: 'Sem fundo', prompt: 'sem fundo: PNG com fundo transparente, só o produto recortado, sem sombra no recorte' },
-  cor: { name: 'Fundo colorido', prompt: 'fundo liso em uma cor que combine com a embalagem, sem outros objetos' }
-};
-const GUIDE = { light: 'luz suave e uniforme, sem reflexos fortes', place: 'produto de frente, inteiro e centralizado, ocupando cerca de 70% da foto', format: 'JPG, WebP ou PNG (PNG sem fundo é opcional)',
-  bg: 'qualquer fundo funciona. Fundo liso claro costuma ficar mais limpo; sem fundo (PNG) o produto pode sair do card no Imersivo' };
+const PG = window.PhotoGuide, PHOTO_BG = PG.BG, GUIDE = PG.GUIDE, PRESERVE = PG.PRESERVE;
 const BANNER_GUIDE = {
   split: { w: 1200, h: 1200, ratio: '1:1', about: 'Foto ao lado do texto. O banner mostra a parte central da foto e corta um pouco as bordas.', place: 'produto centralizado, com margem de 15% em volta' },
   spotlight: { w: 1200, h: 533, ratio: '9:4', about: 'A foto ocupa o banner inteiro e o texto fica por cima, do lado esquerdo.', place: 'produto no terço direito da imagem e o lado esquerdo mais limpo, para o texto' },
@@ -29,14 +24,10 @@ const BANNER_GUIDE = {
   loyalty: { w: 900, h: 1200, ratio: '3:4', about: 'Fotos verticais dos produtos que podem ser trocados por pontos.', place: 'produto centralizado, de corpo inteiro' },
   art: { w: 1200, h: 533, ratio: '9:4', about: 'Arte pronta, enviada por você. Com um único banner no computador, ele fica mais largo (4:1).', place: 'textos e produtos na faixa central, ocupando no máximo 60% da altura' }
 };
-const PRESERVE = 'Preserve fielmente o produto: formato, cores, embalagem, logotipo, rótulos, textos e proporções. Não invente detalhes, não troque cores, não adicione outros produtos, pessoas, preços, textos ou marcas d’água.';
 function productPrompt({ product, store, ratio, bg = 'claro' }) {
-  const g = GUIDE, r = T.RATIOS[ratio] || T.RATIOS.quadrado;
-  return [`Edite a foto anexada${product ? ` do produto "${product}"` : ''} para a loja online ${store}.`,
-    `Formato final: ${r.w} × ${r.h} px (proporção ${r.label}), ${bg === 'recorte' ? 'PNG' : 'JPG ou WebP'}.`,
-    `Fundo: ${(PHOTO_BG[bg] || PHOTO_BG.claro).prompt}.`,
-    `Enquadramento: ${g.place}. Deixe pelo menos 8% de margem livre em cada lado e nada importante no canto inferior direito (ali fica o botão de adicionar).`,
-    `Luz: ${g.light}.`, PRESERVE, 'Entregue somente a imagem final, sem moldura.'].join('\n');
+  const r = T.RATIOS[ratio] || T.RATIOS.quadrado;
+  return PG.productPrompt({ product, where: `a loja online ${store}`, w: r.w, h: r.h, label: r.label, bg,
+    framing: `${GUIDE.place}. Deixe pelo menos 8% de margem livre em cada lado e nada importante no canto inferior direito (ali fica o botão de adicionar)` });
 }
 function bannerPrompt({ model, store, product }) {
   const b = BANNER_GUIDE[model], g = GUIDE;
@@ -46,16 +37,8 @@ function bannerPrompt({ model, store, product }) {
     model === 'art' ? 'Se a arte tiver textos, use letras grandes e legíveis, dentro da faixa central.' : 'Não escreva textos na imagem: o título e o botão do banner são colocados pela VECONI.',
     product ? PRESERVE : 'Não invente produtos, preços, descontos ou marcas.', 'Entregue somente a imagem final.'].join('\n');
 }
-// Ilustração do enquadramento sugerido (sem foto real): fundo escolhido, produto, margem segura e o canto do botão.
-function exampleSvg(ratio = 'quadrado', bg = 'claro') {
-  const r = T.RATIOS[ratio] || T.RATIOS.quadrado, w = 120, h = Math.round(120 * r.n), cx = w / 2, cy = h / 2, ph = h * .56;
-  const back = bg === 'recorte' ? '<defs><pattern id="ck" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#e6e6e6"/><rect x="5" y="5" width="5" height="5" fill="#e6e6e6"/></pattern></defs><rect width="100%" height="100%" fill="#fff"/><rect width="100%" height="100%" fill="url(#ck)"/>'
-    : `<rect width="100%" height="100%" fill="${bg === 'cor' ? '#ffd6e4' : '#f4f4f2'}"/><ellipse cx="${cx}" cy="${cy + ph / 2 + 3}" rx="28" ry="4.5" fill="#000" opacity=".12"/>`;
-  return `<svg class="ts-example" viewBox="0 0 ${w} ${h}" role="img" aria-label="Exemplo de enquadramento: produto centralizado com margem livre">${back}
-    <rect x="${cx - 22}" y="${cy - ph / 2}" width="44" height="${ph}" rx="10" fill="#3d7b5b"/><rect x="${cx - 14}" y="${cy - ph / 2 + 8}" width="28" height="10" rx="3" fill="#fff" opacity=".8"/>
-    <rect x="${w * .08}" y="${h * .08}" width="${w * .84}" height="${h * .84}" fill="none" stroke="#1d4ed8" stroke-width="1" stroke-dasharray="3 3"/>
-    <circle cx="${w - 14}" cy="${h - 14}" r="9" fill="none" stroke="#b42318" stroke-width="1.2" stroke-dasharray="2 2"/></svg>`;
-}
+// Ilustração do enquadramento sugerido: margem segura de 8% e o canto do botão de adicionar.
+const exampleSvg = (ratio = 'quadrado', bg = 'claro') => PG.exampleSvg({ n: (T.RATIOS[ratio] || T.RATIOS.quadrado).n, bg });
 
 /* ---------- Cores da logo (amostra pequena, sem processamento pesado) ---------- */
 function sampleLogo(url) {

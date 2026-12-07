@@ -89,7 +89,7 @@ test('fotos: independentes do template; "sem fundo" é só uma marca da foto na 
   for (const id of Object.keys(T.TEMPLATES)) assert.equal(T.generate(id, { items: festa }).photos, undefined, 'gerar ou trocar de template não cria nem apaga fotos');
   const studio = read('js/loja/template-studio.js');
   assert.doesNotMatch(studio, /(?<!\w)GUIDE\[/, 'guia de fotos não depende do template');
-  assert.match(studio, /Qualquer foto funciona em qualquer template/); assert.match(studio, /PNG sem fundo é opcional/);
+  assert.match(studio, /Qualquer foto funciona em qualquer template/); assert.match(read('js/photo-guide.js'), /PNG sem fundo é opcional/);
   assert.match(studio, /function productPrompt\(\{ product, store, ratio, bg/, 'prompt para IA externa continua');
   for (const t of Object.keys(T.TEMPLATES)) for (const kind of ['celular', 'exemplo-celular', 'exemplo-computador']) {
     const f = path.join(__dirname, '..', 'assets', 'loja-templates', `${t}-${kind}.webp`);
@@ -215,4 +215,32 @@ test('imagens da loja: transparência preservada e mensagens por causa (formato,
     assert.ok(st.includes(msg), msg);
   for (const f of ['js/loja/banner-editor.js', 'js/online-store-ui.js', 'js/loja/template-studio.js'])
     assert.doesNotMatch(read(f), /até (3|4|12) MB|> (4|12) \* 1024 \* 1024|>(4|12)\*1024\*1024/, f + ': limite único de 10 MB');
+});
+
+test('guia de fotos: Loja Online e produtos internos usam o mesmo guia, com medidas reais dos cards', () => {
+  const PG = require('../js/photo-guide');
+  const loja = PG.productPrompt({ product: 'Balão azul', where: 'a loja online Festa Exemplo', w: 1200, h: 1200, label: '1:1', framing: PG.GUIDE.place });
+  assert.match(loja, /^Edite a foto anexada do produto "Balão azul" para a loja online Festa Exemplo\.\nFormato final: 1200 × 1200 px \(proporção 1:1\), JPG ou WebP\./);
+  assert.ok(loja.includes(PG.PRESERVE));
+  assert.match(PG.productPrompt({ w: 960, h: 1200, label: '4:5', bg: 'recorte', where: 'x', framing: 'y' }), /960 × 1200 px \(proporção 4:5\), PNG/);
+  const svg = PG.exampleSvg({ n: 1, margin: 0.17, corner: false });
+  assert.match(svg, /x="20.4" y="20.4" width="79.2" height="79.2"/);
+  assert.doesNotMatch(svg, /<circle/);
+  const studio = read('js/loja/template-studio.js'), images = read('js/product-images.js');
+  assert.match(studio, /import '\.\.\/photo-guide\.js\?v=24224-loja'/);
+  for (const dup of ['Preserve fielmente o produto', 'fundo liso claro (branco', 'stroke-dasharray="3 3"'])
+    assert.ok(!studio.includes(dup) && !images.includes(dup), 'sem cópia do guia: ' + dup);
+  // Medidas de onde a orientação sai: foto guardada com até 1200 px e quadros reais dos cards (CSS).
+  assert.match(images, /MAIN_MAX_DIMENSION = 1200/);
+  assert.match(images, /PHOTO_SPEC = Object\.freeze\(\{ w: MAIN_MAX_DIMENSION, h: MAIN_MAX_DIMENSION, label: "1:1", margin: 0\.17 \}\)/);
+  for (const [file, re] of [['css/produtos-mobile.css', /aspect-ratio: 3 \/ 2/], ['css/checkout-mobile.css', /aspect-ratio: 1\.45 \/ 1/],
+    ['css/desktop-sales.css', /height: 104px;[\s\S]{0,80}width: 86px;/], ['css/produtos-desktop.css', /min-height: 181px/], ['css/product-images.css', /aspect-ratio:145\/205/]])
+    assert.match(read(file), re, file);
+  assert.ok((1 - 2 / 3) / 2 <= 0.17 && (1 - 145 / 205) / 2 <= 0.17, '17% cobre o corte do 3:2 (celular) e do 145:205 (computador)');
+  assert.match(images, /Produtos 133 × 181 px, Vender 86 × 104 px[\s\S]{0,60}Produtos 3:2, Vender 1,45:1/);
+  assert.equal((images.match(/guideName: \(\) => promptName\(root, draft\)/g) || []).length, 2, 'Ajustar foto ao escolher e ao reajustar');
+  const html = read('index.html'), at = html.indexOf('js/photo-guide.js?v=24224-loja');
+  assert.ok(at > 0 && at < html.indexOf('js/product-images.js?v=24224-loja'), 'guia carrega antes do cadastro');
+  assert.ok(read('service-worker.js').includes("'./js/photo-guide.js?v=24224-loja'"));
+  assert.ok(JSON.parse(read('public-site.manifest.json')).files.includes('js/photo-guide.js'));
 });

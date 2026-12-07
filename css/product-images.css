@@ -38,3 +38,24 @@ body.product-image-adjust-open{overflow:hidden}
 .online-loyalty-config [data-loyalty-retry][hidden]{display:none}
 #modal .modal-box.online-loyalty-config{--mobile-surface:var(--vf-surface,#fff);--mobile-muted:var(--vf-text-3,#475467);background:var(--vf-surface,#fff);color:var(--vf-text,#172235)}
 .online-loyalty-config :is(input,select){background:var(--vf-surface-2,#f0f4f7);color:var(--vf-text,#172235);border-color:var(--vf-line,#dde4ea)}
+
+/* Orientação de foto do cadastro (guia compartilhado com a Loja Online). */
+.product-photo-guide{border:1px solid var(--vf-line,#e0e6ed);border-radius:14px;background:var(--vf-surface-2,#f5f9f9);color:var(--vf-text,#192943);font-size:12px;line-height:1.45}
+.product-photo-guide>summary{display:flex;align-items:flex-start;gap:9px;padding:10px 12px;cursor:pointer;list-style:none}
+.product-photo-guide>summary::-webkit-details-marker{display:none}
+.product-photo-guide>summary:focus-visible{outline:2px solid var(--vf-brand,#16cdbb);outline-offset:2px;border-radius:14px}
+.product-photo-guide>summary svg{flex:0 0 18px;width:18px;height:18px;margin-top:1px;color:#0a9e7a}
+.product-photo-guide>summary span{display:grid;gap:2px;min-width:0}
+.product-photo-guide>summary b{font-size:12.5px}
+.product-photo-guide>summary small,.product-photo-guide-actions small{color:var(--vf-text-3,#667085)}
+.product-photo-guide-body{display:grid;grid-template-columns:88px minmax(0,1fr);gap:12px;align-items:start;padding:2px 12px 10px}
+.product-photo-guide-example{width:100%;height:auto;border-radius:10px;box-shadow:0 0 0 1px var(--vf-line,#e0e6ed)}
+.product-photo-guide dl{display:grid;gap:6px;margin:0}
+.product-photo-guide dl div{display:grid;gap:1px}
+.product-photo-guide dt{font-weight:750}
+.product-photo-guide dd{margin:0;color:var(--vf-text-3,#667085)}
+.product-photo-guide-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:0 12px 12px}
+.product-photo-guide-actions button{min-height:40px;display:inline-flex;align-items:center;gap:7px;padding:0 14px;border:1px solid var(--vf-line,#cfe3dc);border-radius:10px;background:var(--vf-surface,#fff);color:inherit;font:inherit;font-weight:700;cursor:pointer}
+.product-photo-guide-actions button svg{width:16px;height:16px}
+.product-image-adjust-body .product-photo-guide{max-width:500px;margin:14px auto 0;text-align:left}
+@media(max-width:380px){.product-photo-guide-body{grid-template-columns:64px minmax(0,1fr)}}
