@@ -101,6 +101,7 @@ test('empresa liberada: banners universais, link de ativação, senha e resgate 
 });
 
 const ALL = { storefront: true, bannerEditor: true, consumerAccess: true, onlineLoyalty: true };
+const TPL = { ...ALL, templates: true };
 const DAY = 24 * 60 * 60 * 1000;
 const grant = (f, features, expectedRevision) => db.runTransaction(tx => pilotGrants.setStorePilot({ db, tx, uid: 'qa-master', now: clock, data: { businessId: f.bid, workspaceGeneration: 0, expectedRevision, features } }));
 // A Function devolve HttpsError: é o código que a vitrine usa para pedir novo login (INTERNAL faria a loja perder o rumo).
@@ -208,7 +209,7 @@ test('template da loja: rascunho não muda a loja no ar; publicar leva o tema; d
   const live = async () => (await db.doc('publicCatalogs/' + token).get()).data(), revision = async () => (await f.store.load(f.req({ spaceId: f.spaceId }))).store.revision;
   await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: activated.store.revision }));
   const before = await live();
-  const on = await grant(f, ALL, 0);
+  const on = await grant(f, TPL, 0);
   const g = Theme.generate('criativo', { items: [{ productId: f.productId, category: 'Velas', productImage: '' }] });
   g.collections.push({ id: 'c-aniversario', name: 'Aniversário', mode: 'manual', category: '', include: [f.productId], exclude: [], order: [], menu: true, hidden: false });
   const draft = { ...g, version: 2, featured: true, banners: [banner(f.productId)], photos: { [f.productId]: { source: 'catalog', fit: 'contain', positionX: 50, positionY: 40, zoom: 1.2 } } };
@@ -228,9 +229,43 @@ test('template da loja: rascunho não muda a loja no ar; publicar leva o tema; d
   const back = await live();
   assert.deepEqual(back.storefrontLayout, before.storefrontLayout); assert.equal(back.storefrontPilot, undefined);
   assert.equal((await f.store.load(f.req({ spaceId: f.spaceId }))).store.presentation.storefrontLayout.theme.template, 'imersivo', 'nada é apagado');
-  await grant(f, ALL, off.revision);
+  await grant(f, TPL, off.revision);
   await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
   assert.equal((await live()).storefrontLayout.theme.template, 'imersivo');
+});
+
+test('liberação própria dos templates: com só o editor de banners, o painel de antes não publica nem apaga o template', async () => {
+  const f = await company();
+  const activated = await f.store.save(f.req({ ...f.params, action: 'activate' })), token = activated.store.publicToken;
+  const live = async () => (await db.doc('publicCatalogs/' + token).get()).data(), saved = async () => (await f.store.load(f.req({ spaceId: f.spaceId }))).store;
+  const g = Theme.generate('essencial', { items: [{ productId: f.productId, category: 'Velas', productImage: '' }] });
+  const themed = { ...g, version: 2, featured: true, banners: [banner(f.productId)] };
+  // Só o editor de banners: o template enviado é ignorado; nada vai para a loja.
+  const r1 = await grant(f, ALL, 0);
+  assert.equal(r1.features.templates, false);
+  await f.store.save(f.req({ ...f.params, action: 'save', revision: (await saved()).revision, presentation: { storefrontLayout: themed } }));
+  assert.equal((await saved()).presentation.storefrontLayout.theme, undefined, 'sem liberação não grava template');
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: (await saved()).revision }));
+  assert.equal((await live()).storefrontLayout.theme, undefined);
+  assert.deepEqual((await live()).storefrontLayout.banners.map(b => b.id), ['b1'], 'banners universais seguem');
+  // Liga templates, grava e publica.
+  const r2 = await grant(f, TPL, r1.revision);
+  await f.store.save(f.req({ ...f.params, action: 'save', revision: (await saved()).revision, presentation: { storefrontLayout: themed } }));
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: (await saved()).revision }));
+  assert.equal((await live()).storefrontLayout.theme.template, 'essencial');
+  // Desliga só templates; o painel de antes salva banners sem os extras: o template guardado continua, a loja sai sem ele.
+  const r3 = await grant(f, ALL, r2.revision);
+  const plain = { version: 2, featured: true, banners: [banner(f.productId)] };
+  await f.store.save(f.req({ ...f.params, action: 'save', revision: (await saved()).revision, presentation: { storefrontLayout: plain } }));
+  assert.equal((await saved()).presentation.storefrontLayout.theme.template, 'essencial', 'template guardado não é apagado');
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: (await saved()).revision }));
+  const off = await live();
+  assert.equal(off.storefrontLayout.theme, undefined); assert.equal(off.storefrontLayout.sections, undefined);
+  assert.equal(off.storefrontPilot.visual, 2, 'novo visual continua');
+  // Religa: volta igual.
+  await grant(f, TPL, r3.revision);
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: (await saved()).revision }));
+  assert.equal((await live()).storefrontLayout.theme.template, 'essencial');
 });
 
 test('pedidos de nova senha: quem cuida de parte dos Espaços só vê os pedidos dos seus clientes', async () => {
@@ -261,7 +296,7 @@ test('empresa sem liberação: loja e painel continuam como estão', async () =>
   assert.equal(live.storefrontPilot, undefined); assert.equal(live.storefrontLayout, undefined);
   await assert.rejects(f.access.consumer({ data: { catalogToken: activated.store.publicToken, action: 'login', phone: '11987650000', password: 'qualquer-1' } }), { code: 'failed-precondition' });
   await assert.rejects(f.access.manage(f.req({ action: 'issueLink', clientId: f.clientId })), { code: 'failed-precondition' });
-  assert.deepEqual((await f.access.manage(f.req({ action: 'pilot' }))).pilot, { storefront: false, bannerEditor: false, consumerAccess: false, onlineLoyalty: false });
+  assert.deepEqual((await f.access.manage(f.req({ action: 'pilot' }))).pilot, { storefront: false, bannerEditor: false, consumerAccess: false, onlineLoyalty: false, templates: false });
 });
 
 test('painel master: dependências, revisão e pausa da liberação', async () => {
@@ -272,7 +307,7 @@ test('painel master: dependências, revisão e pausa da liberação', async () =
   assert.equal(on.revision, 1);
   await assert.rejects(set({ storefront: true }, 0), { code: 'aborted' });
   const off = await set({ storefront: true }, 1);
-  assert.deepEqual(off.features, { storefront: true, bannerEditor: false, consumerAccess: false, onlineLoyalty: false });
+  assert.deepEqual(off.features, { storefront: true, bannerEditor: false, consumerAccess: false, onlineLoyalty: false, templates: false });
   assert.equal((await db.collection(`platformVersionPolicy/current/storePilotGrants/${f.bid}/revisions`).get()).size, 2);
   await f.root.update({ workspaceGeneration: 1 });
   assert.equal((await pilotGrants.readStorePilot(db, f.bid, 1)).features.storefront, false, 'outra geração começa desligada');

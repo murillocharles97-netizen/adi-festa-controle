@@ -20,3 +20,17 @@ test('store assets require exact business/space, immutable upload and scoped met
  await assertSucceeds(uploadBytes(ref(owner,path(other)),new Uint8Array([1]),meta(other)));
  await assertFails(getMetadata(ref(env.unauthenticatedContext().storage(),asset.fullPath)));
 });
+test('fotos exclusivas da loja (slot product): mesma empresa, mesmo Espaço, só imagem e sem sobrescrever',async()=>{
+ const manager=env.authenticatedContext('qa-img-manager').storage(),owner=env.authenticatedContext('qa-img-owner').storage();
+ const path=(id,b=business,slot='product')=>`businesses/${b}/catalog/spaces/${id}/${slot}/main-${Date.now()}${Math.random().toString(36).slice(2,6)}.webp`;
+ const meta=(id,b=business,slot='product',type='image/webp')=>({contentType:type,customMetadata:{businessId:b,spaceId:id,slot,entityType:'onlineStoreImage'}});
+ const photo=ref(manager,path(space));await assertSucceeds(uploadBytes(photo,new Uint8Array([1,2,3]),meta(space)));
+ await assertFails(uploadBytes(photo,new Uint8Array([9]),meta(space)));
+ await assertFails(uploadBytes(ref(manager,path(other)),new Uint8Array([1]),meta(other)));
+ await assertFails(uploadBytes(ref(manager,path(space)),new Uint8Array([1]),meta(space,business,'banner')));
+ await assertFails(uploadBytes(ref(manager,path(space)),new Uint8Array([1]),meta(space,business,'product','image/svg+xml')));
+ await assertFails(uploadBytes(ref(manager,path(space,business,'produto')),new Uint8Array([1]),meta(space,business,'produto')));
+ await assertFails(uploadBytes(ref(owner,path(space,'qa-outra-empresa')),new Uint8Array([1]),meta(space,'qa-outra-empresa')));
+ await assertFails(uploadBytes(ref(env.unauthenticatedContext().storage(),path(space)),new Uint8Array([1]),meta(space)));
+ await assertFails(getMetadata(ref(env.authenticatedContext('qa-estranho').storage(),photo.fullPath)));
+});

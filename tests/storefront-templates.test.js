@@ -152,3 +152,19 @@ test('cache: todo arquivo novo com etiqueta 243-tpl está na lista do service wo
   for (const ref of refs) { assert.ok(list.has(ref), `faltando no cache: ${ref}`); assert.ok(fs.existsSync(path.join(__dirname, '..', ref.split('?')[0])), `arquivo ausente: ${ref}`); }
   assert.doesNotMatch(read('index.html') + read('catalogo.html'), /store-tpl-|template-studio|store-studio/, 'templates e estúdio só carregam sob demanda');
 });
+
+test('liberação própria: "templates" no painel master exige o editor de banners e começa desligada', () => {
+  const G = require('../functions/src/services/store-pilot-grants');
+  assert.equal(G.REQUIRES.templates, 'bannerEditor');
+  assert.match(G.FEATURES.templates, /Templates/);
+  const old = { workspaceGeneration: 0, revision: 3, features: { storefront: true, bannerEditor: true, consumerAccess: true, onlineLoyalty: true } };
+  assert.equal(G.grantState(old, 0).features.templates, false, 'liberação já existente não liga templates sozinha');
+  assert.equal(G.grantState({ ...old, features: { storefront: true, templates: true } }, 0).features.templates, false, 'sem o editor de banners, desliga');
+  assert.throws(() => G.normalizeFeatures({ storefront: true, templates: true }), /exige/);
+  const ui = read('js/online-store-ui.js');
+  assert.match(ui, /const tplOn=\(\)=>v2Layout\(\)&&state\.data\?\.pilot\?\.templates===true/);
+  assert.match(ui, /const studioOn=\(\)=>tplOn\(\)&&/);
+  assert.match(ui, /if\(!tplOn\(\)\)return `<nav class="lo-tabs"/, 'sem liberação, as quatro áreas de antes');
+  const svc = read('functions/src/services/online-store-service.js');
+  assert.match(svc, /pilot\.templates!==true\)layout=withoutTemplate\(layout\)/, 'loja pública sem template quando desligado');
+});

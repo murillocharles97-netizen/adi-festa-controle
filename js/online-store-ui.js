@@ -241,6 +241,7 @@
   }
   // Cinco áreas: visão geral, aparência (templates), produtos, organização da página e banners.
   function tabs(){
+    if(!tplOn())return `<nav class="lo-tabs" aria-label="Seções da loja">${[['home','Painel','layout-dashboard'],['products','Produtos','package'],['layout','Layout e Banners','layers'],['design','Aparência','palette']].map(([id,label,ic])=>`<button type="button" data-act="view" data-v="${id}" aria-current="${state.view===id?'page':'false'}">${icon(ic)}<span>${label}</span>${id==='products'?`<b data-count="tab">${state.sel.size}</b>`:''}</button>`).join('')}</nav>`;
     const items=[['home','Visão geral','Geral','layout-dashboard'],['design','Templates e aparência','Aparência','palette'],['products','Produtos','Produtos','package'],['layout','Layout e categorias','Layout','layout-grid'],['banners','Banners','Banners','image']];
     return `<nav class="lo-tabs" aria-label="Seções da loja">${items.map(([id,label,short,ic])=>`<button type="button" data-act="view" data-v="${id}" aria-current="${state.view===id?'page':'false'}">${icon(ic)}<span class="lo-tab-full">${label}</span><span class="lo-tab-short" aria-hidden="true">${short}</span>${id==='products'?`<b data-count="tab">${state.sel.size}</b>`:''}</button>`).join('')}</nav>`;
   }
@@ -249,10 +250,17 @@
     const side=['home','design','layout','banners'].includes(state.view);
     return `${['design','layout','banners'].includes(state.view)?`<button type="button" class="lo-btn lo-btn-quiet lo-fab" data-act="fullpreview">${icon('smartphone')}<span>Ver prévia</span></button>`:''}<div class="lo-layout lo-layout-${state.view}"><div class="lo-main" data-region="main">${mainContent()}</div>${side?`<aside class="lo-side">${previewPanel()}</aside>`:''}</div>`;
   }
-  function mainContent(){if(status()==='new')return createView();return state.view==='products'?productsView():state.view==='banners'?bannersView():state.view==='layout'?layoutView():state.view==='design'?appearanceView():homeView();}
+  function mainContent(){if(status()==='new')return createView();
+    // Empresas sem a liberação de templates: o painel de sempre (quatro áreas).
+    if(!tplOn())return state.view==='products'?productsView():['layout','banners'].includes(state.view)?layoutEditor():state.view==='design'?designView():homeView();
+    return state.view==='products'?productsView():state.view==='banners'?bannersView():state.view==='layout'?layoutView():state.view==='design'?appearanceView():homeView();}
   /* ---------- Templates, organização e guias (módulo carregado só quando a área abre) ---------- */
   // O motor de templates usa o layout V2 (empresas liberadas no painel master). As demais seguem com a tela de sempre.
-  const studioOn=()=>v2Layout()&&status()!=='new';
+  // Liberação própria no painel master ("Templates e nova administração da loja"), que exige o editor de banners.
+  const tplOn=()=>v2Layout()&&state.data?.pilot?.templates===true;
+  // Igual ao servidor: sem a liberação, a prévia mostra a loja sem o template guardado.
+  const withoutTemplate=l=>{if(l?.version!==2)return l;const o={...l};for(const k of ['theme','sections','collections','photos'])delete o[k];return o;};
+  const studioOn=()=>tplOn()&&status()!=='new';
   function appearanceView(){return studioOn()?`<div class="lo-studio" data-studio="design"><div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Carregando templates…</div></div>${designView(true)}`:designView();}
   function layoutView(){
     if(studioOn())return `<div class="lo-studio" data-studio="layout"><div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Carregando organização…</div></div>`;
@@ -788,7 +796,7 @@
       if(!item){const x=pres(p.id);item={...p.src,category:x.category||p.baseCategory,featured:!!x.featured,displayOrder:Number(x.order||0),active:true};}
       return item;});
     let categories=[];try{categories=M.publicPresentation(d.presentation).categories;}catch{}
-    return {preview:true,previewTheme:document.documentElement.dataset.theme,schemaVersion:6,catalogType:'space_store',businessId:business(),spaceId:state.spaceId,...s,publicName:s.publicName||spaceName(),publicSettings:s,items,categories,banners:[],storefrontLayout:currentLayout().value,previewSlide:currentLayout().index,
+    return {preview:true,previewTheme:document.documentElement.dataset.theme,schemaVersion:6,catalogType:'space_store',businessId:business(),spaceId:state.spaceId,...s,publicName:s.publicName||spaceName(),publicSettings:s,items,categories,banners:[],storefrontLayout:tplOn()?currentLayout().value:withoutTemplate(currentLayout().value),previewSlide:currentLayout().index,
       ...(state.data.pilot?.storefront?{storefrontPilot:{visual:2,consumerAccess:state.data.pilot.consumerAccess===true,onlineLoyalty:state.data.pilot.onlineLoyalty===true}}:{}),
       serviceModes:[...(s.pickupEnabled?[{id:'pickup',type:'pickup',label:'Retirada',active:true}]:[]),...(s.deliveryEnabled?[{id:'delivery',type:'delivery',label:'Entrega',active:true}]:[])],
       acceptingOrders:state.data.orderReception?.enabled===true,active:true,catalogVisible:true};

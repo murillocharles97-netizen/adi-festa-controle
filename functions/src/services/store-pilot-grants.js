@@ -10,10 +10,11 @@ const FEATURES = Object.freeze({
   storefront: 'Novo visual da loja',
   bannerEditor: 'Novo editor de banners',
   consumerAccess: 'Acesso do consumidor',
-  onlineLoyalty: 'Fidelidade e resgates online'
+  onlineLoyalty: 'Fidelidade e resgates online',
+  templates: 'Templates e nova administração da loja'
 });
 // Uma novidade só liga junto com aquilo de que depende.
-const REQUIRES = Object.freeze({ bannerEditor: 'storefront', consumerAccess: 'storefront', onlineLoyalty: 'consumerAccess' });
+const REQUIRES = Object.freeze({ bannerEditor: 'storefront', consumerAccess: 'storefront', onlineLoyalty: 'consumerAccess', templates: 'bannerEditor' });
 const KEYS = Object.keys(FEATURES);
 const OFF = Object.freeze(Object.fromEntries(KEYS.map(key => [key, false])));
 const grantRef = (db, businessId) => db.doc(`platformVersionPolicy/current/storePilotGrants/${businessId}`);

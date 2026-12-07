@@ -13,9 +13,14 @@ const storeId=spaceId=>`store_${hash(spaceId).slice(0,32)}`;
 const serial=s=>s?.exists?{...s.data(),id:s.id}:null;
 // Novo visual, acesso do consumidor e pontos só aparecem na loja de empresas liberadas, a partir da próxima publicação.
 // Sem liberação, a loja publicada fica idêntica à atual (layout 1 ou nenhum).
+// Template, seções, categorias da loja e fotos (motor de templates): só com a liberação "templates".
+const TEMPLATE_KEYS=['theme','sections','collections','photos'];
+const withoutTemplate=layout=>{const out={...layout};for(const k of TEMPLATE_KEYS)delete out[k];return out;};
 function publicStorefront(layout,pilot,loyaltyCampaignId){
   const loyalty=pilot.onlineLoyalty===true&&!!loyaltyCampaignId;
   if(!pilot.storefront)return layout&&layout.version!==2?{storefrontLayout:publicLayout(layout)}:{};
+  // Sem a liberação, a loja publica os banners universais de sempre; o template guardado volta quando religar.
+  if(layout?.version===2&&pilot.templates!==true)layout=withoutTemplate(layout);
   return {...(layout?{storefrontLayout:publicLayout(layout,{loyalty})}:{}),
     storefrontPilot:{visual:2,consumerAccess:pilot.consumerAccess===true,onlineLoyalty:loyalty}};
 }
@@ -160,7 +165,13 @@ function onlineStoreService(db){
       if(Object.hasOwn(input.presentation||{},'storefrontLayout')){
         const legacyImages=new Set((presentation.banners||[]).map(b=>b.imageUrl).filter(Boolean));
         if(existing?.catalogSettings?.bannerUrl)legacyImages.add(existing.catalogSettings.bannerUrl);
-        const next=readLayout(input.presentation.storefrontLayout,c,legacyImages,{productIds:new Set(ids)}),prior=presentation.storefrontLayout;
+        const prior=presentation.storefrontLayout;
+        let next=readLayout(input.presentation.storefrontLayout,c,legacyImages,{productIds:new Set(ids)});
+        // Sem a liberação de templates, o painel de antes não mexe no template guardado: ele fica como estava.
+        if(next.version===2&&pilot.templates!==true){
+          const kept=prior?.version===2?prior:presentation.storefrontLayoutV2||{};
+          next=withoutTemplate(next);for(const k of TEMPLATE_KEYS)if(kept[k]!==undefined)next[k]=kept[k];
+        }
         // Sem o editor novo liberado (tela antiga ou piloto desligado), banners universais ficam só guardados, nunca na loja.
         if(next.version===2&&!pilot.bannerEditor)presentation.storefrontLayoutV2=next;
         else {

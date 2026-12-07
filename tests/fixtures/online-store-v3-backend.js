@@ -67,7 +67,7 @@
     if(name==='getOnlineStore'){
       if(scenario==='overlimit')fail('resource-exhausted','Este catálogo exige paginação antes de editar; nenhum produto foi omitido.');
       const s=stores.get(data.spaceId)||null;
-      return {data:structuredClone({...(qa.layout?{storefrontLayoutVersion:1}:{}),...(qa.pilot?{storefrontLayoutVersion:2,pilot:{storefront:true,bannerEditor:true,consumerAccess:true,onlineLoyalty:false}}:{}),store:s,products:productsFor(data.spaceId),orders:[],owner,phase:2,checkoutEnabled:s?.checkoutEnabled===true,orderReception:reception(s)})};
+      return {data:structuredClone({...(qa.layout?{storefrontLayoutVersion:1}:{}),...(qa.pilot?{storefrontLayoutVersion:2,pilot:{storefront:true,bannerEditor:true,consumerAccess:true,onlineLoyalty:false,templates:qa.templates!==false}}:{}),store:s,products:productsFor(data.spaceId),orders:[],owner,phase:2,checkoutEnabled:s?.checkoutEnabled===true,orderReception:reception(s)})};
     }
     if(name==='saveOnlineStore'&&data.action==='layout_support'){if(!qa.layout)fail('invalid-argument','Ação inválida.');return {data:{storefrontLayoutVersion:1}};}
     if(name!=='saveOnlineStore')fail('not-found','Função desconhecida.');
