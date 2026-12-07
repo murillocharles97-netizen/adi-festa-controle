@@ -160,7 +160,7 @@
   function renderReceiptCenter(){return `<section class="message-center-page">${centerHeader()}${Mensagens.canSend()?`<button type="button" class="message-center-back-selection" data-back-selection>${icon('arrow-left')} Voltar à seleção de clientes</button>`:''}<div class="receipt-model-heading"><h2>Recebimentos</h2>${ReceiptMessages.canManage()?'<button class="btn btn-primary" type="button" data-receipt-new-model>Novo modelo</button>':''}</div><p class="receipt-model-help">Mensagens individuais liberadas somente após o recibo remoto e a conferência do saldo. Abra o recebimento em Clientes ou Fiado para compartilhar. Esta categoria não participa de disparos em massa.</p><div class="receipt-template-list">${ReceiptMessages.list().map(t=>`<article class="receipt-template-card"><h3>${esc(t.name)}</h3><small>${t.receiptKind==='total'?'Saldo quitado':'Saldo em aberto'}${t.isDefault?' · Modelo padrão':''}</small><p>${esc(t.content)}</p>${ReceiptMessages.canManage()?`<button class="btn btn-light" type="button" data-receipt-edit-model="${esc(t.id)}">Editar modelo</button>`:''}</article>`).join('')}</div>${ReceiptMessages.canManage()?'':'<p>Somente o gestor autorizado pode alterar os modelos da empresa.</p>'}</section>`;}
   let clientListScroll = 0;
   // Screens other than Clientes that may open the Central and expect "Voltar" to bring them back.
-  const RETURN_LABELS = {renovacoes:'Renovações'};
+  const RETURN_LABELS = {renovacoes:'Renovações',historico:'Histórico'};
   let returnRoute = null;
 
   async function openCenter(options = {}) {
@@ -171,7 +171,7 @@
     if (options.returnRoute) returnRoute = RETURN_LABELS[options.returnRoute] && options.returnRoute === route ? route : null;
     else if (route === 'clientes') returnRoute = null;
     try {
-      if (options.type !== 'receipt' && Mensagens.canSend()) await restoreCenter();
+      if (options.type !== 'receipt' && options.section !== 'sale-receipts' && Mensagens.canSend()) await restoreCenter();
       if (app.firstElementChild !== page || app.dataset.pageInstance !== instance || window.Router?.atual?.() !== route) return;
       if (!page?.classList.contains('message-center-page')) {
         clientListScroll = window.scrollY;
@@ -190,7 +190,8 @@
         center.renewal = null;
         if (center.type === 'renewal') Object.assign(center, { type: 'charge', audience: 'debt', initialized: false });
       }
-      section=(!options.type&&!options.clientIds&&window.MessageCenterV2?.canUse())?'dashboard':'send';
+      section=options.section==='sale-receipts'&&Mensagens.saleReceipts?.scope()?'sale-receipts':
+        (!options.type&&!options.clientIds&&window.MessageCenterV2?.canUse())?'dashboard':'send';
       segment='';
       refreshCenter();
       $('#title').textContent = 'Mensagens';
@@ -227,10 +228,12 @@
     const app = $('#app');
     if (!app) return;
     if(section!=='send'&&window.MessageCenterV2?.canUse()){
-      const panel=window.MessageCenterV2, title=section==='history'?'Histórico de comunicações':'Modelos de mensagens';
+      const panel=window.MessageCenterV2, title=section==='sale-receipts'?'Comprovantes de venda':
+        section==='history'?'Histórico de comunicações':'Modelos de mensagens';
       app.innerHTML='<section class="message-center-page">'+centerHeader()+
         (section==='dashboard'?panel.home():'<button class="btn btn-light" type="button" data-v2-back>Voltar ao painel</button><h3>'+title+'</h3>'+
-          (section==='history'?panel.history():'<div data-v2-models role="status">Consultando modelos…</div>'))+'</section>';
+          (section==='history'?panel.history():section==='sale-receipts'?'<div data-v2-sale-receipts role="region" aria-label="Comprovantes de venda">Consultando comprovantes…</div>':
+            '<div data-v2-models role="status">Consultando modelos…</div>'))+'</section>';
       const page=app.firstElementChild;
       $('[data-message-center-back]',page).onclick=backToClients;
       $('[data-open-receipt-center]',page)?.addEventListener('click',()=>openCenter({type:'receipt'}));
@@ -238,6 +241,7 @@
       $$('[data-v2-section]',page).forEach(button=>button.onclick=()=>shortcut(button.dataset.v2Section));
       if(section==='dashboard')void panel.progress(page);
       if(section==='models')void panel.models(page,refreshCenter);
+      if(section==='sale-receipts')void panel.saleReceipts(page);
       window.lucide?.createIcons();
       return;
     }
@@ -252,7 +256,7 @@
   }
   function shortcut(id){
     if(id==='renewal')return Router.ir('renovacoes');
-    if(id==='models'||id==='history'){section=id;return refreshCenter();}
+    if(['models','history','sale-receipts'].includes(id)){section=id;return refreshCenter();}
     const financial=['charge','fiado-atrasado','fiado-hoje'].includes(id);
     const type=SEQUENCE_TYPES.includes(id)?id:financial?'charge':'custom';
     segment=SEQUENCE_TYPES.includes(id)?'':id;

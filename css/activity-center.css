@@ -136,6 +136,23 @@
   display: grid;
   gap: 9px;
 }
+.activity-receipt-tools {
+  margin-block: 12px;
+}
+.activity-receipt-select {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: stretch;
+}
+.activity-receipt-select > label {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.activity-receipt-select input {
+  width: 19px;
+  height: 19px;
+}
 .activity-card {
   width: 100%;
   min-width: 0;

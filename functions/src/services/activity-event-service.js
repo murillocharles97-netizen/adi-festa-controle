@@ -80,6 +80,8 @@ function summary(data,type){
     balanceAfter:numberOrNull(first(data,'saldoNovo','balanceAfter')),
     reason:text(first(data,'motivo','reason','observacao'),240)||null,
   };
+  if(type==='sale'&&typeof data.saleBatchId==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(data.saleBatchId))
+    return {...common,saleBatchId:data.saleBatchId};
   return common;
 }
 function buildActivityEvent({businessId,sourceCollection,sourceDocumentId,data,sourceDeleted=false,Timestamp}){

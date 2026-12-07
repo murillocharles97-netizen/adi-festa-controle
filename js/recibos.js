@@ -100,11 +100,11 @@ window.Modais=(()=>{
     return /^55[1-9]{2}\d{8,9}$/.test(digits)?digits:'';
   }
   const saleOnlyDebt=(sale,customer)=>Boolean(sale.serviceBeneficiaryName||((sale.spaceId||sale.financialSpaceId)&&customer?.customerSpaceIds?.length>1));
-  function buildSaleShareMessage({business={},customer={},sale={},balanceBefore,balanceAfter}={}){
+  function buildSaleShareMessage({business={},customer={},sale={},balanceBefore,balanceAfter,saleOnly=false}={}){
     const businessName=business.receiptName||business.name||'Seu negócio';
     const customerName=customer.nome||sale.clienteNome||'',guest=!customerName||customerName.toLowerCase()==='venda avulsa';
     const lines=[guest?'Olá! 😊':`Olá, ${customerName}! 😊`,''],amount=dinheiro(value(sale));
-    if(sale.status==='fiado'&&saleOnlyDebt(sale,customer)){
+    if(sale.status==='fiado'&&(saleOnly||saleOnlyDebt(sale,customer))){
       lines.push(`Segue o resumo da venda na ${businessName}:`,'',...(sale.serviceBeneficiaryName?['Cliente atendido:',sale.serviceBeneficiaryName,'Responsável pelo pagamento:',customerName||'Não informado','']:[]),'Valor fiado desta venda:',amount,'Recebido no momento da venda:',dinheiro(0),'','Este resumo refere-se somente a esta venda.');
     }else if(sale.status==='fiado'){
       lines.push(`Segue o resumo da sua compra na ${businessName}:`,'','🛒 Valor da compra:',amount,'','💳 Forma de pagamento:','Fiado','','📄 Saldo anterior:',dinheiro(debt(balanceBefore??sale.saldoAnterior)),'','➕ Valor fiado nesta compra:',amount,'','💰 Total em aberto:',dinheiro(debt(balanceAfter??sale.saldoAtual)),'','Obrigado pela preferência! 💚','Qualquer dúvida, é só chamar.');
@@ -303,5 +303,5 @@ window.Modais=(()=>{
       }
     };document.addEventListener('keydown',active.escapeHandler);restoreCompletion();
   }
-  window.Recibos={mostrar:show,criarCanvas:(sale,customer)=>createSaleReceiptCanvas({sale,customer,business:currentBusiness(sale)}),buildSaleShareMessage,generateSaleReceiptBlob,normalizeSalePhone,publicSaleNumber,estado:()=>active?{saleCompleted:active.saleCompleted,saleId:active.saleId,shareStatus:active.shareStatus,receiptStatus:active.receiptStatus,lastAction:active.lastAction,busy:active.busy}:null};
+  window.Recibos={mostrar:show,criarCanvas:(sale,customer)=>createSaleReceiptCanvas({sale,customer,business:currentBusiness(sale)}),buildSaleShareMessage,saleMessage:(sale,customer)=>buildSaleShareMessage({sale,customer,business:currentBusiness(sale),saleOnly:true}),generateSaleReceiptBlob,normalizeSalePhone,publicSaleNumber,estado:()=>active?{saleCompleted:active.saleCompleted,saleId:active.saleId,shareStatus:active.shareStatus,receiptStatus:active.receiptStatus,lastAction:active.lastAction,busy:active.busy}:null};
 })();

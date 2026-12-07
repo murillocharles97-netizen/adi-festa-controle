@@ -300,6 +300,8 @@ function createRawFirestoreRepository(collectionName) {
         getDocFromServer(documentRef(id)),
       );
       if (scopeKey !== repositoryScopeKey()) throw Error("A sessão ou permissão mudou durante a leitura.");
+      if (snapshot.metadata?.fromCache || snapshot.metadata?.hasPendingWrites)
+        throw Error("Aguarde a confirmação efetiva da venda na nuvem.");
       const sale = convert(snapshot);
       if (!sale) return null;
       // UI-only status projection, including logical tombstones; no financial data.
