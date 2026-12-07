@@ -182,6 +182,10 @@ ARQUIVOS.push('./css/online-store.css?v=24221-loja','./css/catalogo.css?v=2425',
 // o módulo e quem já tinha o app instalado via a loja antiga (V242.21).
 ARQUIVOS.push('./css/storefront-banners.css?v=24221-loja','./css/storefront-vitrine.css?v=24221-loja','./js/loja/storefront-banners.js?v=24221-loja','./js/loja/storefront-pilot.js?v=24221-loja','./js/loja/storefront-pilot.js?v=2426','./css/storefront-banner-editor.css?v=24221-loja','./js/loja/banner-editor.js?v=24221-loja','./js/store-customer-access-admin.js?v=24221-loja');
 
+// Motor de templates da loja (V243, rascunho): tema compartilhado, CSS base e só o template em uso; o estúdio do painel
+// carrega sob demanda. As etiquetas precisam bater exatamente com os imports, senão o service worker recusa o módulo.
+ARQUIVOS.push('./functions/src/shared/storefront-theme.js?v=243-tpl','./css/store-templates.css?v=243-tpl','./css/store-tpl-essencial.css?v=243-tpl','./css/store-tpl-criativo.css?v=243-tpl','./css/store-tpl-imersivo.css?v=243-tpl','./js/loja/template-studio.js?v=243-tpl','./css/store-studio.css?v=243-tpl');
+
 ARQUIVOS.push('./css/online-orders.css?v=24221-loja','./js/online-orders-ui.js?v=24221-loja');
 ARQUIVOS.push('./js/online-loyalty-admin.js','./js/online-loyalty-admin.js?v=24221-loja');
 

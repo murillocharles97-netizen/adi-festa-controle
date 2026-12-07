@@ -141,7 +141,7 @@ service firebase.storage {
       }
       allow read: if authorizedStoreSpace();
       allow create: if resource == null && authorizedStoreSpace() && workspaceWritable(businessId)
-        && slot in ['logo','banner','cover']
+        && slot in ['logo','banner','cover','product']
         && fileName.matches('^(main|thumb)-[A-Za-z0-9_-]{1,80}\\.(webp|jpg)$')
         && request.resource.size < 3 * 1024 * 1024
         && request.resource.contentType.matches('image/(webp|jpeg)')

@@ -220,7 +220,7 @@
   }
   function afterPaint(region){
     if((region==='all'||region==='view')&&state.view==='products'&&status()!=='new')mountGrid();
-    if(region!=='head'&&region!=='save')mountPreviews();
+    if(region!=='head'&&region!=='save'){mountPreviews();mountStudio();}
     if(state.sheet?.type==='organize'&&(region==='sheet'||region==='all'))bindSortables();
   }
 
@@ -239,16 +239,53 @@
     if(pendingPublish()||publicationUnknown())return `<button type="button" class="lo-btn lo-btn-primary" data-act="ask-publish" ${dis}>${icon('upload-cloud')}<span>Publicar alterações</span></button>`;
     return r.done?`<button type="button" class="lo-btn lo-btn-primary" data-act="share">${icon('send')}<span>Divulgar loja</span></button>`:'';
   }
+  // Cinco áreas: visão geral, aparência (templates), produtos, organização da página e banners.
   function tabs(){
-    const items=[['home','Painel','layout-dashboard'],['products','Produtos','package'],['layout','Layout e Banners','layers'],['design','Aparência','palette']];
-    return `<nav class="lo-tabs" aria-label="Seções da loja">${items.map(([id,label,ic])=>`<button type="button" data-act="view" data-v="${id}" aria-current="${state.view===id?'page':'false'}">${icon(ic)}<span>${label}</span>${id==='products'?`<b data-count="tab">${state.sel.size}</b>`:''}</button>`).join('')}</nav>`;
+    const items=[['home','Visão geral','Geral','layout-dashboard'],['design','Templates e aparência','Aparência','palette'],['products','Produtos','Produtos','package'],['layout','Layout e categorias','Layout','layout-grid'],['banners','Banners','Banners','image']];
+    return `<nav class="lo-tabs" aria-label="Seções da loja">${items.map(([id,label,short,ic])=>`<button type="button" data-act="view" data-v="${id}" aria-current="${state.view===id?'page':'false'}">${icon(ic)}<span class="lo-tab-full">${label}</span><span class="lo-tab-short" aria-hidden="true">${short}</span>${id==='products'?`<b data-count="tab">${state.sel.size}</b>`:''}</button>`).join('')}</nav>`;
   }
   function view(){
     if(status()==='new')return `<div data-region="main">${createView()}</div>`;
-    const side=['home','design','layout'].includes(state.view);
-    return `${['design','layout'].includes(state.view)?`<button type="button" class="lo-btn lo-btn-quiet lo-fab" data-act="fullpreview">${icon('smartphone')}<span>Ver prévia</span></button>`:''}<div class="lo-layout lo-layout-${state.view}"><div class="lo-main" data-region="main">${mainContent()}</div>${side?`<aside class="lo-side">${previewPanel()}</aside>`:''}</div>`;
+    const side=['home','design','layout','banners'].includes(state.view);
+    return `${['design','layout','banners'].includes(state.view)?`<button type="button" class="lo-btn lo-btn-quiet lo-fab" data-act="fullpreview">${icon('smartphone')}<span>Ver prévia</span></button>`:''}<div class="lo-layout lo-layout-${state.view}"><div class="lo-main" data-region="main">${mainContent()}</div>${side?`<aside class="lo-side">${previewPanel()}</aside>`:''}</div>`;
   }
-  function mainContent(){if(status()==='new')return createView();return state.view==='products'?productsView():state.view==='layout'?layoutEditor():state.view==='design'?designView():homeView();}
+  function mainContent(){if(status()==='new')return createView();return state.view==='products'?productsView():state.view==='banners'?bannersView():state.view==='layout'?layoutView():state.view==='design'?appearanceView():homeView();}
+  /* ---------- Templates, organização e guias (módulo carregado só quando a área abre) ---------- */
+  // O motor de templates usa o layout V2 (empresas liberadas no painel master). As demais seguem com a tela de sempre.
+  const studioOn=()=>v2Layout()&&status()!=='new';
+  function appearanceView(){return studioOn()?`<div class="lo-studio" data-studio="design"><div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Carregando templates…</div></div>${designView(true)}`:designView();}
+  function layoutView(){
+    if(studioOn())return `<div class="lo-studio" data-studio="layout"><div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Carregando organização…</div></div>`;
+    return `<section class="lo-panel" aria-labelledby="lo-org-title"><header class="lo-panel-head"><div><h2 id="lo-org-title">Categorias e ordem dos produtos</h2><p>Renomeie categorias e escolha a ordem em que aparecem na loja.</p></div></header><button type="button" class="lo-btn lo-btn-quiet" data-act="organize" ${state.sel.size?'':'disabled'}>${icon('arrow-up-down')}<span>Organizar categorias e produtos</span></button></section>`;
+  }
+  function bannersView(){return `${layoutEditor()}${studioOn()?'<div class="lo-studio" data-studio="banners"></div>':''}`;}
+  let studio=null,studioLoading=null;
+  function studioApi(){
+    return {esc,icon,toast:(m,e)=>toast(m,e),owner:()=>owner()&&!state.busy,
+      layout:()=>currentLayout().value,
+      // Salva o layout inteiro no rascunho (mesma fila dos banners) e atualiza a prévia.
+      commit:()=>{bannerCtxCache=null;changedLayout();},
+      catalog:()=>previewCatalog(),settings:()=>state.draft.settings,pilot:()=>state.data?.pilot||{},
+      products:()=>state.draft.productIds.map(id=>index.byId.get(id)).filter(Boolean).map(p=>({id:p.id,name:p.name,image:p.image,category:categoryOf(p)})),
+      categories:()=>{try{return M.publicPresentation(state.draft.presentation).categories;}catch{return [];}},
+      featuredCount:()=>[...state.sel].filter(id=>featured(id)).length,
+      upload:async file=>{const ticket=state.sequence,spaceId=state.spaceId,processed=await ProductImages.processImage(file);
+        if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
+        const asset=await CatalogImageStorage.upload('store',{spaceId,slot:'product'},processed);
+        if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
+        return {url:asset.imageUrl,thumb:asset.imageThumbUrl||''};},
+      fullPreview:()=>openSheet('preview'),go:v=>goView(v),repaint:()=>paint('main')};
+  }
+  function mountStudioThen(fn){if(studio)return fn(studio);studioLoading||=import(new URL('js/loja/template-studio.js?v=243-tpl',document.baseURI).href).then(m=>{studio=m.createStudio(studioApi());});studioLoading.then(()=>studio&&fn(studio)).catch(()=>toast('Não foi possível abrir o editor de fotos.',true));}
+  function mountStudio(){
+    const els=document.querySelectorAll('#store-v2 [data-studio]');if(!els.length||!studioOn())return;
+    if(!studio){
+      studioLoading||=import(new URL('js/loja/template-studio.js?v=243-tpl',document.baseURI).href).then(m=>{studio=m.createStudio(studioApi());})
+        .catch(e=>{studioLoading=null;console.warn('[Store studio]',e?.message);document.querySelectorAll('#store-v2 [data-studio] .lo-loading').forEach(el=>{el.textContent='Não foi possível abrir esta área. Verifique a conexão e tente de novo.';});});
+      studioLoading.then(()=>{if(studio)mountStudio();});return;
+    }
+    els.forEach(el=>studio.mount(el,el.dataset.studio));
+  }
   const initials=name=>String(name||'Loja').trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase()||'L';
   function emptySpaces(){return '<div class="lo-panel lo-fatal"><h2>Nenhum espaço disponível para a loja</h2><p>A loja online é criada por espaço. Peça ao proprietário acesso a um espaço com produtos e vendas.</p></div>';}
 
@@ -392,6 +429,7 @@
   function bulkBar(){const n=state.picked.size;return `<div class="lo-bulk" role="region" aria-label="Ações em lote"><span><b data-count="picked">${n}</b> selecionados</span><button type="button" class="lo-link-btn" data-act="pick-all">Selecionar os ${state.results.length} resultados</button><div class="lo-bulk-actions"><button type="button" class="lo-btn lo-btn-primary lo-btn-sm" data-act="bulk" data-op="in" ${n?'':'disabled'}>Incluir na loja</button><button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-act="bulk" data-op="out" ${n?'':'disabled'}>Retirar</button><button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-act="bulk" data-op="star" ${n?'':'disabled'}>Destacar</button><button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-act="bulk" data-op="unstar" ${n?'':'disabled'}>Tirar destaque</button></div></div>`;}
   function priceText(p){return p.variable&&p.minPrice!=null?`a partir de ${K.money(p.minPrice)}`:K.money(p.price);}
   function availText(p){if(p.kind==='service')return 'Serviço';if(p.kind==='subscription')return 'Assinatura';if(p.avail===null)return p.variable?`${p.variants||'Com'} variações`:'Sem controle de estoque';if(soldOut(p))return 'Esgotado';return p.variable&&p.variants?`${p.avail} em ${p.variants} variações`:`${p.avail} em estoque`;}
+  function photoState(id){const ph=state.draft.presentation.storefrontLayout?.photos?.[id];return ph?.source==='store'?'<span class="lo-photo-dot" title="Foto exclusiva da loja"></span>':'';}
   function card(p){
     const on=state.sel.has(p.id),feat=featured(p.id),picked=state.picked.has(p.id),sel=state.selecting;
     return `<article class="lo-pcard ${on?'is-on':''} ${feat?'is-featured':''} ${picked?'is-picked':''}" data-pid="${esc(p.id)}" role="listitem">
@@ -400,7 +438,7 @@
         <span class="lo-pcard-body"><span class="lo-pcard-name">${esc(p.name)}</span><span class="lo-pcard-price">${esc(priceText(p))}</span><span class="lo-pcard-meta">${esc(categoryOf(p))}</span><span class="lo-pcard-avail ${soldOut(p)?'is-out':''}">${esc(availText(p))}</span></span>
         <span class="lo-pcard-state" aria-hidden="true"><span class="lo-switch"></span><span class="lo-pcard-state-on">Na loja</span><span class="lo-pcard-state-off">Fora da loja</span></span>
       </button>
-      <button type="button" class="lo-star" data-act="star" data-id="${esc(p.id)}" aria-pressed="${feat}" aria-label="${feat?'Tirar dos destaques':'Destacar'}: ${esc(p.name)}" title="${feat?'Em destaque':'Destacar na loja'}">${SVG.star}</button></article>`;
+      <button type="button" class="lo-star" data-act="star" data-id="${esc(p.id)}" aria-pressed="${feat}" aria-label="${feat?'Tirar dos destaques':'Destacar'}: ${esc(p.name)}" title="${feat?'Em destaque':'Destacar na loja'}">${SVG.star}</button>${on&&!sel&&studioOn()?`<button type="button" class="lo-photo-btn" data-act="store-photo" data-id="${esc(p.id)}" aria-label="Foto na loja: ${esc(p.name)}" title="Foto e enquadramento na loja"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m20.5 16-4.8-4.8L8 19"/></svg>${photoState(p.id)}</button>`:''}</article>`;
   }
   function mountGrid(){
     const grid=document.querySelector('#store-v2 [data-grid]');if(!grid)return;
@@ -647,7 +685,8 @@
     }
   }
 
-  function designView(){
+  // themed=true: as cores ficam no template (área acima); aqui seguem identidade e atendimento.
+  function designView(themed=false){
     const d=state.draft.settings,ro=!owner(),current=K.paletteId(d),warn=K.colorWarning(d),pay=d.paymentMethods||[];
     const upload=uploadHtml;
     return `<div class="lo-design"><div class="lo-design-form">
@@ -655,9 +694,9 @@
         ${fieldHtml({key:'publicName',label:'Nome da loja',value:d.publicName,max:100,required:true,disabled:ro})}
         ${fieldHtml({key:'welcomeText',label:'Descrição curta',value:d.welcomeText,max:300,multiline:true,placeholder:'Ex.: Doces artesanais feitos por encomenda. Entregamos no bairro.',disabled:ro})}
         ${upload('logo')}${upload('cover')}</section>
-      <section class="lo-panel" id="lo-sec-style" aria-labelledby="lo-style-title"><header class="lo-panel-head"><div><h2 id="lo-style-title">Estilo</h2><p>Escolha um estilo pronto. O texto se ajusta para continuar legível.</p></div></header>
+      ${themed?'':`<section class="lo-panel" id="lo-sec-style" aria-labelledby="lo-style-title"><header class="lo-panel-head"><div><h2 id="lo-style-title">Estilo</h2><p>Escolha um estilo pronto. O texto se ajusta para continuar legível.</p></div></header>
         <div class="lo-palettes" role="radiogroup" aria-label="Estilo da loja">${K.PALETTES.map(p=>{const t=K.theme({primaryColor:p.primary,secondaryColor:p.secondary});return `<button type="button" class="lo-palette" role="radio" aria-checked="${current===p.id}" data-act="palette" data-id="${p.id}" style="--pb:${t.band};--pf:${t.onBand};--pa:${t.accent};--pt:${t.onAccent}" ${ro?'disabled':''}><span class="lo-palette-band"><b>Aa</b><i></i></span><span class="lo-palette-name">${p.name}</span></button>`;}).join('')}</div>
-        <details class="lo-custom lo-custom-colors" ${current==='custom'?'open':''}><summary>Cores personalizadas</summary><div class="lo-colors"><label class="lo-color"><span>Destaque <small>botões e preços</small></span><input type="color" data-color="primaryColor" value="${esc(d.primaryColor||'#0f9f94')}" ${ro?'disabled':''}></label><label class="lo-color"><span>Faixa da marca <small>topo da loja</small></span><input type="color" data-color="secondaryColor" value="${esc(d.secondaryColor||'#0b2730')}" ${ro?'disabled':''}></label></div>${warn?`<p class="lo-warn" role="status">${icon('triangle-alert')}<span>${esc(warn)}</span></p>`:''}</details></section>
+        <details class="lo-custom lo-custom-colors" ${current==='custom'?'open':''}><summary>Cores personalizadas</summary><div class="lo-colors"><label class="lo-color"><span>Destaque <small>botões e preços</small></span><input type="color" data-color="primaryColor" value="${esc(d.primaryColor||'#0f9f94')}" ${ro?'disabled':''}></label><label class="lo-color"><span>Faixa da marca <small>topo da loja</small></span><input type="color" data-color="secondaryColor" value="${esc(d.secondaryColor||'#0b2730')}" ${ro?'disabled':''}></label></div>${warn?`<p class="lo-warn" role="status">${icon('triangle-alert')}<span>${esc(warn)}</span></p>`:''}</details></section>`}
       <section class="lo-panel" id="lo-sec-service" aria-labelledby="lo-service-title"><header class="lo-panel-head"><div><h2 id="lo-service-title">Atendimento e pedidos</h2><p>Para onde vão os pedidos e como o cliente recebe.</p></div></header>
         ${fieldHtml({key:'contactPhone',label:'WhatsApp que recebe os pedidos',value:d.contactPhone,type:'tel',max:30,inputmode:'tel',autocomplete:'tel',placeholder:'(11) 91234-5678',hint:'O cliente abre uma conversa com este número já com o pedido escrito.',disabled:ro})}
         ${K.validPhone(d.contactPhone)?`<a class="lo-link-btn lo-test-wa" href="https://wa.me/${esc(K.phoneDigits(d.contactPhone))}" target="_blank" rel="noopener">${icon('message-circle')}<span>Testar este número no WhatsApp</span></a>`:''}
@@ -864,7 +903,7 @@
   function toast(message,error=false){const el=document.querySelector('#store-v2 .lo-toast');if(!el){window.Utils?.toast?.(message,error);return;}el.textContent=message;el.classList.toggle('is-error',!!error);el.classList.add('is-on');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('is-on'),error?6000:3200);}
   function goView(v,focus){
     if(state.view===v&&!focus)return;state.view=v;state.selecting=false;state.picked=new Set();
-    if(v==='layout')void checkLayoutSupport(state.data,state.sequence,scope());
+    if(['layout','banners','design'].includes(v))void checkLayoutSupport(state.data,state.sequence,scope());
     paint('view');
     document.querySelectorAll('#store-v2 .lo-tabs [data-v]').forEach(b=>b.setAttribute('aria-current',b.dataset.v===v?'page':'false'));
     const root=document.querySelector('#store-v2');root.dataset.view=v;
@@ -927,6 +966,7 @@
       case 'clear-filters':state.filter={q:'',scope:'all',category:''};paint('view');return;
       case 'more':return appendBatch();
       case 'organize':return openSheet('organize');
+      case 'store-photo':return studioOn()&&mountStudioThen(s=>s.photo(id,b));
       case 'points-prices':return editPointPrices(b);
       case 'sort-category':state.sortCategory=b.dataset.key;paint('sheet');return;
       case 'move':return moveRow(b.dataset.kind,b.dataset.key,Number(b.dataset.dir));

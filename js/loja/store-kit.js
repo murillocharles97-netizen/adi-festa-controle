@@ -101,11 +101,20 @@
     return d;
   }
   function applyOps(base,ops){return ops.reduce((d,op)=>applyOp(d,op),clone(base));}
+  // Template da loja: categorias e fotos só guardam produtos que estão na loja (o servidor poda igual; assim o
+  // salvamento confere com o que foi enviado mesmo quando um produto sai da loja depois de entrar numa categoria).
+  function pruneLayout(layout,productIds){
+    if(!layout||layout.version!==2)return layout;
+    const ids=new Set(productIds),keep=list=>(Array.isArray(list)?list:[]).filter(id=>ids.has(id));
+    if(Array.isArray(layout.collections))layout.collections=layout.collections.map(c=>({...c,include:keep(c.include),exclude:keep(c.exclude),order:keep(c.order)}));
+    if(layout.photos&&typeof layout.photos==='object')layout.photos=Object.fromEntries(Object.entries(layout.photos).filter(([id])=>ids.has(id)));
+    return layout;
+  }
   // Exatamente o contrato atual de saveOnlineStore: apresentação apenas dos itens selecionados.
   function savePayload(d){
     const products={};
     for(const id of d.productIds){const x=d.presentation.products[id]||{};products[id]={featured:x.featured===true,bestseller:x.bestseller===true,order:Math.max(0,Number(x.order)||0),category:line(x.category||'',100)};}
-    return {slug:d.slug,settings:d.settings,productIds:[...d.productIds],presentation:{...(d.presentation.storefrontLayout ? {storefrontLayout:clone(d.presentation.storefrontLayout)} : {}),products,categories:d.presentation.categories.map(c=>({internalName:c.internalName,publicName:c.publicName||c.internalName,active:c.active!==false,order:Math.max(0,Number(c.order)||0)}))}};
+    return {slug:d.slug,settings:d.settings,productIds:[...d.productIds],presentation:{...(d.presentation.storefrontLayout ? {storefrontLayout:pruneLayout(clone(d.presentation.storefrontLayout),d.productIds)} : {}),products,categories:d.presentation.categories.map(c=>({internalName:c.internalName,publicName:c.publicName||c.internalName,active:c.active!==false,order:Math.max(0,Number(c.order)||0)}))}};
   }
 
   /* ---------- Situação, preparação e diferenças para a versão publicada ---------- */

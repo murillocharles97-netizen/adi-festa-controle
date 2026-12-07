@@ -6,7 +6,7 @@ const businessId = () => window.BusinessContext?.getCurrentBusinessId?.() || win
 const scopeInfo = (scope, entityId) => {
   if(scope==='store'){
     const {spaceId,slot}=entityId||{};
-    if(!/^[A-Za-z0-9_-]{3,128}$/.test(spaceId||'')||!['logo','banner','cover'].includes(slot))throw Error('Espaço ou imagem da loja inválido.');
+    if(!/^[A-Za-z0-9_-]{3,128}$/.test(spaceId||'')||!['logo','banner','cover','product'].includes(slot))throw Error('Espaço ou imagem da loja inválido.');
     return {folder:`businesses/${businessId()}/catalog/spaces/${spaceId}/${slot}`,entityType:'onlineStoreImage',spaceId,slot};
   }
   if (!['banner','category','product'].includes(scope)) throw Error('Tipo de imagem do catálogo inválido.');

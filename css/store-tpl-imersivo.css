@@ -1,0 +1,32 @@
+/* Template Imersivo — palco: fundo profundo com luz, cabeçalho translúcido e produtos flutuando com sombra.
+   Funciona melhor com fotos em PNG transparente: o próprio template aplica a profundidade. */
+.sf[data-tpl="imersivo"] { --t-r: 20px;
+  background: radial-gradient(900px 520px at 78% -8%, color-mix(in srgb, var(--t-accent) 24%, transparent), transparent 62%),
+    radial-gradient(760px 460px at -12% 26%, color-mix(in srgb, var(--t-header) 55%, transparent), transparent 64%), var(--t-page); }
+.sf[data-tpl="imersivo"] .vt-top { background: color-mix(in srgb, var(--t-header) 74%, transparent); border-bottom-color: color-mix(in srgb, var(--t-on-header) 10%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); }
+.sf[data-tpl="imersivo"] .tp-head h2 { font-size: clamp(22px, 3vw, 34px); font-weight: calc(var(--t-font-w) - 150); }
+.sf[data-tpl="imersivo"] .sf-card-img { overflow: visible; background: radial-gradient(70% 62% at 50% 42%, color-mix(in srgb, var(--t-accent) 20%, var(--t-well)), var(--t-well) 72%); }
+.sf[data-tpl="imersivo"] .sf-card-img img { position: relative; z-index: 1; border-radius: inherit; }
+.sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"] img { padding: 9%; border-radius: 0; translate: 0 -5%; filter: drop-shadow(0 20px 18px rgba(0, 0, 0, .34)); }
+/* Sombra de chão sob o produto. */
+.sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"]::after { content: ""; position: absolute; left: 24%; right: 24%; bottom: 8%; height: 6%; border-radius: 50%; background: rgba(0, 0, 0, .38); filter: blur(7px); }
+.sf[data-tpl="imersivo"] .sf-card-img > :is(.sf-flag, .tp-pts-badge) { z-index: 2; }
+.sf[data-tpl="imersivo"][data-card="elevado"] .sf-card { border: 1px solid var(--t-line); background: linear-gradient(180deg, color-mix(in srgb, var(--t-surface) 88%, #fff), var(--t-surface) 55%);
+  box-shadow: 0 1px 0 color-mix(in srgb, #fff 8%, transparent) inset, 0 24px 44px -24px rgba(0, 0, 0, .55); }
+.sf[data-tpl="imersivo"] .sf-card-name { font-size: 15px; font-weight: 600; }
+.sf[data-tpl="imersivo"] .sf-add { box-shadow: 0 8px 18px -8px color-mix(in srgb, var(--t-accent) 80%, #000); }
+/* Palco: o primeiro destaque ocupa a largura toda, foto grande de um lado e nome e preço do outro. */
+.sf[data-tpl="imersivo"] .tp-spot .tp-first { --t-pad: 14px; grid-column: 1 / -1; }
+.sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-card-img { aspect-ratio: 1; background: radial-gradient(60% 55% at 50% 45%, color-mix(in srgb, var(--t-accent) 34%, var(--t-well)), var(--t-well) 75%); }
+.sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-card-name { -webkit-line-clamp: 3; font-family: var(--t-font); font-size: clamp(22px, 4vw, 38px); font-weight: var(--t-font-w); letter-spacing: var(--t-font-ls); line-height: 1.08; }
+.sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-card-price { font-size: clamp(18px, 2.4vw, 24px); }
+.sf[data-tpl="imersivo"] .tp-tile { min-height: 150px; border-color: color-mix(in srgb, var(--t-ink) 14%, transparent); background: color-mix(in srgb, var(--t-surface) 72%, transparent);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.sf[data-tpl="imersivo"] .tp-tile-img { top: 6px; width: 54%; filter: drop-shadow(0 14px 12px rgba(0, 0, 0, .35)); }
+@media (min-width: 720px) {
+  .sf[data-tpl="imersivo"] .tp-spot .tp-first { --t-pad: 22px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; gap: 28px; }
+  .sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-add { top: auto; right: 22px; bottom: 22px; width: 48px; height: 48px; margin: 0; }
+  .sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-card-open { display: contents; }
+  .sf[data-tpl="imersivo"] .tp-spot .tp-first .sf-card-body { gap: 10px; padding: 0 60px 0 0; }
+}

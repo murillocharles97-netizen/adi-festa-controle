@@ -11,6 +11,7 @@ const { onlineStoreService } = require('../../functions/src/services/online-stor
 const { onlineOrderService } = require('../../functions/src/services/online-order-service');
 const { storeCustomerAccessService } = require('../../functions/src/services/store-customer-access-service');
 const pilotGrants = require('../../functions/src/services/store-pilot-grants');
+const Theme = require('../../functions/src/shared/storefront-theme');
 const engine = require('../../functions/src/shared/engagement-domain')({}).campaigns;
 
 process.env.GCLOUD_PROJECT ||= 'demo-veconi-store-pilot';
@@ -199,6 +200,37 @@ test('desligar o piloto e publicar volta ao visual anterior; nada guardado é ap
   await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
   const again = await live();
   assert.deepEqual(again.storefrontLayout.banners.map(b => b.id), ['b1']); assert.equal(again.items[0].onlineLoyaltyOffer.unitPoints, 60);
+});
+
+test('template da loja: rascunho não muda a loja no ar; publicar leva o tema; desligar volta ao anterior e religar recupera', async () => {
+  const f = await company();
+  const activated = await f.store.save(f.req({ ...f.params, action: 'activate' })), token = activated.store.publicToken;
+  const live = async () => (await db.doc('publicCatalogs/' + token).get()).data(), revision = async () => (await f.store.load(f.req({ spaceId: f.spaceId }))).store.revision;
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: activated.store.revision }));
+  const before = await live();
+  const on = await grant(f, ALL, 0);
+  const g = Theme.generate('criativo', { items: [{ productId: f.productId, category: 'Velas', productImage: '' }] });
+  g.collections.push({ id: 'c-aniversario', name: 'Aniversário', mode: 'manual', category: '', include: [f.productId], exclude: [], order: [], menu: true, hidden: false });
+  const draft = { ...g, version: 2, featured: true, banners: [banner(f.productId)], photos: { [f.productId]: { source: 'catalog', fit: 'contain', positionX: 50, positionY: 40, zoom: 1.2 } } };
+  await f.store.save(f.req({ ...f.params, action: 'save', revision: await revision(), presentation: { storefrontLayout: draft } }));
+  assert.deepEqual(await live(), before, 'rascunho não aparece na loja');
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
+  const pub = await live();
+  assert.equal(pub.storefrontLayout.theme.template, 'criativo');
+  assert.deepEqual(pub.storefrontLayout.collections.map(c => c.id), g.collections.map(c => c.id));
+  assert.equal(pub.storefrontLayout.photos[f.productId].zoom, 1.2);
+  assert.equal(pub.items.length, before.items.length, 'mesmos produtos'); assert.equal(pub.items[0].salePrice, before.items[0].salePrice, 'aparência não muda preço');
+  const changed = { ...draft, theme: { ...draft.theme, template: 'imersivo' } };
+  await f.store.save(f.req({ ...f.params, action: 'save', revision: await revision(), presentation: { storefrontLayout: changed } }));
+  assert.equal((await live()).storefrontLayout.theme.template, 'criativo', 'troca de template fica no rascunho');
+  const off = await grant(f, {}, on.revision);
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
+  const back = await live();
+  assert.deepEqual(back.storefrontLayout, before.storefrontLayout); assert.equal(back.storefrontPilot, undefined);
+  assert.equal((await f.store.load(f.req({ spaceId: f.spaceId }))).store.presentation.storefrontLayout.theme.template, 'imersivo', 'nada é apagado');
+  await grant(f, ALL, off.revision);
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
+  assert.equal((await live()).storefrontLayout.theme.template, 'imersivo');
 });
 
 test('pedidos de nova senha: quem cuida de parte dos Espaços só vê os pedidos dos seus clientes', async () => {

@@ -1,0 +1,124 @@
+'use strict';
+// Motor de templates da loja (V243): tema compartilhado, geração automática, validação do servidor e cache. Dados fictícios.
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || 'demo-loja';
+const T = require('../functions/src/shared/storefront-theme');
+const B = require('../js/loja/storefront-banners');
+const K = require('../js/loja/store-kit');
+const { readLayout, publicLayout } = require('../functions/src/services/storefront-layout');
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+
+const item = (id, name, category, extra = {}) => ({ productId: id, productName: name, category, salePrice: 10, productImage: `https://img.exemplo.test/${id}.webp`, active: true, ...extra });
+const festa = [
+  ...['Balão azul', 'Balão rosa', 'Balão dourado', 'Balão metalizado', 'Balão número'].map((n, i) => item('ba' + i, n, 'Balões')),
+  ...['Vela 1', 'Vela 2', 'Vela estrela', 'Vela faísca'].map((n, i) => item('ve' + i, n, 'Velas')),
+  ...['Prato', 'Copo', 'Guardanapo', 'Toalha', 'Talher'].map((n, i) => item('de' + i, n, 'Descartáveis')),
+  item('em0', 'Embalagem kraft', 'Embalagens', { featured: true })
+];
+const doces = [item('d1', 'Brigadeiro', 'Doces'), item('d2', 'Beijinho', 'Doces'), item('d3', 'Bolo de pote', 'Doces')];
+const all = new Set([...festa, ...doces].map(i => i.productId));
+
+test('tema: normaliza valores desconhecidos e é idempotente', () => {
+  const raw = { template: 'robot', colors: { page: 'azul', accent: '#ZZZ', header: '#1f8a4c' }, font: 'x', density: 'y', card: { size: 'gg', ratio: 'oval', info: { stock: 'sim' } }, price: 1, points: null, dark: 'talvez', extra: 'fora' };
+  const t = T.theme(raw);
+  assert.equal(t.template, 'essencial');
+  assert.equal(t.colors.header, '#1f8a4c');
+  assert.match(t.colors.page, /^#[0-9a-f]{6}$/); assert.match(t.colors.accent, /^#[0-9a-f]{6}$/);
+  assert.ok(Object.hasOwn(T.RATIOS, t.card.ratio)); assert.equal(typeof t.card.info.stock, 'boolean');
+  assert.equal(t.extra, undefined);
+  const layout = { theme: raw, sections: [{ id: 's-a', type: 'all' }, { id: 's-a', type: 'all' }, { id: 's-x', type: 'robot' }], collections: [{ id: 'c-a', name: ' A ', mode: 'auto', category: 'Balões', include: ['ba0', 'zz'], exclude: ['ba1'] }], photos: { ba0: { source: 'catalog', zoom: 9, positionX: -4 }, zz: { source: 'catalog' } } };
+  const once = T.extras(layout, { productIds: all }), twice = T.extras(once, { productIds: all });
+  assert.deepEqual(twice, once);
+  assert.deepEqual(once.sections.map(s => s.id), ['s-a'], 'seção repetida ou de tipo desconhecido sai');
+  assert.deepEqual(once.collections[0].include, ['ba0'], 'produto fora da loja sai da categoria');
+  assert.deepEqual(Object.keys(once.photos), ['ba0']); assert.equal(once.photos.ba0.zoom, 3); assert.equal(once.photos.ba0.positionX, 0);
+});
+
+test('contraste: textos, botões e cabeçalho continuam legíveis mesmo com cores ruins', () => {
+  for (const colors of [{ page: '#ffffff', text: '#f0f0f0', accent: '#fff59d', header: '#ffff00' }, { page: '#101010', text: '#151515', accent: '#0a0a0a', header: '#1f8a4c' }]) {
+    const v = T.vars({ template: 'criativo', colors }).vars;
+    assert.ok(T.contrast(v['--tl-text'], v['--tl-page']) >= 4.5, 'texto');
+    assert.ok(T.contrast(v['--tl-onAccent'], v['--tl-accent']) >= 4.5, 'botão');
+    assert.ok(T.contrast(v['--tl-onHeader'], v['--tl-header']) >= 4.3, 'cabeçalho');
+  }
+  const auto = T.vars({ template: 'essencial', colors: { page: '#ffffff' }, dark: 'auto' });
+  assert.ok(!auto.darkPage && T.isDark(auto.vars['--td-page']), 'fundo claro com modo automático ganha versão escura');
+});
+
+test('geração: só dados reais, sem ofertas, descontos ou popularidade inventados', () => {
+  for (const id of Object.keys(T.TEMPLATES)) {
+    const g = T.generate(id, { items: festa, categories: [{ internalName: 'Balões', publicName: 'Balões e arcos', order: 0 }], brand: { accent: '#1f8a4c', header: '#1f8a4c' }, storeName: 'Festa Fictícia', welcomeText: 'Tudo para sua festa.', banners: [] });
+    assert.equal(g.theme.template, id);
+    assert.deepEqual(g.collections.map(c => c.category).sort(), ['Balões', 'Descartáveis', 'Embalagens', 'Velas']);
+    assert.equal(g.collections.find(c => c.category === 'Balões').name, 'Balões e arcos', 'usa o nome público da categoria');
+    for (const c of g.collections) assert.equal(T.members(c, festa).length, festa.filter(i => i.category === c.category).length);
+    const text = JSON.stringify(g.banners);
+    assert.doesNotMatch(text, /%|desconto|oferta|promo|mais vendid|grátis|R\$/i);
+    assert.match(text, /Festa Fictícia/); assert.match(text, /Tudo para sua festa\./);
+    for (const b of g.banners) { assert.ok(B.normalize(b), 'banner gerado é um dos modelos aprovados'); for (const img of b.images) assert.ok(all.has(img.productId)); }
+    const spot = g.banners.find(b => b.model === 'spotlight');
+    if (spot) assert.equal(spot.text, `${festa.filter(i => i.category === spot.target.id).length} produtos nesta categoria`);
+    assert.deepEqual(T.extras(g, { productIds: all }).sections, g.sections, 'saída já normalizada');
+  }
+  const kinds = Object.keys(T.TEMPLATES).map(id => T.generate(id, { items: festa }).sections.map(s => s.type).join());
+  assert.equal(new Set(kinds).size, 3, 'cada template monta a página de um jeito');
+  const small = T.generate('criativo', { items: doces });
+  assert.deepEqual(small.sections.map(s => s.type), ['banners', 'featured', 'all'], 'catálogo pequeno fica simples');
+  assert.equal(T.generate('essencial', { items: festa, banners: [{ id: 'b1' }] }).banners, undefined, 'banners existentes nunca são trocados');
+});
+
+test('categoria da loja: automática com inclusão e exclusão, ordem própria e sem duplicar produto', () => {
+  const col = { id: 'c-x', name: 'Mesa', mode: 'auto', category: 'Descartáveis', include: ['ve2', 'de0'], exclude: ['de4'], order: ['ve2', 'de3'] };
+  assert.deepEqual(T.members(col, festa).map(i => i.productId), ['ve2', 'de3', 'de0', 'de1', 'de2']);
+  assert.deepEqual(T.members({ ...col, mode: 'manual' }, festa).map(i => i.productId), ['ve2', 'de0']);
+});
+
+test('rascunho: categorias e fotos só guardam produtos que continuam na loja', () => {
+  const layout = { version: 2, featured: true, banners: [], collections: [{ id: 'c-a', name: 'A', mode: 'manual', category: '', include: ['ba0', 'ba1'], exclude: [], order: ['ba1'] }], photos: { ba0: { source: 'catalog', zoom: 2 }, ba1: { source: 'catalog', zoom: 2 } } };
+  const out = K.savePayload({ slug: 'festa', settings: {}, productIds: new Set(['ba0']), presentation: { storefrontLayout: layout, products: {}, categories: [] } }).presentation.storefrontLayout;
+  assert.deepEqual(out.collections[0].include, ['ba0']); assert.deepEqual(out.collections[0].order, []); assert.deepEqual(Object.keys(out.photos), ['ba0']);
+  assert.deepEqual(layout.collections[0].include, ['ba0', 'ba1'], 'o rascunho em memória não é alterado');
+});
+
+const bucket = 'demo-loja.appspot.com', scope = { businessId: 'b1', spaceId: 's1' };
+const fileUrl = obj => `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(obj)}?alt=media`;
+const productPhoto = n => fileUrl(`businesses/b1/catalog/spaces/s1/product/main-${n}.webp`);
+const v2 = extra => ({ version: 2, featured: true, banners: [], ...extra });
+
+test('servidor: guarda tema, seções, categorias e fotos da loja normalizados e podados', () => {
+  const g = T.generate('imersivo', { items: festa });
+  const saved = readLayout(v2({ ...g, banners: [], photos: { ba0: { source: 'store', url: productPhoto('x1'), thumb: fileUrl('businesses/b1/catalog/spaces/s1/product/thumb-x1.webp'), zoom: 1.4 }, ve0: { source: 'catalog', fit: 'contain' }, fora: { source: 'catalog' } } }), scope, new Set(), { productIds: all });
+  assert.equal(saved.theme.template, 'imersivo');
+  assert.deepEqual(saved.sections, g.sections); assert.deepEqual(saved.collections, g.collections);
+  assert.deepEqual(Object.keys(saved.photos).sort(), ['ba0', 've0']);
+  assert.deepEqual(readLayout(saved, scope, new Set(), { productIds: all }), saved, 'salvar de novo não muda nada');
+});
+
+test('servidor: foto só da loja precisa estar na pasta de produtos desta loja', () => {
+  const bad = [fileUrl('businesses/b2/catalog/spaces/s1/product/main-x.webp'), fileUrl('businesses/b1/catalog/spaces/s9/product/main-x.webp'), fileUrl('businesses/b1/catalog/spaces/s1/banner/main-x.webp'), 'https://outro.test/foto.webp'];
+  for (const url of bad) assert.throws(() => readLayout(v2({ photos: { ba0: { source: 'store', url } } }), scope, new Set(), { productIds: all }), /loja|imagem|Imagem|HTTPS|inválid/);
+});
+
+test('loja pública: seções e categorias ocultas não vão ao ar; layout V1 continua igual', () => {
+  const g = T.generate('essencial', { items: festa });
+  g.collections[0].hidden = true; g.sections[0].hidden = true;
+  const pub = publicLayout(readLayout(v2({ ...g, banners: [] }), scope, new Set(), { productIds: all }));
+  assert.ok(pub.collections.every(c => !c.hidden)); assert.ok(pub.sections.every(s => !s.hidden));
+  assert.ok(!pub.sections.some(s => s.collection === g.collections[0].id), 'seção de categoria oculta sai junto');
+  assert.doesNotThrow(() => publicLayout({ version: 2, featured: true, banners: [], sections: [{ id: 's-a', type: 'all', title: '', hidden: false }] }));
+  const v1 = readLayout({ version: 1, featured: true, slides: [], secondary: { template: 'easy', title: '', description: '', button: '', target: 'catalog', active: false, imageUrl: '' } }, scope);
+  assert.equal(v1.theme, undefined); assert.equal(v1.sections, undefined);
+});
+
+test('cache: todo arquivo novo com etiqueta 243-tpl está na lista do service worker', () => {
+  const ctx = vm.createContext({ self: { addEventListener() {} } });
+  vm.runInContext(read('service-worker.js'), ctx);
+  const list = new Set(vm.runInContext('ARQUIVOS', ctx).map(f => f.replace(/^\.\//, '')));
+  const refs = new Set();
+  for (const file of ['js/loja/storefront-pilot.js', 'js/loja/template-studio.js', 'js/online-store-ui.js']) {
+    for (const m of read(file).matchAll(/['"`]([./a-z0-9_-]+\.(?:js|css)\?v=243-tpl)['"`]/gi)) refs.add(path.posix.normalize(path.posix.join(m[1].startsWith('../') ? path.posix.dirname(file) : '.', m[1])).replace(/^\.\//, ''));
+  }
+  assert.ok(refs.size >= 7, 'acha as referências');
+  for (const ref of refs) { assert.ok(list.has(ref), `faltando no cache: ${ref}`); assert.ok(fs.existsSync(path.join(__dirname, '..', ref.split('?')[0])), `arquivo ausente: ${ref}`); }
+  assert.doesNotMatch(read('index.html') + read('catalogo.html'), /store-tpl-|template-studio|store-studio/, 'templates e estúdio só carregam sob demanda');
+});

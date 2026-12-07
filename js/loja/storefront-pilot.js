@@ -1,7 +1,19 @@
 // VECONI Loja Online — novidades do piloto: visual Vitrine, banners universais, acesso do cliente
 // (telefone + senha) e troca de pontos. Só carrega quando a publicação traz storefrontPilot, ou seja,
 // em empresas liberadas no painel master. A compra em reais continua no fluxo atual da loja.
+// Templates (Essencial, Criativo, Imersivo): só quando o layout publicado traz "theme"; sem ele, o visual Vitrine de antes.
+import '../../functions/src/shared/storefront-theme.js?v=243-tpl';
 const B = window.StoreBanners;
+const T = window.StorefrontTheme;
+const TPL_CSS = { base: './css/store-templates.css?v=243-tpl', essencial: './css/store-tpl-essencial.css?v=243-tpl', criativo: './css/store-tpl-criativo.css?v=243-tpl', imersivo: './css/store-tpl-imersivo.css?v=243-tpl' };
+const cssLoads = new Map();
+// Só o CSS do template em uso é baixado. A primeira pintura espera o arquivo (no máximo 1,5 s) para não piscar sem estilo.
+function loadCss(href) {
+  if (cssLoads.has(href)) return cssLoads.get(href);
+  const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = href;
+  const done = new Promise(resolve => { link.onload = link.onerror = resolve; setTimeout(resolve, 1500); });
+  document.head.appendChild(link); cssLoads.set(href, done); return done;
+}
 const svg = path => `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
 const ICON = {
   coin: svg('<circle cx="12" cy="12" r="8.5"/><path d="M14.6 9.4c-.5-.7-1.4-1.1-2.6-1.1-1.5 0-2.5.8-2.5 1.9 0 2.6 5.2 1.3 5.2 3.9 0 1.1-1.1 1.9-2.7 1.9-1.3 0-2.3-.5-2.8-1.3M12 6.8v1.5M12 15.9v1.4"/>'),
@@ -87,10 +99,91 @@ export function createPilot(api) {
     } else if (saved) store.set(key(), null);
   }
 
+  /* ---------- Template da loja ---------- */
+  const designed = () => { const l = cat()?.storefrontLayout; return l?.version === 2 && l.theme ? l : null; };
+  let look = null;
+  function theme() { const l = designed(); if (!l) return null; if (look?.src !== l.theme) look = { src: l.theme, ...T.vars(l.theme) }; return look; }
+  function ready() { const v = theme(); return v ? Promise.all([loadCss(TPL_CSS.base), loadCss(TPL_CSS[v.theme.template])]) : Promise.resolve(); }
+  function rootAttrs() {
+    const v = theme(); if (!v) return '';
+    void ready();
+    const t = v.theme, info = t.card.info;
+    return ` data-tpl="${t.template}" data-card="${t.card.style}" data-size="${t.card.size}" data-font="${t.font}" data-logo="${t.header.logo}" data-align="${t.header.align}" data-price="${t.price}" data-points="${t.points}" data-dark="${t.dark}"${v.darkPage ? ' data-page="dark"' : ''}${info.stock ? '' : ' data-hide-stock'}${info.options ? '' : ' data-hide-options'}`;
+  }
+  const rootStyle = () => { const v = theme(); return v ? ';' + T.style(v.vars) : ''; };
+  const live = () => cat().items.filter(i => i.active !== false);
+  // Na prévia o layout chega sem passar pela publicação: seções e categorias ocultas são filtradas aqui também.
+  const collections = () => (designed()?.collections || []).filter(c => !c.hidden);
+  function homeSections() {
+    const l = designed(), cols = new Set(collections().map(c => c.id));
+    const list = Array.isArray(l?.sections) ? l.sections : [{ id: 'banners', type: 'banners' }, { id: 'featured', type: 'featured' }, { id: 'all', type: 'all' }];
+    return list.filter(s => !s.hidden && (s.type !== 'collection' || cols.has(s.collection)));
+  }
+  const members = c => T.members(c, live());
+  function menu() {
+    const cols = collections().filter(c => c.menu).map(c => ({ key: `col:${c.id}`, name: c.name, n: members(c).length })).filter(c => c.n);
+    return cols.length ? cols : api.sections();
+  }
+  // Foto da loja (ou a do cadastro) com o enquadramento escolhido. A foto do cadastro do produto nunca muda.
+  function photo(item) {
+    const v = theme(), p = designed()?.photos?.[item.productId];
+    if (!v && !p) return null;
+    const store = p?.source === 'store' && p.url;
+    return { src: store ? (p.thumb || p.url) : item.productImage, main: store ? p.url : '',
+      pres: { fit: p?.fit || v?.theme.card.fit || 'cover', positionX: p?.positionX ?? 50, positionY: p?.positionY ?? 50, zoom: p?.zoom ?? 1 } };
+  }
+  function cardBadge(item) {
+    const p = loyalty() && theme()?.theme.points === 'selo' ? itemPoints(item) : 0;
+    return p ? `<span class="tp-pts-badge">${ICON.coin}<span>${pts(p)}</span></span>` : '';
+  }
+  function cardExtra(item) {
+    if (!theme()?.theme.card.info.desc || !item.description) return '';
+    const d = String(item.description).replace(/\s+/g, ' ').trim();
+    return `<span class="tp-desc">${esc(d.length > 90 ? d.slice(0, 88).trimEnd() + '…' : d)}</span>`;
+  }
+  const composes = category => !!theme() && (!category || String(category).startsWith('col:'));
+  const HOME_LIMIT = 8;
+  // Composição de cada template: Essencial abre os destaques com um produto grande, Criativo usa fileiras roláveis,
+  // Imersivo põe o primeiro destaque em palco (foto grande ao lado do nome) e as categorias em fileiras.
+  const SHAPE = { essencial: { featured: 'tp-lead', col: '' }, criativo: { featured: 'tp-rail', col: 'tp-rail' }, imersivo: { featured: 'tp-spot', col: 'tp-rail' } };
+  function block(kind, title, items, card, more) {
+    if (!items.length) return '';
+    const shown = items.slice(0, HOME_LIMIT), id = `tp-${kind}-${Math.random().toString(36).slice(2, 7)}`;
+    const shape = SHAPE[theme().theme.template]?.[kind === 'featured' ? 'featured' : 'col'] || '';
+    return `<section class="sf-section tp-sec tp-${kind} ${shape}" aria-labelledby="${id}"><header class="sf-section-head tp-head"><h2 id="${id}" tabindex="-1">${esc(title)}</h2>${more && items.length > shown.length ? `<button type="button" class="tp-more" data-cat="${esc(more)}">Ver todos <span>(${items.length})</span></button>` : ''}</header>
+      <div class="tp-row" data-n="${shown.length}">${shown.map((i, n) => card(i, n === 0 ? 'tp-first' : '')).join('')}</div></section>`;
+  }
+  function tiles(title) {
+    const list = collections().filter(c => c.menu).map(c => ({ c, items: members(c) })).filter(x => x.items.length);
+    if (list.length < 2) return '';
+    const img = items => { const i = items.find(x => photo(x)?.src || x.productImage); const src = i ? (photo(i)?.src || i.productImage) : ''; return src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : ''; };
+    return `<section class="sf-section tp-sec tp-cats" aria-label="${esc(title || 'Categorias')}">${title ? `<header class="sf-section-head tp-head"><h2>${esc(title)}</h2></header>` : ''}<div class="tp-tiles">${list.map(({ c, items }, n) => `<button type="button" class="tp-tile" data-cat="col:${esc(c.id)}" style="--n:${n % 4}"><span class="tp-tile-img">${img(items)}</span><b>${esc(c.name)}</b><small>${items.length} ${items.length === 1 ? 'produto' : 'produtos'}</small></button>`).join('')}</div></section>`;
+  }
+  // Página inicial montada pelas seções do template. ctx: card(), visible() (lotes), featured e sortItems da loja.
+  function home(ctx) {
+    const category = api.category();
+    if (category) {
+      const c = collections().find(x => `col:${x.id}` === category);
+      if (!c) return `<div class="sf-empty"><h2>Categoria indisponível</h2><button type="button" class="sf-btn sf-btn-ghost" data-cat="">Ver todos os produtos</button></div>`;
+      const items = members(c);
+      return `<section class="sf-section tp-sec tp-colview" aria-labelledby="tp-colview"><header class="sf-section-head tp-head"><h2 id="tp-colview" tabindex="-1">${esc(c.name)}</h2><small>${items.length} ${items.length === 1 ? 'produto' : 'produtos'}</small></header><div class="sf-grid tp-grid">${ctx.visible(items).map(i => ctx.card(i)).join('')}</div></section>`;
+    }
+    const secs = homeSections(), layout = designed();
+    return secs.map((s, n) => {
+      if (s.type === 'banners') return n === 0 ? '' : banners('main');
+      if (s.type === 'featured') return layout.featured === false ? '' : block('featured', s.title || layout.home?.featuredTitle || 'Destaques', ctx.featured, ctx.card, '');
+      if (s.type === 'categories') return tiles(s.title);
+      if (s.type === 'collection') { const c = collections().find(x => x.id === s.collection); return c ? block('col', s.title || c.name, members(c), ctx.card, `col:${c.id}`) : ''; }
+      if (s.type === 'all') { const items = ctx.sortItems(live()); return items.length ? `<section class="sf-section tp-sec tp-all" aria-labelledby="tp-all"><header class="sf-section-head tp-head"><h2 id="tp-all" tabindex="-1">${esc(s.title || 'Todos os produtos')}</h2></header><div class="sf-grid tp-grid">${ctx.visible(items).map(i => ctx.card(i)).join('')}</div></section>` : ''; }
+      return '';
+    }).join('');
+  }
+
   /* ---------- Cabeçalho, banners e cards ---------- */
   function header() {
-    const c = cat(), name = c.publicName || 'Loja', n = api.count(), secs = api.sections(), q = api.query(), category = api.category();
-    const logo = c.logoUrl ? `<img src="${esc(c.logoUrl)}" alt="">` : `<span>${esc(api.initials(name))}</span>`;
+    const c = cat(), name = c.publicName || 'Loja', n = api.count(), secs = theme() ? menu() : api.sections(), q = api.query(), category = api.category();
+    const t = theme()?.theme, plain = t && c.logoUrl && t.header.logo === 'livre';
+    const logo = c.logoUrl ? `<img src="${esc(c.logoUrl)}" alt="${plain && !t.header.name ? esc(name) : ''}">` : `<span>${esc(api.initials(name))}</span>`;
     const chip = loyalty() && s.customer && Number.isFinite(s.wallet?.availablePoints)
       ? `<button type="button" class="vt-pts" data-pilot="account" data-tab="pontos" aria-label="Seu saldo: ${pts(s.wallet.availablePoints)}">${ICON.coin}<span>${pts(s.wallet.availablePoints)}</span></button>` : '';
     const who = !access() ? '' : s.customer
@@ -98,7 +191,7 @@ export function createPilot(api) {
       : `<button type="button" class="vt-login" data-pilot="login">${ICON.user}<span>Entrar</span></button>`;
     const searching = s.searchOpen || !!q;
     return `<header class="vt-top${searching ? ' is-search' : ''}"><div class="vt-wrap"><div class="vt-row">
-      <span class="vt-brand"><span class="vt-logo">${logo}</span><span class="vt-name">${esc(name)}</span></span>
+      <span class="vt-brand"><span class="vt-logo">${logo}</span><span class="vt-name${t && !t.header.name && c.logoUrl ? ' sf-sr' : ''}">${esc(name)}</span></span>
       <label class="vt-search">${I.search}<span class="sf-sr">Buscar produtos</span><input type="search" id="sf-search" value="${esc(q)}" placeholder="Buscar em ${esc(name)}" autocomplete="off" enterkeyhint="search"></label>
       <button type="button" class="vt-icon vt-m" data-pilot="search" aria-label="${searching ? 'Fechar busca' : 'Buscar'}" aria-expanded="${searching}">${searching ? I.x : I.search}</button>
       ${chip}${who}
@@ -123,9 +216,11 @@ export function createPilot(api) {
       money: v => api.money(v), points: pts
     };
   }
-  function banners() {
+  // slot "top": acima da vitrine (padrão). Com template, os banners podem ir para outra posição da página ("main").
+  function banners(slot = 'top') {
+    if (designed()) { const i = homeSections().findIndex(s => s.type === 'banners'); if (i < 0 || (i === 0) !== (slot === 'top')) return ''; }
     const html = B.rail(layout(), bannerContext());
-    return html ? `<div class="vt-wrap vt-banners" ${api.query() || api.category() ? 'hidden' : ''}>${html}</div>` : '';
+    return html ? `<div class="${slot === 'top' ? 'vt-wrap ' : 'tp-sec '}vt-banners" ${api.query() || api.category() ? 'hidden' : ''}>${html}</div>` : '';
   }
   function setupRails() {
     s.timers.forEach(clearInterval); s.timers = [];
@@ -140,7 +235,8 @@ export function createPilot(api) {
     });
   }
   function cardPoints(item) {
-    const p = loyalty() ? itemPoints(item) : 0;
+    const mode = theme()?.theme.points;
+    const p = loyalty() && mode !== 'oculto' && mode !== 'selo' ? itemPoints(item) : 0;
     return p ? `<span class="vt-card-pts">${ICON.coin}<em>${item.productType === 'variable' ? 'a partir de' : 'ou'}</em> ${pts(p)}</span>` : '';
   }
   function bannerClick(link) {
@@ -325,5 +421,6 @@ export function createPilot(api) {
     return true;
   }
   return { init, header, banners, setupRails, cardPoints, loginView, accountView, cartPanel, onClick, onSubmit, refreshWallet,
+    ready, rootAttrs, rootStyle, composes, home, photo, cardBadge, cardExtra,
     reset: () => { s.auth = 'login'; s.error = ''; } };
 }

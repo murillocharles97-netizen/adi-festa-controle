@@ -96,7 +96,9 @@
   const strip = b => { const { _minImages, ...rest } = b; return rest; };
   function layout(input) {
     const banners = (Array.isArray(input?.banners) ? input.banners : []).map(normalize).filter(Boolean).slice(0, MAX_BANNERS).map(strip);
-    return { version: 2, banners, featured: input?.featured !== false, ...(input?.home ? { home: input.home } : {}) };
+    // Template, seções, categorias da loja e fotos seguem junto (js/loja/... e functions/src/shared/storefront-theme.js).
+    const extra = {}; for (const k of ['theme', 'sections', 'collections', 'photos']) if (input?.[k]) extra[k] = input[k];
+    return { version: 2, banners, featured: input?.featured !== false, ...(input?.home ? { home: input.home } : {}), ...extra };
   }
 
   // Layout V1 (modelos com robô, cesta etc.) vira V2 sem perder a arte própria nem o destino.

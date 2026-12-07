@@ -1,6 +1,7 @@
 'use strict';
 
 const {HttpsError}=require('firebase-functions/v2/https');
+const Theme=require('../shared/storefront-theme');
 const templates=new Set(['robot','offers','arrivals','promotion','featured','discover','easy']);
 const internalTargets=new Set(['catalog','cart','featured']);
 const invalid=message=>{throw new HttpsError('invalid-argument',message);};
@@ -14,7 +15,7 @@ function httpsUrl(value) {
   if(url.protocol!=='https:'||url.username||url.password)invalid('Informe um endereço HTTPS válido.');
   return url;
 }
-function image(value,scope,legacyImages){
+function image(value,scope,legacyImages,kind='banner'){
   if(!value)return '';
   const url=httpsUrl(value);
   if(legacyImages.has(value) && url.hostname!=='firebasestorage.googleapis.com')return value;
@@ -28,7 +29,8 @@ function image(value,scope,legacyImages){
   try{object=match && decodeURIComponent(match[2]);}catch{invalid('Caminho de imagem inválido.');}
   const businessFolder=`businesses/${scope.businessId}/catalog/`;
   const folder=`${businessFolder}spaces/${scope.spaceId}/`;
-  const newBanner=object?.startsWith(folder)&&/^banner\/main-[a-zA-Z0-9_-]{1,80}\.(webp|jpg)$/.test(object.slice(folder.length));
+  const newBanner=object?.startsWith(folder)&&(kind==='product'
+    ?/^product\/(main|thumb)-[a-zA-Z0-9_-]{1,80}\.(webp|jpg)$/:/^banner\/main-[a-zA-Z0-9_-]{1,80}\.(webp|jpg)$/).test(object.slice(folder.length));
   // Retain exact links already saved for this store, including Storage objects
   // created by the previous banner editor and its thumbnail convention.
   const oldBanner=legacyImages.has(value)&&(
@@ -36,8 +38,8 @@ function image(value,scope,legacyImages){
     (object?.startsWith(businessFolder)&&/^banners\/[a-zA-Z0-9_-]+\/(main|thumb)-[a-zA-Z0-9_-]{1,80}\.(webp|jpg)$/.test(object.slice(businessFolder.length)))
   );
   if(url.hostname!=='firebasestorage.googleapis.com'||url.port||!match||!allowedBuckets.has(match[1])||
-    !(newBanner||oldBanner))
-    invalid('A arte deve pertencer aos banners desta loja.');
+    !(newBanner||(kind==='banner'&&oldBanner)))
+    invalid(kind==='product'?'A foto deve pertencer a esta loja.':'A arte deve pertencer aos banners desta loja.');
   return value;
 }
 // Layout V2: quatro modelos universais e a arte própria (js/loja/storefront-banners.js desenha).
@@ -86,7 +88,14 @@ function readLayoutV2(input,scope,legacyImages,options={}){
       options:{side:o.side==='start'?'start':'end',frame:o.frame==='card'?'card':'fill',align:['center','bottom'].includes(o.align)?o.align:'start'}};
   });
   const home=readHome(input);
-  return {version:2,banners,featured:input.featured,...(home?{home}:{})};
+  // Template, seções, categorias da loja e fotos: só apresentação. Referências a produtos fora da loja são podadas.
+  const extra=Theme.extras(input,{productIds:products});
+  for(const photo of Object.values(extra.photos||{}))if(photo.source==='store'){
+    photo.url=image(photo.url,scope,legacyImages,'product');
+    photo.thumb=photo.thumb?image(photo.thumb,scope,legacyImages,'product'):'';
+  }
+  if(Buffer.byteLength(JSON.stringify(extra),'utf8')>300000)invalid('A organização da loja passou do limite. Reduza categorias ou seções.');
+  return {version:2,banners,featured:input.featured,...(home?{home}:{}),...extra};
 }
 function readLayout(input,scope,legacyImages=new Set(),options={}){
   if(input?.version===2)return readLayoutV2(input,scope,legacyImages,options);
@@ -110,7 +119,10 @@ function readLayout(input,scope,legacyImages=new Set(),options={}){
 function publicLayout(layout,{loyalty=false}={}){
   if(layout.version===2){
     const home=layout.home?{home:{...layout.home,placeholder:layout.home.search?layout.home.placeholder:'',featuredTitle:layout.featured?layout.home.featuredTitle:''}}:{};
-    return {...layout,...home,banners:layout.banners.filter(b=>b.active&&(b.model!=='loyalty'||loyalty)).map(b=>b.target.type==='loyalty'&&!loyalty?{...b,target:{type:'catalog'}}:b)};
+    // Seções e categorias ocultas não vão para a loja pública.
+    const cols=layout.collections?{collections:layout.collections.filter(c=>!c.hidden)}:{};
+    const secs=layout.sections?{sections:layout.sections.filter(s=>!s.hidden&&(s.type!=='collection'||(cols.collections||[]).some(c=>c.id===s.collection)))}:{};
+    return {...layout,...home,...cols,...secs,banners:layout.banners.filter(b=>b.active&&(b.model!=='loyalty'||loyalty)).map(b=>b.target.type==='loyalty'&&!loyalty?{...b,target:{type:'catalog'}}:b)};
   }
   const active=layout.slides.filter(s=>s.active);
   return {...layout,...(layout.home?{home:{...layout.home,placeholder:layout.home.search?layout.home.placeholder:'',featuredTitle:layout.featured?layout.home.featuredTitle:''}}:{}),slides:active,secondary:layout.secondary.active?layout.secondary:{active:false}};

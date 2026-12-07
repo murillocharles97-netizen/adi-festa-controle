@@ -1,0 +1,38 @@
+/* Template Criativo — pôster: cores vivas, formas geométricas atrás dos produtos e fileiras roláveis. */
+.sf[data-tpl="criativo"] { --t-r: 22px; }
+.sf[data-tpl="criativo"] .vt-top { border-bottom: 0; background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--t-on-header) 9%, transparent) 0 2px, transparent 2px 16px); }
+.sf[data-tpl="criativo"] .vt-logo { transform: rotate(-5deg); background: var(--t-page); }
+.sf[data-tpl="criativo"][data-logo="circulo"] .vt-logo { box-shadow: 0 0 0 3px var(--t-page), 3px 4px 0 3px color-mix(in srgb, var(--t-ink) 70%, transparent); }
+.sf[data-tpl="criativo"] .vt-name { font-size: 19px; }
+.sf[data-tpl="criativo"] .vt-cats { gap: 8px; height: auto; padding: 6px 0 12px; }
+.sf[data-tpl="criativo"] .vt-cats button { height: 34px; padding: 0 15px; border: 0; border-radius: 99px; background: color-mix(in srgb, var(--t-on-header) 14%, transparent); color: var(--t-on-header); font-weight: 650; }
+.sf[data-tpl="criativo"] .vt-cats button[aria-pressed="true"] { background: var(--t-page); color: var(--t-ink); }
+.sf[data-tpl="criativo"] .tp-head h2 { display: flex; align-items: center; gap: 12px; font-size: clamp(22px, 3vw, 32px); }
+/* Marcador geométrico do título: um losango na cor de destaque. */
+.sf[data-tpl="criativo"] .tp-head h2::before { content: ""; flex: none; width: 13px; height: 13px; border-radius: 3px; background: var(--t-accent); transform: rotate(45deg); }
+.sf[data-tpl="criativo"] .sf-card-img { border: 2px solid var(--t-ink); box-shadow: 4px 4px 0 var(--t-ink); }
+.sf[data-tpl="criativo"] .sf-card-img::before { content: ""; position: absolute; top: 12%; right: -10%; width: 62%; aspect-ratio: 1; border-radius: 50%; background: color-mix(in srgb, var(--t-page) 55%, transparent); }
+.sf[data-tpl="criativo"] .sf-card-img::after { content: ""; position: absolute; left: 9%; bottom: 10%; width: 22%; aspect-ratio: 1; background: color-mix(in srgb, var(--t-accent) 40%, transparent); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.sf[data-tpl="criativo"] .sf-card-img img { position: relative; z-index: 1; }
+.sf[data-tpl="criativo"] .sf-card-img > :is(.sf-flag, .tp-pts-badge) { z-index: 2; }
+.sf[data-tpl="criativo"] .sf-card-body { padding-top: 12px; }
+.sf[data-tpl="criativo"] .sf-card-name { font-size: 14.5px; font-weight: 700; }
+.sf[data-tpl="criativo"][data-price="destaque"] .sf-card-price { justify-self: start; padding: 2px 10px; border-radius: 99px; background: var(--t-accent); color: var(--t-on-accent); font-size: 15px; }
+.sf[data-tpl="criativo"] .sf-add { border: 2px solid var(--t-ink); }
+.sf[data-tpl="criativo"] .tp-rail .tp-row { padding-bottom: 14px; }
+.sf[data-tpl="criativo"] .tp-featured .sf-card:nth-child(odd) .sf-card-img { rotate: -1.6deg; }
+.sf[data-tpl="criativo"] .tp-featured .sf-card:nth-child(even) .sf-card-img { rotate: 1.4deg; }
+/* Categorias em blocos coloridos, com a foto de um produto saindo do canto. */
+.sf[data-tpl="criativo"] .tp-tile { min-height: 150px; border: 2px solid var(--t-ink); box-shadow: 4px 4px 0 var(--t-ink); }
+.sf[data-tpl="criativo"] .tp-tile:nth-child(4n+1) { background: color-mix(in srgb, var(--t-accent) 30%, var(--t-page)); }
+.sf[data-tpl="criativo"] .tp-tile:nth-child(4n+2) { background: color-mix(in srgb, var(--t-header) 30%, var(--t-page)); }
+.sf[data-tpl="criativo"] .tp-tile:nth-child(4n+3) { background: color-mix(in srgb, var(--t-accent) 14%, color-mix(in srgb, var(--t-header) 14%, var(--t-page))); }
+.sf[data-tpl="criativo"] .tp-tile:nth-child(4n+4) { background: color-mix(in srgb, var(--t-ink) 10%, var(--t-page)); }
+.sf[data-tpl="criativo"] .tp-tile b { max-width: 100%; font-size: 17px; overflow-wrap: anywhere; }
+.sf[data-tpl="criativo"] .tp-tile small { color: var(--t-ink); }
+.sf[data-tpl="criativo"] .tp-tile-img { top: 8px; right: 8px; width: 44%; rotate: 8deg; }
+.sf[data-tpl="criativo"] .tp-tile-img img { border-radius: 10px; }
+@media (min-width: 720px) {
+  .sf[data-tpl="criativo"] .tp-tile { min-height: 170px; }
+  .sf[data-tpl="criativo"] .tp-tile b { font-size: 19px; }
+}

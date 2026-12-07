@@ -1,0 +1,112 @@
+/* VECONI Loja Online — base dos templates (Essencial, Criativo, Imersivo).
+   Carregado só quando a publicação traz layout.theme (js/loja/storefront-pilot.js). As cores chegam como
+   variáveis --tl-* (claro) e --td-* (escuro) calculadas em functions/src/shared/storefront-theme.js. */
+.sf[data-tpl] {
+  --t-page: var(--tl-page); --t-surface: var(--tl-surface); --t-well: var(--tl-well); --t-line: var(--tl-line);
+  --t-ink: var(--tl-ink); --t-text: var(--tl-text); --t-text2: var(--tl-text2);
+  --t-accent: var(--tl-accent); --t-on-accent: var(--tl-onAccent); --t-accent-text: var(--tl-accentText);
+  --t-header: var(--tl-header); --t-on-header: var(--tl-onHeader); --t-header-muted: var(--tl-headerMuted);
+  --t-r: 12px; --t-pad: 0px;
+  /* O resto da loja (sacola, conta, finalização) acompanha o template pelas variáveis de sempre. */
+  --sf-page: var(--t-page); --sf-surface: var(--t-surface); --sf-ink: var(--t-ink); --sf-text: var(--t-text); --sf-text-2: var(--t-text2);
+  --sf-line: var(--t-line); --sf-line-strong: var(--t-line); --vt-well: var(--t-well); --vt-ink-2: var(--t-text2);
+  --sf-accent: var(--t-accent); --sf-on-accent: var(--t-on-accent); --sf-accent-text: var(--t-accent-text);
+  background: var(--t-page); color: var(--t-text);
+}
+:root[data-store-theme="dark"] .sf[data-tpl][data-dark="auto"] {
+  --t-page: var(--td-page); --t-surface: var(--td-surface); --t-well: var(--td-well); --t-line: var(--td-line);
+  --t-ink: var(--td-ink); --t-text: var(--td-text); --t-text2: var(--td-text2);
+  --t-accent: var(--td-accent); --t-on-accent: var(--td-onAccent); --t-accent-text: var(--td-accentText);
+  --t-header: var(--td-header); --t-on-header: var(--td-onHeader); --t-header-muted: var(--td-headerMuted);
+  color-scheme: dark;
+}
+.sf[data-tpl][data-page="dark"] { color-scheme: dark; }
+/* Pontos legíveis em fundo escuro (página escura ou modo escuro do aparelho). */
+.sf[data-tpl][data-page="dark"], :root[data-store-theme="dark"] .sf[data-tpl][data-dark="auto"] { --vt-pts: #f6c453; --vt-pts-bg: rgba(246, 196, 83, .16); --vt-pts-soft: rgba(246, 196, 83, .08); --vt-pts-line: rgba(246, 196, 83, .35); }
+.sf[data-tpl] .sf-main .vt-banners { padding: 0; }
+.sf[data-tpl] .sf-main .vt-banners .sb-rail { margin: 0 -16px; padding-left: 16px; padding-right: 16px; scroll-padding: 0 16px; }
+.sf[data-tpl] #sf-main { scroll-margin-top: 120px; }
+
+/* ---------- Cabeçalho na cor escolhida ---------- */
+.sf[data-tpl] .vt-top { background: var(--t-header); color: var(--t-on-header); border-bottom-color: color-mix(in srgb, var(--t-on-header) 14%, transparent); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.sf[data-tpl] .vt-top :is(.vt-name, .vt-icon, .vt-login) { color: var(--t-on-header); }
+.sf[data-tpl] .vt-top :is(.vt-icon, .vt-login):hover { background: color-mix(in srgb, var(--t-on-header) 12%, transparent); }
+.sf[data-tpl] .vt-search { background: color-mix(in srgb, var(--t-on-header) 9%, var(--t-header)); color: var(--t-header-muted); }
+.sf[data-tpl] .vt-search input { color: var(--t-on-header); }
+.sf[data-tpl] .vt-search input::placeholder { color: var(--t-header-muted); }
+.sf[data-tpl] .vt-search:focus-within { box-shadow: 0 0 0 2px var(--t-on-header); }
+.sf[data-tpl] .vt-cats button { color: var(--t-header-muted); white-space: nowrap; }
+.sf[data-tpl] .vt-cats button[aria-pressed="true"] { border-color: var(--t-on-header); color: var(--t-on-header); }
+.sf[data-tpl] .vt-name { font-family: var(--t-font); font-weight: var(--t-font-w); letter-spacing: var(--t-font-ls); }
+.sf[data-tpl] .vt-logo { width: 38px; height: 38px; }
+.sf[data-tpl][data-logo="circulo"] .vt-logo { border-radius: 50%; box-shadow: 0 0 0 2px color-mix(in srgb, var(--t-on-header) 22%, transparent); }
+.sf[data-tpl][data-logo="quadrado"] .vt-logo { border-radius: 8px; }
+/* Sem moldura: a logo fica solta no cabeçalho. Com o cabeçalho na cor do fundo da logo, ela não vira um quadrado isolado. */
+.sf[data-tpl][data-logo="livre"] .vt-logo { width: auto; max-width: 150px; height: 42px; border-radius: 0; background: none; overflow: visible; }
+.sf[data-tpl][data-logo="livre"] .vt-logo img { width: auto; max-width: 150px; height: 100%; object-fit: contain; background: none; }
+.sf[data-tpl] .sf-top { background: var(--t-surface); color: var(--t-ink); }
+
+/* ---------- Seções ---------- */
+.sf[data-tpl] .sf-layout { padding-top: calc(var(--t-gap) * .8); }
+.sf[data-tpl] .tp-sec { margin: 0 0 var(--t-sec); }
+.sf[data-tpl] .tp-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: calc(var(--t-gap) * .9); }
+.sf[data-tpl] .tp-head h2 { margin: 0; color: var(--t-ink); font-family: var(--t-font); font-size: clamp(19px, 2.3vw, 26px); font-weight: var(--t-font-w); letter-spacing: var(--t-font-ls); line-height: 1.15; }
+.sf[data-tpl] .tp-head small { color: var(--t-text2); font-size: 14px; }
+.sf[data-tpl] .tp-more { flex: none; min-height: 40px; padding: 0 4px; border: 0; background: none; color: var(--t-accent-text); font: inherit; font-size: 14px; font-weight: 650; cursor: pointer; }
+.sf[data-tpl] .tp-more span { color: var(--t-text2); font-weight: 500; }
+.sf[data-tpl] .sf-grid, .sf[data-tpl] .tp-row { display: grid; grid-template-columns: repeat(var(--t-mcol), minmax(0, 1fr)); gap: calc(var(--t-gap) * 1.5) var(--t-gap); margin: 0; padding: 0; overflow: visible; }
+@media (min-width: 720px) { .sf[data-tpl] .sf-grid, .sf[data-tpl] .tp-row { grid-template-columns: repeat(auto-fill, minmax(var(--t-col), 1fr)); } }
+/* Fileira rolável (Criativo e Imersivo usam nas categorias e destaques). */
+.sf[data-tpl] .tp-rail .tp-row, .sf[data-tpl] .tp-row.tp-rail { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: calc((100% - var(--t-gap)) / 1.8); margin: 0 -16px; padding: 4px 16px 10px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 16px; scrollbar-width: none; }
+.sf[data-tpl] .tp-row::-webkit-scrollbar { display: none; }
+.sf[data-tpl] .tp-row > .sf-card { scroll-snap-align: start; }
+
+/* ---------- Cards ---------- */
+.sf[data-tpl] .sf-card { --t-pad: 0px; padding: var(--t-pad); border: 0; border-radius: var(--t-r); background: none; overflow: visible; }
+.sf[data-tpl] .sf-card-img { aspect-ratio: var(--t-ratio); border-radius: var(--t-r); background: var(--t-well); }
+.sf[data-tpl] .sf-card-wide .sf-card-img { aspect-ratio: var(--t-ratio); }
+.sf[data-tpl] .sf-card-img[data-fit="contain"] img { padding: 7%; }
+.sf[data-tpl] .sf-card-body { gap: 3px; padding: 10px 2px 2px; }
+.sf[data-tpl] .sf-card-name { min-height: 0; color: var(--t-ink); -webkit-line-clamp: 2; }
+.sf[data-tpl] .sf-card-price { color: var(--t-ink); }
+.sf[data-tpl][data-price="destaque"] .sf-card-price { color: var(--t-accent-text); font-size: 17px; font-weight: 800; }
+/* O "+" fica no canto da foto: a margem em % usa a largura do card, então acompanha a proporção escolhida. */
+.sf[data-tpl] .sf-add { top: 0; right: calc(var(--t-pad) + 8px); bottom: auto; width: 38px; height: 38px; margin: calc((100% - 2 * var(--t-pad)) * var(--t-ratio-n) + var(--t-pad) - 46px) 0 0;
+  background: var(--t-accent); color: var(--t-on-accent); box-shadow: 0 4px 12px -6px rgba(0, 0, 0, .45); }
+.sf[data-tpl] .sf-add.has-qty { background: var(--t-ink); color: var(--t-page); }
+.sf[data-tpl] .tp-desc { display: -webkit-box; overflow: hidden; color: var(--t-text2); font-size: 13px; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.sf[data-tpl][data-hide-stock] .sf-flag-low, .sf[data-tpl][data-hide-options] .sf-card-note { display: none; }
+.sf[data-tpl] .tp-pts-badge { position: absolute; left: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px 4px 7px; border-radius: 99px; background: var(--vt-pts-bg); color: var(--vt-pts); font-size: 12.5px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.sf[data-tpl] .tp-pts-badge svg { width: 14px; height: 14px; }
+.sf[data-tpl][data-card="contorno"] .sf-card { --t-pad: 8px; border: 1px solid var(--t-line); background: var(--t-surface); }
+.sf[data-tpl][data-card="contorno"] .sf-card-img { border-radius: calc(var(--t-r) - 4px); }
+.sf[data-tpl][data-card="elevado"] .sf-card { --t-pad: 8px; background: var(--t-surface); box-shadow: 0 1px 2px rgba(10, 12, 20, .06), 0 10px 26px -14px rgba(10, 12, 20, .28); }
+.sf[data-tpl][data-card="elevado"] .sf-card-img { border-radius: calc(var(--t-r) - 4px); }
+/* Colorido: o fundo da foto alterna entre tons da marca. */
+.sf[data-tpl][data-card="colorido"] .sf-card:nth-child(4n+1) .sf-card-img { background: color-mix(in srgb, var(--t-accent) 22%, var(--t-page)); }
+.sf[data-tpl][data-card="colorido"] .sf-card:nth-child(4n+2) .sf-card-img { background: color-mix(in srgb, var(--t-header) 24%, var(--t-page)); }
+.sf[data-tpl][data-card="colorido"] .sf-card:nth-child(4n+3) .sf-card-img { background: color-mix(in srgb, var(--t-accent) 12%, color-mix(in srgb, var(--t-header) 12%, var(--t-page))); }
+.sf[data-tpl][data-card="colorido"] .sf-card:nth-child(4n+4) .sf-card-img { background: color-mix(in srgb, var(--t-ink) 9%, var(--t-page)); }
+
+/* ---------- Categorias em blocos ---------- */
+.sf[data-tpl] .tp-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--t-gap); }
+@media (min-width: 720px) { .sf[data-tpl] .tp-tiles { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } }
+.sf[data-tpl] .tp-tile { position: relative; display: grid; align-content: end; gap: 2px; min-height: 112px; padding: 14px; overflow: hidden; border: 1px solid var(--t-line); border-radius: var(--t-r); background: var(--t-surface); color: var(--t-ink); font: inherit; text-align: left; cursor: pointer; isolation: isolate; }
+.sf[data-tpl] .tp-tile b { position: relative; z-index: 1; font-family: var(--t-font); font-size: 16px; font-weight: var(--t-font-w); letter-spacing: var(--t-font-ls); line-height: 1.15; }
+.sf[data-tpl] .tp-tile small { position: relative; z-index: 1; color: var(--t-text2); font-size: 12.5px; }
+.sf[data-tpl] .tp-tile-img { position: absolute; top: 10px; right: 10px; width: 46%; aspect-ratio: 1; }
+.sf[data-tpl] .tp-tile-img img { width: 100%; height: 100%; object-fit: contain; }
+.sf[data-tpl] .tp-tile:focus-visible, .sf[data-tpl] .tp-more:focus-visible { outline: 3px solid var(--t-accent-text); outline-offset: 2px; }
+
+@media (min-width: 720px) {
+  .sf[data-tpl] .vt-logo { width: 44px; height: 44px; }
+  .sf[data-tpl][data-logo="livre"] .vt-logo { height: 50px; }
+  .sf[data-tpl] .tp-rail .tp-row, .sf[data-tpl] .tp-row.tp-rail { grid-auto-columns: var(--t-col); margin: 0; padding: 4px 0 10px; }
+  .sf[data-tpl] .sf-main .vt-banners .sb-rail { margin: 0; padding: 0; scroll-padding: 0; }
+  /* Cabeçalho centralizado: a marca fica no meio, a busca à esquerda e as ações à direita. */
+  .sf[data-tpl][data-align="centro"] .vt-row { position: relative; }
+  .sf[data-tpl][data-align="centro"] .vt-brand { position: absolute; left: 50%; max-width: 38%; transform: translateX(-50%); justify-content: center; }
+  .sf[data-tpl][data-align="centro"] .vt-search { max-width: 300px; margin: 0 auto 0 0; }
+  .sf[data-tpl][data-align="centro"] .vt-cats { justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) { .sf[data-tpl] * { transition: none !important; } }
