@@ -35,7 +35,7 @@ const v2=()=>Number(catalog?.schemaVersion)>=6;
 const vitrine=()=>!!pilot&&catalog?.storefrontPilot?.visual===2;
 function ensurePilot(){
   if(pilot||catalog?.storefrontPilot?.visual!==2||!window.StoreBanners)return Promise.resolve(pilot);
-  pilotLoading||=import('./loja/storefront-pilot.js?v=24223-loja').then(m=>(pilot=m.createPilot({catalog:()=>catalog,visitToken,preview,callable,esc,money,I,root,
+  pilotLoading||=import('./loja/storefront-pilot.js?v=24225-enq').then(m=>(pilot=m.createPilot({catalog:()=>catalog,visitToken,preview,callable,esc,money,I,root,
     render:()=>render(),go:v=>go(v),toast:t=>toast(t),openSheet:(id,el)=>openSheet(id,el),topbar:(t,b)=>topbar(t,b),initials:n=>initials(n),
     setCategory:k=>{catalogLimit=catalogBatch;category=k;if(view!=='catalog')go('catalog');else paintMain();},
     category:()=>category,query:()=>query,clearSearch:()=>{query='';catalogLimit=catalogBatch;},sections:()=>sections(),count:()=>count(),cartLines:()=>cartLines(),
@@ -135,7 +135,8 @@ function searchResults(){const terms=norm(query).split(/\s+/).filter(Boolean);re
 /* ---------- Tema da marca ---------- */
 function themeStyle(){const t=K.theme({primaryColor:catalog.primaryColor||catalog.publicSettings?.primaryColor,secondaryColor:catalog.secondaryColor||catalog.publicSettings?.secondaryColor});return `--sf-accent:${t.accent};--sf-on-accent:${t.onAccent};--sf-readable-dark:${K.readable(t.accent,'#223137')};--sf-accent-text:${t.accentText};--sf-accent-soft:${t.accentSoft};--sf-band:${t.band};--sf-on-band:${t.onBand};--sf-band-muted:${t.bandMuted};--sf-band-chip:${t.bandChip};--sf-band-accent:${t.bandAccent}`;}
 // Enquadramento salvo da foto (quando publicado): ajuste, posição e zoom, sem ler metadados do Storage.
-function imageStyle(item){const v=item?.imagePresentation||{},fit=v.fit==='contain'?'contain':'cover',x=Math.min(100,Math.max(0,Number(v.positionX??50))),y=Math.min(100,Math.max(0,Number(v.positionY??50))),zoom=Math.min(3,Math.max(1,Number(v.zoom??1)));return `--catalog-image-fit:${fit};--catalog-image-x:${x}%;--catalog-image-y:${y}%;--catalog-image-zoom:${zoom}`;}
+// Mesmo cálculo dos cards do app e do editor de enquadramento: margem interna só no modo Encaixar.
+function imageStyle(item){const v=item?.imagePresentation||{},fit=v.fit==='contain'?'contain':'cover',x=Math.min(100,Math.max(0,Number(v.positionX??50))),y=Math.min(100,Math.max(0,Number(v.positionY??50))),zoom=Math.min(3,Math.max(1,Number(v.zoom??1))),inset=fit==='contain'?Math.min(20,Math.max(0,Number(v.inset)||0)):0;return `--catalog-image-fit:${fit};--catalog-image-x:${x}%;--catalog-image-y:${y}%;--catalog-image-zoom:${zoom}${inset?`;--catalog-image-pad:${inset}%`:''}`;}
 const cssUrl=u=>`url(&quot;${esc(String(u).replace(/["\\\n\r]/g,''))}&quot;)`;
 const initials=name=>String(name||'Loja').trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase();
 const instagramHandle=v=>String(v||'').trim().replace(/^@/,'').replace(/^https?:\/\/(www\.)?instagram\.com\//i,'').replace(/[/?#].*$/,'').replace(/[^A-Za-z0-9._]/g,'').slice(0,30);
@@ -228,7 +229,7 @@ function tools(){
 function card(item,size=''){
   const out=soldOut(item),qty=qtyForItem(item),stock=stockOf(item),low=!out&&Number.isFinite(stock)&&stock<=5;
   // Template da loja: foto e enquadramento próprios da loja online (a foto do cadastro continua a mesma).
-  const ph=vitrine()?pilot.photo(item):null,src=ph?ph.src:item.productImage;
+  const ph=vitrine()?pilot.photo(item,/\btp-feat\b/.test(size)?'destaque':'loja'):null,src=ph?ph.src:item.productImage;
   const img=src?`<img src="${esc(src)}" alt="" loading="lazy" decoding="async">`:`<span class="sf-noimg">${esc(initials(item.productName))}</span>`;
   return `<article class="sf-card ${size} ${out?'is-out':''}" data-item="${esc(item.id)}"><button type="button" class="sf-card-open" data-open="${esc(item.id)}" aria-label="${esc(item.productName)}, ${esc(priceLabel(item))}${out?', esgotado':''}"><span class="sf-card-img"${ph?` data-fit="${ph.pres.fit}"${ph.cut?' data-cut':''}`:''} style="${imageStyle(ph?{imagePresentation:ph.pres}:item)}">${img}${vitrine()?pilot.cardBadge(item):''}${out?'<span class="sf-flag">Esgotado</span>':low?`<span class="sf-flag sf-flag-low">Últimas ${stock}</span>`:''}</span><span class="sf-card-body"><span class="sf-card-name">${esc(item.productName)}</span>${vitrine()?pilot.cardExtra(item):''}<span class="sf-card-price">${esc(priceLabel(item))}</span>${vitrine()?pilot.cardPoints(item):''}${isVariable(item)?`<span class="sf-card-note">${variantsOf(item).length} opções</span>`:''}</span></button>${!out&&canOrder()?`<button type="button" class="sf-add ${qty?'has-qty':''}" data-add="${esc(item.id)}" aria-label="${isVariable(item)?'Escolher opção de':'Adicionar'} ${esc(item.productName)}${qty?` (${qty} no pedido)`:''}">${qty?`<b>${qty}</b>`:I.plus}</button>`:''}</article>`;
 }

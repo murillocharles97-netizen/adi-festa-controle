@@ -285,18 +285,22 @@ test("remover foto chama remoção existente e volta ao fallback", async () => {
 });
 
 test("editor expõe drag pinch slider modos centralizar redefinir e ações mobile", () => {
-  const source = fs.readFileSync("js/product-images.js", "utf8"),
-    css = fs.readFileSync("css/product-images.css", "utf8");
-  assert.match(source, /data-adjust-fit="cover"/);
-  assert.match(source, /data-adjust-fit="contain"/);
-  assert.match(source, /data-adjust-zoom/);
-  assert.match(source, /data-adjust-center/);
-  assert.match(source, /data-adjust-reset/);
+  // O editor é único (js/image-framing.js) e só carrega quando o lojista abre o ajuste.
+  const images = fs.readFileSync("js/product-images.js", "utf8"),
+    source = fs.readFileSync("js/image-framing.js", "utf8"),
+    css = fs.readFileSync("css/image-framing.css", "utf8");
+  assert.match(images, /image-framing\.js\?v=24225-enq/);
+  assert.match(source, /\["cover", "Preencher"\], \["contain", "Encaixar"\]/);
+  for (const range of ["zoom", "positionX", "positionY", "inset"])
+    assert.match(source, new RegExp(`data-ifr-range="${range}"`));
+  assert.match(source, /data-ifr="center"/);
+  assert.match(source, /data-ifr="reset"[^<]*>Restaurar padrão/);
   assert.match(source, /pointerdown/);
   assert.match(source, /pointers\.size >= 2/);
-  assert.match(source, /Ajustar enquadramento/);
+  assert.match(images, /Ajustar apresentação/);
   assert.match(css, /touch-action:none/);
-  assert.match(css, /aspect-ratio:145\/205/);
+  assert.match(css, /@media \(max-width:760px\)/);
+  assert.match(fs.readFileSync("css/product-images.css", "utf8"), /aspect-ratio:145\/205/);
 });
 
 test("validação aceita JPG PNG WebP e recusa HEIC, tipo inválido e mais de 10 MB", () => {

@@ -1,8 +1,8 @@
 // VECONI Loja Online — estúdio do lojista: templates, personalização, seções, categorias da loja, fotos e guias.
 // Carregado só quando a área abre (js/online-store-ui.js). Tudo fica no rascunho do layout V2 até "Publicar".
 // Aparência nunca muda preço, estoque, pontos ou regras de fidelidade: só como a loja mostra esses dados.
-import '../../functions/src/shared/storefront-theme.js?v=243-tpl';
-import '../photo-guide.js?v=24224-loja';
+import '../../functions/src/shared/storefront-theme.js?v=24225-enq';
+import '../photo-guide.js?v=24225-enq';
 
 const T = window.StorefrontTheme;
 const B = window.StoreBanners;
@@ -356,72 +356,59 @@ export function createStudio(api) {
     let id = base.startsWith('s-') || base.startsWith('c-') ? base : 'c-' + base, n = 2; while (used.has(id)) id = `${base}-${n++}`.slice(0, 40); return id;
   }
 
-  /* ---------- Foto do produto na loja ---------- */
-  function photo(productId, opener) {
-    const p = api.products().find(x => x.id === productId), t = th();
+  /* ---------- Foto do produto na loja (editor único de enquadramento: js/image-framing.js) ---------- */
+  // Dois lugares: card e destaque. Foto do cadastro: os enquadramentos ficam no produto (como no cadastro) e entram na
+  // loja ao publicar. Foto exclusiva da loja: foto e enquadramentos ficam no rascunho da loja até publicar.
+  const framing = v => ({ fit: v?.fit || '', positionX: v?.positionX ?? 50, positionY: v?.positionY ?? 50, zoom: v?.zoom ?? 1, ...(v?.inset ? { inset: v.inset } : {}) });
+  const framed = v => !!v && (!!v.fit || (v.positionX ?? 50) !== 50 || (v.positionY ?? 50) !== 50 || (v.zoom ?? 1) !== 1 || !!v.inset);
+  // Quadros reais do destaque em cada template (css/store-tpl-*.css); os demais destaques têm o formato do card.
+  function featuredFrames(t, r) {
+    const card = { label: 'Demais destaques', w: r.w, h: r.h, size: r.label };
+    if (t.template === 'criativo') return [{ label: '1º destaque no celular', w: 8, h: 5, size: '8:5' }, { label: '1º destaque no computador', w: 4, h: 5, size: '4:5' }, card];
+    if (t.template === 'imersivo') return [{ label: '1º destaque (palco)', w: 1, h: 1, size: '1:1' }, card];
+    return [{ ...card, label: 'Destaques (como o card)' }];
+  }
+  async function photo(productId, opener, active = 'loja') {
+    const p = api.products().find(x => x.id === productId), t = th(), PI = window.ProductImages;
     if (!p) { api.toast('Coloque o produto na loja para ajustar a foto.', true); return; }
     if (!t) { api.toast('Gere a loja com um template para ajustar as fotos.', true); api.go('design'); return; }
-    const saved = L().photos?.[productId], w = { source: 'catalog', url: '', thumb: '', fit: '', positionX: 50, positionY: 50, zoom: 1, ...clone(saved) };
-    let busy = false, err = '';
-    const r = T.RATIOS[t.card.ratio], well = T.vars(t).vars['--tl-well'];
-    const src = () => w.source === 'store' && w.url ? w.url : p.image;
-    const fit = () => w.fit || t.card.fit;
-    const stage = () => `<div class="ts-ph-stage" data-ph-stage style="aspect-ratio:${r.css};background:${well}">${src() ? `<img src="${esc(src())}" alt="" draggable="false" style="object-fit:${fit()};object-position:${w.positionX}% ${w.positionY}%;transform:scale(${w.zoom});transform-origin:${w.positionX}% ${w.positionY}%;${fit() === 'contain' ? 'padding:7%;' : ''}">` : '<span class="ts-hint">Sem foto</span>'}<span class="ts-ph-add" aria-hidden="true"></span></div>`;
-    const g = GUIDE;
-    const body = () => `<header class="ts-dlg-head"><div><h2>Foto na loja</h2><p>${esc(p.name)}</p></div><button type="button" class="lo-icon-btn" data-dlg="close" aria-label="Fechar">${icon('x')}</button></header>
-      <div class="ts-dlg-body ts-ph"><div class="ts-ph-view">${stage()}<small>Arraste a foto para mudar a posição. Como no card do ${T.TEMPLATES[t.template].name} (${r.label}).</small></div>
-      <div class="ts-ph-controls"><div class="ts-field"><span class="ts-label">Foto usada na loja</span><div class="ts-seg" role="radiogroup" aria-label="Foto usada na loja"><button type="button" role="radio" aria-checked="${w.source === 'catalog'}" data-dlg="source" data-v="catalog" ${ro() ? 'disabled' : ''}>Do cadastro</button><button type="button" role="radio" aria-checked="${w.source === 'store'}" data-dlg="source" data-v="store" ${ro() ? 'disabled' : ''}>Só da loja online</button></div></div>
-      ${w.source === 'store' ? `<div class="ts-upload"><label class="lo-btn lo-btn-quiet lo-btn-sm ${ro() || busy ? 'is-disabled' : ''}">${icon('upload')}<span>${busy ? 'Enviando…' : w.url ? 'Trocar foto' : 'Enviar foto'}</span><input type="file" accept="image/jpeg,image/png,image/webp" data-ph-file class="lo-sr" ${ro() || busy ? 'disabled' : ''}></label>${w.url ? `<button type="button" class="lo-link-btn" data-dlg="restore" ${dis()}>Restaurar a foto do cadastro</button>` : ''}</div>${err ? `<p class="lo-error" role="alert">${esc(err)}</p>` : ''}` : ''}
-      <label class="lo-toggle ts-toggle"><input type="checkbox" data-ph-cut ${w.cut ? 'checked' : ''} ${dis()}><span class="lo-switch" aria-hidden="true"></span><span><b>Foto sem fundo</b><small>Com fundo transparente, o produto pode sair um pouco do card no Imersivo. A VECONI marca sozinha quando percebe.</small></span></label>
-      <div class="ts-field"><span class="ts-label">Encaixe</span><div class="ts-seg" role="radiogroup" aria-label="Encaixe"><button type="button" role="radio" aria-checked="${!w.fit}" data-dlg="fit" data-v="" ${dis()}>Padrão</button><button type="button" role="radio" aria-checked="${w.fit === 'cover'}" data-dlg="fit" data-v="cover" ${dis()}>Preencher</button><button type="button" role="radio" aria-checked="${w.fit === 'contain'}" data-dlg="fit" data-v="contain" ${dis()}>Imagem inteira</button></div></div>
-      <label class="ts-range"><span>Zoom <output>${Math.round(w.zoom * 100)}%</output></span><input type="range" min="1" max="3" step="0.05" value="${w.zoom}" data-ph="zoom" ${dis()}></label>
-      <label class="ts-range"><span>Posição horizontal</span><input type="range" min="0" max="100" step="1" value="${w.positionX}" data-ph="positionX" ${dis()}></label>
-      <label class="ts-range"><span>Posição vertical</span><input type="range" min="0" max="100" step="1" value="${w.positionY}" data-ph="positionY" ${dis()}></label>
-      <button type="button" class="lo-link-btn" data-dlg="reset" ${dis()}>Voltar ao enquadramento padrão</button>
-      <p class="ts-hint">A foto do cadastro do produto não muda: este ajuste vale só para a loja online.</p></div>
-      <details class="ts-ph-guide"><summary>Sugestões para uma foto melhor</summary><div class="ts-guide-body">${exampleSvg(t.card.ratio, ui.photoBg || 'claro')}<dl class="ts-specs"><div><dt>Tamanho</dt><dd>${r.w} × ${r.h} px (${r.label})</dd></div><div><dt>Arquivo</dt><dd>${g.format}, até 10 MB</dd></div><div><dt>Fundo</dt><dd>${g.bg}</dd></div><div><dt>Posição</dt><dd>${g.place}; margem livre de 8% em cada lado</dd></div></dl></div>
-      <div class="ts-field"><span class="ts-label">Fundo pedido no prompt</span>${bgSeg('data-dlg')}</div>
-      <div class="ts-guide-actions"><button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-dlg="prompt">${icon('copy')}<span>Copiar prompt para IA</span></button><small>Use com a foto original no ChatGPT ou na IA que preferir e envie aqui a imagem pronta.</small></div></details></div>
-      <footer class="ts-dlg-foot"><button type="button" class="lo-btn lo-btn-quiet" data-dlg="close">Cancelar</button><button type="button" class="lo-btn lo-btn-primary" data-dlg="apply" ${dis()} ${busy || (w.source === 'store' && !w.url) ? 'disabled' : ''}>Aplicar na loja</button></footer>`;
-    const d = dialog(body(), (act, dlg, b) => {
-      if (act === 'source') { w.source = b.dataset.v; paint(`[data-dlg="source"][data-v="${w.source}"]`); return; }
-      if (act === 'fit') { w.fit = b.dataset.v; paint(`[data-dlg="fit"][data-v="${w.fit}"]`); return; }
-      if (act === 'restore') { w.source = 'catalog'; w.url = ''; w.thumb = ''; w.cutSet = false; delete w.cut; paint(); detectCut(p.image).then(v => { if (v != null && !w.cutSet) { w.cut = v; if (d.open) paint(); } }); return; }
-      if (act === 'reset') { Object.assign(w, { fit: '', positionX: 50, positionY: 50, zoom: 1 }); paint(); return; }
-      if (act === 'prompt') { copy(productPrompt({ product: p.name, store: store(), ratio: t.card.ratio, bg: ui.photoBg })); return; }
-      if (act === 'photo-bg') { ui.photoBg = b.dataset.v; paint(`[data-dlg="photo-bg"][data-v="${ui.photoBg}"]`); const g2 = d.querySelector('.ts-ph-guide'); if (g2) g2.open = true; return; }
-      if (act === 'apply') {
-        const l = L(), value = { source: w.source, ...(w.source === 'store' ? { url: w.url, thumb: w.thumb } : {}), fit: w.fit, positionX: w.positionX, positionY: w.positionY, zoom: w.zoom, ...(w.cut === true || w.cutSet ? { cut: w.cut === true } : {}) };
-        const plain = value.source === 'catalog' && !value.fit && value.positionX === 50 && value.positionY === 50 && value.zoom === 1 && !('cut' in value);
-        l.photos = { ...(l.photos || {}) }; if (plain) delete l.photos[productId]; else l.photos[productId] = value;
-        save(); api.repaint(); api.toast('Foto da loja salva no rascunho.'); return true;
+    if (!PI?.openFraming) { api.toast('O editor de fotos ainda está carregando. Tente de novo.', true); return; }
+    const saved = L().photos?.[productId] || {}, local = window.Produtos?.obter?.(productId);
+    const r = T.RATIOS[t.card.ratio], well = T.vars(t).vars['--tl-well'], pad = t.template === 'essencial' ? 9 : 7, isStore = saved.source === 'store' && !!saved.url;
+    const frames = PI.normalizeFrames(local?.image?.frames), legacy = !isStore && framed(saved) ? framing(saved) : null;
+    const catalogSrc = (local && PI.getProductDisplayImage(local, null, { preferMain: true }).url) || p.image;
+    const cut = typeof saved.cut === 'boolean' ? null : detectCut(isStore ? saved.url : catalogSrc);
+    let result;
+    try {
+      result = await PI.openFraming({
+        src: catalogSrc, productName: p.name, title: 'Foto na loja', active, readOnly: ro(),
+        contexts: [
+          { key: 'loja', value: isStore ? framing(saved) : frames.loja || legacy, ratio: r, fitDefault: t.card.fit, insetDefault: pad, background: well,
+            frames: [{ label: `Card do ${T.TEMPLATES[t.template].name}`, w: r.w, h: r.h, size: r.label }] },
+          { key: 'destaque', value: isStore ? framing(saved.featured || saved) : frames.destaque || legacy, fitDefault: t.card.fit, insetDefault: pad, background: well, frames: featuredFrames(t, r) }
+        ],
+        store: { source: isStore ? 'store' : 'catalog', url: isStore ? saved.url : '', thumb: isStore ? saved.thumb || '' : '', cut: typeof saved.cut === 'boolean' ? saved.cut : undefined, upload: api.upload, detectCut }
+      });
+    } catch (error) { api.toast(error?.message || 'Não foi possível abrir o editor de fotos.', true); return; }
+    if (!result || ro()) return;
+    const s2 = result.store, l = L(), next = { ...(l.photos || {}) };
+    let cutValue = typeof s2.cut === 'boolean' ? s2.cut : undefined;
+    if (cutValue === undefined && cut) { const v = await cut; if (typeof v === 'boolean') cutValue = v; }
+    if (s2.source === 'store') {
+      if (!s2.url) return;
+      // O destaque fica sempre explícito: mudar o card depois não muda o destaque.
+      next[productId] = { source: 'store', url: s2.url, thumb: s2.thumb, ...framing(result.values.loja), featured: framing(result.values.destaque), ...(cutValue !== undefined ? { cut: cutValue } : {}) };
+    } else {
+      // Foto do cadastro: enquadramentos no produto. Na loja fica só a marca "sem fundo" (se houver).
+      if (result.changed.loja || result.changed.destaque || legacy) {
+        try { PI.saveFrames(productId, { loja: result.values.loja, destaque: result.values.destaque }); api.touched?.(); }
+        catch (error) { api.toast(error?.message || 'Não foi possível salvar o enquadramento.', true); return; }
       }
-    }, 'ts-dialog-wide');
-    d.onclosed = () => opener?.isConnected && opener.focus();
-    function paint(focusSel) { d.innerHTML = body(); window.lucide?.createIcons?.(); if (focusSel) d.querySelector(focusSel)?.focus(); }
-    function view() { const img = d.querySelector('[data-ph-stage] img'); if (img) { img.style.objectPosition = `${w.positionX}% ${w.positionY}%`; img.style.transform = `scale(${w.zoom})`; img.style.transformOrigin = `${w.positionX}% ${w.positionY}%`; } const o = d.querySelector('.ts-range output'); if (o) o.textContent = `${Math.round(w.zoom * 100)}%`; }
-    d.addEventListener('input', e => { const k = e.target.dataset.ph; if (!k) return; w[k] = Number(e.target.value); view(); });
-    if (typeof w.cut !== 'boolean' && w.source === 'catalog') detectCut(p.image).then(v => { if (v != null && !w.cutSet) { w.cut = v; const c = d.querySelector('[data-ph-cut]'); if (c) c.checked = v; } });
-    d.addEventListener('change', async e => {
-      if (e.target.matches('[data-ph-cut]')) { w.cut = e.target.checked; w.cutSet = true; return; }
-      if (!e.target.matches('[data-ph-file]')) return;
-      const file = e.target.files?.[0]; if (!file) return;
-      if (file.size > 10 * 1024 * 1024) { err = 'A imagem passa de 10 MB. Escolha uma imagem menor; ela é reduzida antes do envio.'; paint(); return; }
-      busy = true; err = ''; paint();
-      const local = URL.createObjectURL(file), cut = detectCut(local).finally(() => URL.revokeObjectURL(local));
-      try { const r2 = await api.upload(file); Object.assign(w, { source: 'store', url: r2.url, thumb: r2.thumb }); const v = await cut; if (v != null && !w.cutSet) w.cut = v; }
-      catch (error) { err = error?.message || 'Não foi possível enviar a foto. Tente de novo.'; }
-      finally { busy = false; if (d.open) paint(); }
-    });
-    // Arrastar a foto ajusta a posição (ponteiro: mouse, toque e caneta).
-    d.addEventListener('pointerdown', e => {
-      const st = e.target.closest('[data-ph-stage]'); if (!st || ro()) return;
-      const box = st.getBoundingClientRect(), start = { x: e.clientX, y: e.clientY, px: w.positionX, py: w.positionY };
-      st.setPointerCapture(e.pointerId);
-      const move = ev => { w.positionX = Math.round(Math.min(100, Math.max(0, start.px - (ev.clientX - start.x) / box.width * 100 / w.zoom))); w.positionY = Math.round(Math.min(100, Math.max(0, start.py - (ev.clientY - start.y) / box.height * 100 / w.zoom))); view(); };
-      const up = () => { st.removeEventListener('pointermove', move); st.removeEventListener('pointerup', up); st.removeEventListener('pointercancel', up); d.querySelector('[data-ph="positionX"]').value = w.positionX; d.querySelector('[data-ph="positionY"]').value = w.positionY; };
-      st.addEventListener('pointermove', move); st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up);
-    });
+      if (cutValue !== undefined) next[productId] = { source: 'catalog', cut: cutValue }; else delete next[productId];
+    }
+    if (JSON.stringify(next[productId] ?? null) !== JSON.stringify(l.photos?.[productId] ?? null)) { l.photos = next; save(); }
+    api.repaint();
+    api.toast(s2.source === 'store' ? 'Foto da loja salva no rascunho. Publique para aparecer na loja.' : 'Enquadramento salvo. Publique a loja para aparecer na vitrine.');
   }
 
   async function copy(text) {

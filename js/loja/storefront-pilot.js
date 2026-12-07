@@ -2,10 +2,10 @@
 // (telefone + senha) e troca de pontos. Só carrega quando a publicação traz storefrontPilot, ou seja,
 // em empresas liberadas no painel master. A compra em reais continua no fluxo atual da loja.
 // Templates (Essencial, Criativo, Imersivo): só quando o layout publicado traz "theme"; sem ele, o visual Vitrine de antes.
-import '../../functions/src/shared/storefront-theme.js?v=243-tpl';
+import '../../functions/src/shared/storefront-theme.js?v=24225-enq';
 const B = window.StoreBanners;
 const T = window.StorefrontTheme;
-const TPL_CSS = { base: './css/store-templates.css?v=243-tpl', essencial: './css/store-tpl-essencial.css?v=243-tpl', criativo: './css/store-tpl-criativo.css?v=243-tpl', imersivo: './css/store-tpl-imersivo.css?v=243-tpl' };
+const TPL_CSS = { base: './css/store-templates.css?v=24225-enq', essencial: './css/store-tpl-essencial.css?v=24225-enq', criativo: './css/store-tpl-criativo.css?v=243-tpl', imersivo: './css/store-tpl-imersivo.css?v=24225-enq' };
 const cssLoads = new Map();
 // Só o CSS do template em uso é baixado. A primeira pintura espera o arquivo (no máximo 1,5 s) para não piscar sem estilo.
 function loadCss(href) {
@@ -124,13 +124,17 @@ export function createPilot(api) {
     const cols = collections().filter(c => c.menu).map(c => ({ key: `col:${c.id}`, name: c.name, n: members(c).length })).filter(c => c.n);
     return cols.length ? cols : api.sections();
   }
-  // Foto da loja (ou a do cadastro) com o enquadramento escolhido. A foto do cadastro do produto nunca muda.
-  function photo(item) {
+  // Foto da loja (ou a do cadastro) com o enquadramento do lugar: ctx 'loja' (card) ou 'destaque' (seção Destaques).
+  // Foto exclusiva: enquadramentos no layout publicado (o do destaque em featured). Foto do cadastro: os do produto,
+  // copiados na publicação (item.imageFrames). Lojas anteriores guardavam um único enquadramento no layout: ele segue
+  // valendo como reserva até o lojista ajustar de novo. A foto do cadastro do produto nunca muda.
+  function photo(item, ctx = 'loja') {
     const v = theme(), p = designed()?.photos?.[item.productId];
     if (!v && !p) return null;
     const store = p?.source === 'store' && p.url;
+    const own = store ? (ctx === 'destaque' && p.featured ? p.featured : p) : item.imageFrames?.[ctx] || p;
     return { src: store ? (p.thumb || p.url) : item.productImage, main: store ? p.url : '',
-      pres: { fit: p?.fit || v?.theme.card.fit || 'cover', positionX: p?.positionX ?? 50, positionY: p?.positionY ?? 50, zoom: p?.zoom ?? 1 }, cut: p?.cut === true };
+      pres: { fit: own?.fit || v?.theme.card.fit || 'cover', positionX: own?.positionX ?? 50, positionY: own?.positionY ?? 50, zoom: own?.zoom ?? 1, inset: own?.inset || 0 }, cut: p?.cut === true };
   }
   function cardBadge(item) {
     const p = loyalty() && theme()?.theme.points === 'selo' ? itemPoints(item) : 0;
@@ -157,7 +161,7 @@ export function createPilot(api) {
     // Na grade de tamanhos variados o primeiro card ocupa duas colunas: 7 produtos fecham as fileiras.
     const shown = items.slice(0, shape.includes('tp-varied') ? HOME_LIMIT - 1 : HOME_LIMIT), id = `tp-${kind}-${Math.random().toString(36).slice(2, 7)}`;
     return `<section class="sf-section tp-sec tp-${kind} ${shape}${extra}" aria-labelledby="${id}"><header class="sf-section-head tp-head"><h2 id="${id}" tabindex="-1">${esc(title)}</h2>${more && items.length > shown.length ? `<button type="button" class="tp-more" data-cat="${esc(more)}">Ver todos <span>(${items.length})</span></button>` : ''}</header>
-      <div class="tp-row" data-n="${shown.length}">${shown.map((i, k) => card(i, k === 0 ? 'tp-first' : '')).join('')}</div></section>`;
+      <div class="tp-row" data-n="${shown.length}">${shown.map((i, k) => card(i, (k === 0 ? 'tp-first' : '') + (kind === 'featured' ? ' tp-feat' : ''))).join('')}</div></section>`;
   }
   function tiles(title, extra = '') {
     const list = collections().filter(c => c.menu).map(c => ({ c, items: members(c) })).filter(x => x.items.length);

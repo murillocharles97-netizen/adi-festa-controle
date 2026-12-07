@@ -65,7 +65,7 @@
 .sf[data-tpl] .sf-card { --t-pad: 0px; padding: var(--t-pad); border: 0; border-radius: var(--t-r); background: none; overflow: visible; }
 .sf[data-tpl] .sf-card-img { aspect-ratio: var(--t-ratio); border-radius: var(--t-r); background: var(--t-well); }
 .sf[data-tpl] .sf-card-wide .sf-card-img { aspect-ratio: var(--t-ratio); }
-.sf[data-tpl] .sf-card-img[data-fit="contain"] img { padding: 7%; }
+.sf[data-tpl] .sf-card-img[data-fit="contain"] img { padding: var(--catalog-image-pad, 7%); }
 .sf[data-tpl] .sf-card-body { gap: 3px; padding: 10px 2px 2px; }
 .sf[data-tpl] .sf-card-name { min-height: 0; color: var(--t-ink); -webkit-line-clamp: 2; }
 .sf[data-tpl] .sf-card-price { color: var(--t-ink); }

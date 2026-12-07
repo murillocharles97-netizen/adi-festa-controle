@@ -32,10 +32,11 @@
 
 /* Foto sem fundo em "Imagem inteira": o fundo do card começa mais abaixo e o produto passa da borda de cima,
    com sombra de chão. Fotos com fundo ou em "Preencher o card" continuam dentro do card. */
-.sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"][data-cut] { overflow: visible; background: none; }
+/* min-width: 0: com overflow visível, o card nos carrosséis perdia a margem em % da foto (ficava 0). */
+.sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"][data-cut] { overflow: visible; background: none; min-width: 0; }
 .sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"][data-cut]::before { content: ""; position: absolute; inset: 16% 0 0; border-radius: inherit;
   background: radial-gradient(70% 70% at 50% 30%, color-mix(in srgb, var(--t-accent) 26%, var(--t-well)), var(--t-well) 74%); }
-.sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"][data-cut] img { position: relative; z-index: 1; padding: 0 6% 12%; translate: 0 -14%; filter: drop-shadow(0 18px 14px rgba(0, 0, 0, .38)); }
+.sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"][data-cut] img { position: relative; z-index: 1; padding: var(--catalog-image-pad, 0 6% 12%); translate: 0 -14%; filter: drop-shadow(0 18px 14px rgba(0, 0, 0, .38)); }
 .sf[data-tpl="imersivo"] .sf-card-img[data-fit="contain"][data-cut]::after { content: ""; position: absolute; left: 26%; right: 26%; bottom: 9%; height: 6%; border-radius: 50%; background: rgba(0, 0, 0, .42); filter: blur(7px); }
 .sf[data-tpl="imersivo"] :is(.tp-row, .sf-grid):has(.sf-card-img[data-fit="contain"][data-cut]) { padding-top: 24px; }
 

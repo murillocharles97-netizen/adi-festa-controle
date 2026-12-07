@@ -110,13 +110,16 @@
     }
     return out;
   }
+  // Enquadramento de um lugar da loja: encaixe ("" = padrão do template), posição, zoom e margem interna (só se > 0).
+  // A foto exclusiva da loja guarda também o do destaque (featured); a do cadastro guarda os dela no produto.
+  function frame(p){const inset=num(p.inset,0,20,0);return {fit:p.fit==='cover'?'cover':p.fit==='contain'?'contain':'',positionX:num(p.positionX,0,100,50),positionY:num(p.positionY,0,100,50),zoom:num(p.zoom,1,3,1),...(inset?{inset}:{})};}
   function photos(map,allowed){
     const out={};let n=0;
     for(const [id,p] of Object.entries(map&&typeof map==='object'?map:{})){
       if(!PID.test(id)||(allowed&&!allowed.has(id))||!p||typeof p!=='object')continue;
       const store=p.source==='store'&&typeof p.url==='string'&&p.url;
       out[id]={source:store?'store':'catalog',...(store?{url:String(p.url).slice(0,2200),thumb:typeof p.thumb==='string'?p.thumb.slice(0,2200):''}:{}),
-        fit:p.fit==='cover'?'cover':p.fit==='contain'?'contain':'',positionX:num(p.positionX,0,100,50),positionY:num(p.positionY,0,100,50),zoom:num(p.zoom,1,3,1),...(typeof p.cut==='boolean'?{cut:p.cut}:{})};
+        ...frame(p),...(store&&p.featured&&typeof p.featured==='object'?{featured:frame(p.featured)}:{}),...(typeof p.cut==='boolean'?{cut:p.cut}:{})};
       if(++n>=400)break;
     }
     return out;

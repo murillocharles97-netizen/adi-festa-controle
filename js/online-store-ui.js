@@ -54,6 +54,8 @@
       const data=await call('getOnlineStore',c);
       if(ticket!==state.sequence||c.businessId!==business()||c.spaceId!==state.spaceId)return;
       state.data=data;state.base=K.draftFromStore(data.store,spaceName());state.live=null;state.liveMissing=false;state.unpublished=null;
+      // O cadastro de produtos só mostra os enquadramentos da loja para quem usa os templates (js/product-images.js).
+      try{localStorage.setItem('veconi.loja.templates.'+c.businessId,data?.pilot?.templates===true?'1':'0');}catch{}
       if(!state.base.settings.publicName)state.base.settings.publicName=spaceName();
       buildIndex();refreshDraft();draw();readLive();
     }catch(e){
@@ -197,7 +199,9 @@
   // Nunca presume que algo está publicado: só uma publicação confirmada (ou a leitura da versão pública) zera a pendência.
   function pendingPublish(){const s=store();if(!s||!s.published)return false;return !!(state.ops.length||state.inflight||state.unpublished===true);}
   const publicationUnknown=()=>status()==='published'&&state.unpublished===null;
-  const compareLive=draft=>K.publishedDiff(draft,state.live,id=>index.byId.get(id)?.baseCategory)||[];
+  // Enquadramentos da foto do cadastro ficam no produto: entram na loja na próxima publicação.
+  const framesOf=id=>window.ProductImages?.normalizeFrames?.(window.Produtos?.obter?.(id)?.image?.frames)||{};
+  const compareLive=draft=>K.publishedDiff(draft,state.live,id=>index.byId.get(id)?.baseCategory,framesOf)||[];
   function diffList(){return compareLive(state.draft);}
   function readiness(){return K.readiness({settings:state.draft.settings,selectedCount:state.sel.size,state:status(),pending:pendingPublish()||publicationUnknown()});}
 
@@ -282,10 +286,12 @@
         const asset=await CatalogImageStorage.upload('store',{spaceId,slot:'product'},processed);
         if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
         return {url:asset.imageUrl,thumb:asset.imageThumbUrl||''};},
-      fullPreview:()=>openSheet('preview'),go:v=>goView(v),repaint:()=>paint('main')};
+      fullPreview:()=>openSheet('preview'),go:v=>goView(v),repaint:()=>paint('main'),
+      // Enquadramento salvo no produto (foto do cadastro): a loja publicada fica com alteração pendente.
+      touched:()=>{buildIndex();if(store()?.published)state.unpublished=true;paint('save');paint('head');sendPreview();}};
   }
   // Mesmo endereço-base dos outros recursos da loja (ex.: QR Code), para funcionar fora da raiz do app.
-  const studioUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/template-studio.js?v=24224-loja`,document.baseURI).href;
+  const studioUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/template-studio.js?v=24225-enq`,document.baseURI).href;
   function mountStudioThen(fn){if(studio)return fn(studio);studioLoading||=import(studioUrl()).then(m=>{studio=m.createStudio(studioApi());});studioLoading.then(()=>studio&&fn(studio)).catch(()=>toast('Não foi possível abrir o editor de fotos.',true));}
   function mountStudio(){
     const els=document.querySelectorAll('#store-v2 [data-studio]');if(!els.length||!studioOn())return;
@@ -976,7 +982,8 @@
       case 'clear-filters':state.filter={q:'',scope:'all',category:''};paint('view');return;
       case 'more':return appendBatch();
       case 'organize':return openSheet('organize');
-      case 'store-photo':return studioOn()&&mountStudioThen(s=>s.photo(id,b));
+      // Aberto pelos Destaques, o editor começa no enquadramento do destaque; nos demais, no card.
+      case 'store-photo':return studioOn()&&mountStudioThen(s=>s.photo(id,b,state.filter?.scope==='featured'?'destaque':'loja'));
       case 'points-prices':return editPointPrices(b);
       case 'sort-category':state.sortCategory=b.dataset.key;paint('sheet');return;
       case 'move':return moveRow(b.dataset.kind,b.dataset.key,Number(b.dataset.dir));

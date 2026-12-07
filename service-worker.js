@@ -192,6 +192,9 @@ ARQUIVOS.push('./css/online-store.css?v=24223-loja','./js/online-store-ui.js?v=2
 // V242.24: envio de imagens da loja (regra com 2 documentos, PNG transparente e mensagens por causa).
 ARQUIVOS.push('./js/product-images.js?v=24224-loja','./js/firebase/catalog-image-storage.js?v=24224-loja','./js/loja/banner-editor.js?v=24224-loja','./js/online-store-ui.js?v=24224-loja','./js/loja/template-studio.js?v=24224-loja','./js/photo-guide.js?v=24224-loja','./css/product-images.css?v=24224-loja');
 
+// V242.25 (rascunho): motor único de enquadramento. O editor carrega sob demanda, mas fica no cache para o cadastro funcionar offline.
+ARQUIVOS.push('./css/product-images.css?v=24225-enq','./js/photo-guide.js?v=24225-enq','./js/product-images.js?v=24225-enq','./js/image-framing.js?v=24225-enq','./css/image-framing.css?v=24225-enq','./js/online-store-ui.js?v=24225-enq','./js/loja/store-kit.js?v=24225-enq','./functions/src/shared/online-store.js?v=24225-enq','./css/catalogo.css?v=24225-enq','./js/catalogo-publico.js?v=24225-enq','./js/loja/storefront-pilot.js?v=24225-enq','./js/loja/template-studio.js?v=24225-enq','./functions/src/shared/storefront-theme.js?v=24225-enq','./css/store-templates.css?v=24225-enq','./css/store-tpl-essencial.css?v=24225-enq','./css/store-tpl-imersivo.css?v=24225-enq');
+
 ARQUIVOS.push('./css/online-orders.css?v=24221-loja','./js/online-orders-ui.js?v=24221-loja');
 ARQUIVOS.push('./js/online-loyalty-admin.js','./js/online-loyalty-admin.js?v=24221-loja');
 

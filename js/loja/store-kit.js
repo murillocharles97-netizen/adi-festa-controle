@@ -129,7 +129,8 @@
     return {steps,done:steps.filter(s=>s.done).length,next:steps.find(s=>!s.done)?.id||null,canPublish:steps.slice(0,2).every(s=>s.done)};
   }
   const SETTING_LABELS={publicName:'nome',welcomeText:'descrição',primaryColor:'cores',secondaryColor:'cores',logoUrl:'logo',bannerUrl:'capa',coverUrl:'capa',contactPhone:'WhatsApp',instagram:'Instagram',address:'endereço',openingHours:'horários',pickupEnabled:'retirada',deliveryEnabled:'entrega',pickupAddress:'retirada',deliveryInstructions:'entrega',paymentMethods:'formas de pagamento'};
-  function publishedDiff(draft,live,baseCategory){
+  // framesOf(id): enquadramentos da loja guardados no produto (foto do cadastro), comparados com os publicados.
+  function publishedDiff(draft,live,baseCategory,framesOf){
     if(!live)return null;
     const changes=[],seen=new Set(),ls=live.publicSettings||live;
     for(const [key,label] of Object.entries(SETTING_LABELS)){const a=JSON.stringify(draft.settings[key]??''),b=JSON.stringify(ls[key]??'');if(a!==b&&!seen.has(label)){seen.add(label);changes.push(label);}}
@@ -141,6 +142,7 @@
     const liveItems=new Map((live.items||[]).map(i=>[i.productId,i]));
     let featured=0,order=0,categoryChanged=false;for(const id of ids){const i=liveItems.get(id),x=draft.presentation.products[id]||{};if(!i)continue;if(!!i.featured!==!!x.featured||!!i.bestseller!==!!x.bestseller)featured++;if(Number(i.displayOrder||0)!==Number(x.order||0))order++;const category=x.category||baseCategory?.(id);if(category&&i.category!==category)categoryChanged=true;}
     if(featured)changes.push('destaques');if(order)changes.push('ordem dos produtos');
+    if(framesOf){let framed=0;for(const id of ids){const i=liveItems.get(id);if(i&&JSON.stringify(i.imageFrames||{})!==JSON.stringify(framesOf(id)||{}))framed++;}if(framed)changes.push(framed===1?'enquadramento de 1 foto':`enquadramento de ${framed} fotos`);}
     const liveCategories=new Map((live.categories||[]).map(c=>[c.internalName,c]));
     if(categoryChanged||draft.presentation.categories.some(c=>{
       const previous=liveCategories.get(c.internalName);

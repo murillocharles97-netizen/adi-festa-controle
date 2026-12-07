@@ -25,7 +25,7 @@
 .sf[data-tpl="essencial"] .sf-card-name { font-family: var(--t-font); font-size: 15.5px; font-weight: 500; letter-spacing: 0; line-height: 1.3; }
 .sf[data-tpl="essencial"] .sf-card-price { font-size: 14.5px; font-weight: 600; }
 .sf[data-tpl="essencial"][data-price="destaque"] .sf-card-price { font-size: 16px; }
-.sf[data-tpl="essencial"] .sf-card-img[data-fit="contain"] img { padding: 9%; }
+.sf[data-tpl="essencial"] .sf-card-img[data-fit="contain"] img { padding: var(--catalog-image-pad, 9%); }
 .sf[data-tpl="essencial"] .sf-card-img[data-cut] img { filter: drop-shadow(0 10px 10px rgba(20, 22, 28, .14)); }
 .sf[data-tpl="essencial"] .sf-add { border: 1.5px solid var(--t-ink); background: var(--t-page); color: var(--t-ink); box-shadow: none; }
 .sf[data-tpl="essencial"] .sf-add:hover { background: var(--t-accent); border-color: var(--t-accent); color: var(--t-on-accent); }

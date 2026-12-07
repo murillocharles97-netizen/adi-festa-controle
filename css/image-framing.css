@@ -1,0 +1,68 @@
+/* VECONI — editor único de enquadramento (carregado só com o editor: js/image-framing.js). Claro e escuro pelas variáveis do app. */
+.ifr-overlay{position:fixed;inset:0;z-index:1300;display:grid;place-items:center;padding:18px;background:rgba(10,20,34,.55);overscroll-behavior:contain}
+.ifr{--ifr-bg:var(--vf-surface,#fff);--ifr-soft:var(--vf-surface-2,#f5f8f9);--ifr-ink:var(--vf-ink,#192943);--ifr-muted:var(--vf-text-3,#667085);--ifr-line:var(--vf-line,#dbe3ea);--ifr-brand:#087e64;
+  width:min(940px,100%);max-height:calc(100dvh - 36px);display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;overflow:hidden;border-radius:24px;background:var(--ifr-bg);color:var(--ifr-ink);box-shadow:0 25px 75px rgba(10,24,43,.3)}
+html[data-theme="dark"] .ifr,html.vf-dark-1c .ifr{--ifr-brand:#3fd6b8}
+.ifr-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 20px 12px;border-bottom:1px solid var(--ifr-line)}
+.ifr-head small{color:var(--ifr-muted);font-size:12px}
+.ifr-head h3{margin:2px 0 0;font-size:19px;line-height:1.2}
+.ifr-head p{margin:3px 0 0;color:var(--ifr-muted);font-size:13px}
+.ifr-close{width:44px;height:44px;flex:none;border:1px solid var(--ifr-line);border-radius:12px;background:var(--ifr-bg);color:inherit;font-size:24px;line-height:1;cursor:pointer}
+.ifr-tabs{display:flex;gap:8px;overflow-x:auto;padding:10px 20px;border-bottom:1px solid var(--ifr-line);scrollbar-width:thin}
+.ifr-tabs [role=tab]{display:flex;align-items:center;gap:9px;flex:none;min-height:52px;padding:6px 12px 6px 6px;border:1px solid var(--ifr-line);border-radius:14px;background:var(--ifr-bg);color:inherit;font:inherit;text-align:left;cursor:pointer}
+.ifr-tabs [role=tab][aria-selected=true]{border-color:var(--ifr-brand);box-shadow:inset 0 0 0 1px var(--ifr-brand);background:var(--ifr-soft)}
+.ifr-tabs [role=tab]>span:last-child{display:grid;gap:1px}
+.ifr-tabs b{font-size:13px}
+.ifr-tabs small{color:var(--ifr-muted);font-size:11.5px}
+.ifr-mini{width:min(40px,calc(40px * var(--ifr-r,1)));flex:none;border-radius:8px}
+.ifr-body{min-height:0;overflow:auto;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:20px;padding:18px 20px 20px}
+.ifr-view{display:grid;align-content:start;gap:10px;min-width:0}
+.ifr-stage{width:min(100%,340px,calc(min(52dvh,420px) * var(--ifr-r,1)));margin:0 auto;border:1px solid var(--ifr-line);border-radius:18px;cursor:grab;touch-action:none;user-select:none}
+.ifr-stage:active{cursor:grabbing}
+.ifr-tip{margin:0;text-align:center;color:var(--ifr-muted);font-size:12.5px}
+.ifr-frames{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;align-items:end}
+.ifr-frames [role=radio]{display:grid;gap:5px;justify-items:center;padding:6px;border:1px solid transparent;border-radius:12px;background:none;color:inherit;font:inherit;cursor:pointer}
+.ifr-frames [role=radio][aria-checked=true]{border-color:var(--ifr-brand);background:var(--ifr-soft)}
+.ifr-frame{width:min(100%,92px,calc(92px * var(--ifr-r,1)));border-radius:10px;border:1px solid var(--ifr-line)}
+.ifr-frames small{display:grid;gap:1px;text-align:center;font-size:11px;line-height:1.3;color:var(--ifr-muted)}
+.ifr-frames small span{font-variant-numeric:tabular-nums;color:var(--ifr-ink);font-weight:700}
+.ifr-stage>img,.ifr-frame>img,.ifr-mini>img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+.ifr-empty{color:var(--ifr-muted);font-size:12px}
+.ifr-controls{display:grid;align-content:start;gap:14px;min-width:0}
+.ifr-field{display:grid;gap:7px}
+.ifr-label{font-size:12.5px;font-weight:750}
+.ifr-seg{display:flex;flex-wrap:wrap;gap:6px}
+.ifr-seg [role=radio]{min-height:40px;padding:0 13px;border:1px solid var(--ifr-line);border-radius:10px;background:var(--ifr-bg);color:inherit;font:inherit;font-size:13px;font-weight:650;cursor:pointer}
+.ifr-seg [role=radio][aria-checked=true]{border-color:var(--ifr-brand);background:var(--ifr-soft);color:var(--ifr-brand)}
+.ifr-range{display:grid;gap:4px;font-size:12.5px;font-weight:650}
+.ifr-range>span{display:flex;justify-content:space-between;gap:8px}
+.ifr-range output{font-variant-numeric:tabular-nums;color:var(--ifr-brand);font-weight:800}
+.ifr-range input{width:100%;min-height:32px;accent-color:var(--ifr-brand)}
+.ifr-range small{color:var(--ifr-muted);font-weight:500}
+.ifr-range.is-off{opacity:.62}
+.ifr-row{display:flex;flex-wrap:wrap;gap:8px}
+.ifr-row button,.ifr-upload span{min-height:40px;display:inline-flex;align-items:center;padding:0 14px;border:1px solid var(--ifr-line);border-radius:10px;background:var(--ifr-bg);color:inherit;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+.ifr-upload{position:relative;display:inline-flex}
+.ifr-upload input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.ifr-upload.is-disabled{opacity:.6}
+.ifr-check{display:flex;gap:9px;align-items:flex-start;font-size:12.5px}
+.ifr-check input{width:18px;height:18px;margin-top:1px;accent-color:var(--ifr-brand)}
+.ifr-check span{display:grid;gap:1px}
+.ifr-check small{color:var(--ifr-muted)}
+.ifr-error{margin:0;color:#b42318;font-size:12.5px}
+html[data-theme="dark"] .ifr-error,html.vf-dark-1c .ifr-error{color:#ff9b8f}
+.ifr-note{margin:0;padding:9px 11px;border-radius:10px;background:var(--ifr-soft);color:var(--ifr-muted);font-size:12px;line-height:1.45}
+.ifr .product-photo-guide{background:var(--ifr-soft)}
+.ifr-foot{display:flex;justify-content:flex-end;gap:10px;padding:12px 20px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--ifr-line)}
+.ifr-foot .btn{min-height:46px;min-width:120px}
+.ifr :focus-visible{outline:2px solid var(--ifr-brand);outline-offset:2px}
+@media (max-width:760px){
+  .ifr-overlay{place-items:end stretch;padding:0}
+  .ifr{width:100%;max-height:calc(100dvh - env(safe-area-inset-top));border-radius:22px 22px 0 0}
+  .ifr-body{grid-template-columns:1fr;gap:16px;padding:14px 16px 18px}
+  .ifr-head,.ifr-tabs{padding-left:16px;padding-right:16px}
+  .ifr-stage{width:min(100%,260px,calc(40dvh * var(--ifr-r,1)))}
+  .ifr-frames{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .ifr-foot .btn{flex:1}
+}
+@media (prefers-reduced-motion:reduce){.ifr *{transition:none!important}}

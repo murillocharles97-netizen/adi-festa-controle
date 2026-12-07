@@ -146,7 +146,7 @@ test('cache: todo arquivo novo com etiqueta 243-tpl está na lista do service wo
   const list = new Set(vm.runInContext('ARQUIVOS', ctx).map(f => f.replace(/^\.\//, '')));
   const refs = new Set();
   for (const file of ['js/loja/storefront-pilot.js', 'js/loja/template-studio.js', 'js/online-store-ui.js']) {
-    for (const m of read(file).matchAll(/(?<=['"`}])([./a-z0-9_-]+\.(?:js|css)\?v=(?:243-tpl|24224-loja))['"`]/gi)) refs.add(path.posix.normalize(path.posix.join(m[1].startsWith('../') ? path.posix.dirname(file) : '.', m[1])).replace(/^\.\//, ''));
+    for (const m of read(file).matchAll(/(?<=['"`}])([./a-z0-9_-]+\.(?:js|css)\?v=(?:243-tpl|24224-loja|24225-enq))['"`]/gi)) refs.add(path.posix.normalize(path.posix.join(m[1].startsWith('../') ? path.posix.dirname(file) : '.', m[1])).replace(/^\.\//, ''));
   }
   assert.ok(refs.size >= 7, 'acha as referências');
   for (const ref of refs) { assert.ok(list.has(ref), `faltando no cache: ${ref}`); assert.ok(fs.existsSync(path.join(__dirname, '..', ref.split('?')[0])), `arquivo ausente: ${ref}`); }
@@ -226,21 +226,29 @@ test('guia de fotos: Loja Online e produtos internos usam o mesmo guia, com medi
   const svg = PG.exampleSvg({ n: 1, margin: 0.17, corner: false });
   assert.match(svg, /x="20.4" y="20.4" width="79.2" height="79.2"/);
   assert.doesNotMatch(svg, /<circle/);
-  const studio = read('js/loja/template-studio.js'), images = read('js/product-images.js');
-  assert.match(studio, /import '\.\.\/photo-guide\.js\?v=24224-loja'/);
+  const studio = read('js/loja/template-studio.js'), images = read('js/product-images.js'), editor = read('js/image-framing.js');
+  assert.match(studio, /import '\.\.\/photo-guide\.js\?v=24225-enq'/);
   for (const dup of ['Preserve fielmente o produto', 'fundo liso claro (branco', 'stroke-dasharray="3 3"'])
-    assert.ok(!studio.includes(dup) && !images.includes(dup), 'sem cópia do guia: ' + dup);
+    assert.ok(![studio, images, editor].some(s => s.includes(dup)), 'sem cópia do guia: ' + dup);
   // Medidas de onde a orientação sai: foto guardada com até 1200 px e quadros reais dos cards (CSS).
   assert.match(images, /MAIN_MAX_DIMENSION = 1200/);
-  assert.match(images, /PHOTO_SPEC = Object\.freeze\(\{ w: MAIN_MAX_DIMENSION, h: MAIN_MAX_DIMENSION, label: "1:1", margin: 0\.17 \}\)/);
+  assert.equal(PG.STORED, 1200);
   for (const [file, re] of [['css/produtos-mobile.css', /aspect-ratio: 3 \/ 2/], ['css/checkout-mobile.css', /aspect-ratio: 1\.45 \/ 1/],
-    ['css/desktop-sales.css', /height: 104px;[\s\S]{0,80}width: 86px;/], ['css/produtos-desktop.css', /min-height: 181px/], ['css/product-images.css', /aspect-ratio:145\/205/]])
+    ['css/desktop-sales.css', /height: 104px;[\s\S]{0,80}width: 86px;/], ['css/produtos-desktop.css', /min-height: 181px/], ['css/product-images.css', /aspect-ratio:145\/205/],
+    ['css/store-tpl-criativo.css', /\.tp-first \.sf-card-img \{ aspect-ratio: 8 \/ 5; \}[\s\S]*\.tp-first \.sf-card-img \{ aspect-ratio: 4 \/ 5; \}/], ['css/store-tpl-imersivo.css', /\.tp-spot \.tp-first \.sf-card-img \{ aspect-ratio: 1; \}/]])
     assert.match(read(file), re, file);
-  assert.ok((1 - 2 / 3) / 2 <= 0.17 && (1 - 145 / 205) / 2 <= 0.17, '17% cobre o corte do 3:2 (celular) e do 145:205 (computador)');
-  assert.match(images, /Produtos 133 × 181 px, Vender 86 × 104 px[\s\S]{0,60}Produtos 3:2, Vender 1,45:1/);
-  assert.equal((images.match(/guideName: \(\) => promptName\(root, draft\)/g) || []).length, 2, 'Ajustar foto ao escolher e ao reajustar');
-  const html = read('index.html'), at = html.indexOf('js/photo-guide.js?v=24224-loja');
-  assert.ok(at > 0 && at < html.indexOf('js/product-images.js?v=24224-loja'), 'guia carrega antes do cadastro');
-  assert.ok(read('service-worker.js').includes("'./js/photo-guide.js?v=24224-loja'"));
+  const size = id => Object.values(PG.FRAMES).flat().find(f => f.id === id);
+  assert.deepEqual([size('vender-pc').w, size('vender-pc').h, size('vender-cel').w, size('produtos-pc').h, size('produtos-cel').w], [86, 104, 1.45, 181, 3]);
+  assert.deepEqual(PG.FRAMES.loja.map(f => f.w / f.h), ['quadrado', 'retrato', 'paisagem'].map(k => 1 / T.RATIOS[k].n), 'cards da loja = proporções do tema');
+  // Margem segura calculada dos quadros reais (o corte de cada um numa foto quadrada).
+  const m = k => { const s = PG.spec(k); return [s.marginX, s.marginY]; };
+  assert.deepEqual([m('all'), m('pdv'), m('loja'), m('destaque')], [[14, 19], [14, 17], [10, 13], [10, 19]]);
+  const card = PG.spec('loja', { ratio: T.RATIOS.retrato });
+  assert.deepEqual([card.w, card.h, card.marginX, card.corner], [960, 1200, 8, true]);
+  assert.match(PG.promptFor(PG.spec('destaque'), 'Balão azul'), /"Balão azul" para os destaques da loja online\.\nFormato final: 1200 × 1200 px/);
+  assert.match(PG.guideHtml(PG.spec('pdv')), /data-photo-prompt="pdv"/);
+  const html = read('index.html'), at = html.indexOf('js/photo-guide.js?v=24225-enq');
+  assert.ok(at > 0 && at < html.indexOf('js/product-images.js?v=24225-enq'), 'guia carrega antes do cadastro');
+  assert.ok(read('service-worker.js').includes("'./js/photo-guide.js?v=24225-enq'"));
   assert.ok(JSON.parse(read('public-site.manifest.json')).files.includes('js/photo-guide.js'));
 });

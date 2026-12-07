@@ -1,5 +1,7 @@
 (function () {
   "use strict";
+  // Endereço deste arquivo: o editor de enquadramento (js/image-framing.js) carrega ao lado dele, só quando abre.
+  const SELF_URL = document.currentScript?.src || "";
 
   const ACCEPTED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]),
     MAX_SOURCE_BYTES = 10 * 1024 * 1024,
@@ -119,20 +121,42 @@
       ? Math.min(maximum, Math.max(minimum, parsed))
       : fallback;
   };
-  function normalizePresentation(value) {
-    const source = value && typeof value === "object" ? value : {};
+  // Enquadramento de um contexto: { fit, positionX, positionY, zoom, inset? }. A foto original nunca muda.
+  // allowDefault: na loja, fit "" = encaixe padrão do template. inset (margem interna, %) só existe quando > 0,
+  // para os enquadramentos antigos continuarem iguais.
+  const MAX_INSET = 20;
+  function normalizeFraming(value, allowDefault = false) {
+    const source = value && typeof value === "object" ? value : {},
+      inset = clamp(source.inset, 0, MAX_INSET, 0);
     return {
-      fit: source.fit === "contain" ? "contain" : "cover",
+      fit: source.fit === "contain" || source.fit === "cover" ? source.fit : allowDefault ? "" : "cover",
       positionX: clamp(source.positionX, 0, 100, 50),
       positionY: clamp(source.positionY, 0, 100, 50),
       zoom: clamp(source.zoom, MIN_ZOOM, MAX_ZOOM, 1),
+      ...(inset ? { inset } : {}),
     };
   }
+  const normalizePresentation = (value) => normalizeFraming(value);
   const presentationFrom = (subject) =>
     normalizePresentation(subject?.image?.presentation || subject?.imagePresentation);
-  function presentationStyle(value) {
-    const presentation = normalizePresentation(value);
-    return `--product-image-fit:${presentation.fit};--product-image-position-x:${presentation.positionX}%;--product-image-position-y:${presentation.positionY}%;--product-image-zoom:${presentation.zoom}`;
+  // Mesmas variáveis em todos os cards do app e no editor. A margem interna só vale no modo Encaixar.
+  function framingStyle(value, fitDefault = "cover") {
+    const v = normalizeFraming(value, true),
+      fit = v.fit || fitDefault || "cover";
+    return `--product-image-fit:${fit};--product-image-position-x:${v.positionX}%;--product-image-position-y:${v.positionY}%;--product-image-zoom:${v.zoom};--product-image-inset:${fit === "contain" ? v.inset || 0 : 0}`;
+  }
+  const presentationStyle = (value) => framingStyle(normalizePresentation(value));
+  // Enquadramentos da loja para a foto do cadastro (image.frames). Só guarda os que fogem do automático.
+  const FRAME_KEYS = ["loja", "destaque"];
+  function normalizeFrames(value) {
+    const out = {};
+    for (const key of FRAME_KEYS) {
+      const raw = value?.[key];
+      if (!raw || typeof raw !== "object") continue;
+      const v = normalizeFraming(raw, true);
+      if (v.fit || v.positionX !== 50 || v.positionY !== 50 || v.zoom !== 1 || v.inset) out[key] = v;
+    }
+    return out;
   }
   function ownImage(subject, preferMain = false) {
     const image = subject?.image && typeof subject.image === "object" ? subject.image : {};
@@ -336,6 +360,8 @@
       error: "",
       presentation: presentationFrom(subject),
       presentationDirty: false,
+      frames: normalizeFrames(subject?.image?.frames),
+      framesDirty: false,
     };
   }
   function previewForDraft(draft) {
@@ -346,66 +372,55 @@
     if (draft.remove) return "";
     return draft.previewUrl || ownImage(draft.subject).url;
   }
-  // Orientação de foto (textos, prompt e ilustração vêm do guia da Loja Online: js/photo-guide.js).
-  // Medidas reais: o app guarda até 1200 px no maior lado e cada card corta as bordas (object-fit: cover).
-  // Cards horizontais do celular (3:2 e 1,45:1) mostram ~67% da altura; os verticais do computador
-  // (133 × 181 e 86 × 104 px; quadro de ajuste 145:205) mostram ~71% da largura. Por isso 17% de margem.
-  const PHOTO_SPEC = Object.freeze({ w: MAIN_MAX_DIMENSION, h: MAIN_MAX_DIMENSION, label: "1:1", margin: 0.17 });
-  function photoPrompt(product) {
-    return window.PhotoGuide.productPrompt({
-      product,
-      where: "o cadastro de produtos da loja",
-      w: PHOTO_SPEC.w,
-      h: PHOTO_SPEC.h,
-      label: PHOTO_SPEC.label,
-      framing:
-        "produto de frente, inteiro e centralizado. Deixe pelo menos 17% de margem livre em cada lado: os cards do app cortam as bordas da foto (na horizontal no celular e na vertical no computador)",
-    });
-  }
-  function photoGuideMarkup() {
+  // Orientação de foto: medidas reais e textos em js/photo-guide.js (o mesmo guia da Loja Online).
+  // Antes de escolher a foto, a orientação vale para todos os lugares ("all"); no editor, para o contexto aberto.
+  function photoGuideMarkup(key = "all") {
     const guide = window.PhotoGuide;
     if (!guide) return `<p>JPG, PNG ou WebP · até 10 MB · redimensionada automaticamente.</p>`;
-    return `<details class="product-photo-guide"><summary><i data-lucide="lightbulb"></i><span><b>Foto ideal: ${PHOTO_SPEC.w} × ${PHOTO_SPEC.h} px (quadrada), JPG, PNG ou WebP até 10 MB</b><small>Produto centralizado, com 17% de margem livre em cada lado. Abra para ver o exemplo e copiar um prompt para IA.</small></span></summary>
-      <div class="product-photo-guide-body">${guide.exampleSvg({ n: 1, margin: PHOTO_SPEC.margin, corner: false, className: "product-photo-guide-example" })}<dl>
-        <div><dt>Tamanho</dt><dd>${PHOTO_SPEC.w} × ${PHOTO_SPEC.h} px (${PHOTO_SPEC.label}). O app guarda até ${MAIN_MAX_DIMENSION} px; fotos maiores são reduzidas.</dd></div>
-        <div><dt>Cards</dt><dd>No computador a foto fica na vertical (Produtos 133 × 181 px, Vender 86 × 104 px). No celular, na horizontal (Produtos 3:2, Vender 1,45:1). Cada card corta as bordas para preencher o quadro.</dd></div>
-        <div><dt>Arquivo</dt><dd>JPG, PNG ou WebP, até 10 MB. Áreas transparentes ficam brancas.</dd></div>
-        <div><dt>Posição</dt><dd>Produto de frente, inteiro e centralizado, com luz suave.</dd></div>
-        <div><dt>Margem segura</dt><dd>17% livre em cada lado (linha tracejada), para nada importante ser cortado em nenhum card.</dd></div>
-        <div><dt>Loja Online</dt><dd>A mesma foto quadrada serve na loja: Essencial e Imersivo usam 1:1 e o Criativo (4:5) corta um pouco as laterais.</dd></div>
-      </dl></div>
-      <div class="product-photo-guide-actions"><button type="button" data-photo-prompt><i data-lucide="copy"></i> Copiar prompt para IA</button><small>Cole no ChatGPT ou na IA que preferir, junto com a foto original.</small></div></details>`;
+    return guide.guideHtml(guide.spec(key));
   }
   function promptName(root, draft) {
     const field = root?.querySelector?.('[name="nome"]'),
       subject = draft?.subject || {};
     return String(field?.value || subject.nome || subject.productName || subject.displayName || "").trim();
   }
-  async function copyPhotoPrompt(product) {
-    const text = photoPrompt(product),
-      toast = (message, error) => window.Utils?.toast?.(message, error);
-    try {
-      await navigator.clipboard.writeText(text);
-      toast("Prompt copiado. Cole na IA junto com a foto original.");
-    } catch {
-      const area = document.createElement("textarea");
-      area.value = text;
-      area.setAttribute("readonly", "");
-      area.style.cssText = "position:fixed;top:0;left:0;opacity:0";
-      document.body.append(area);
-      area.select();
-      const copied = document.execCommand?.("copy");
-      area.remove();
-      toast(copied ? "Prompt copiado. Cole na IA junto com a foto original." : "Não foi possível copiar o prompt neste aparelho.", !copied);
-    }
-  }
   function bindPhotoGuide(scope, name) {
     scope.querySelectorAll("[data-photo-prompt]").forEach((button) => {
-      button.onclick = (event) => {
+      button.onclick = async (event) => {
         event.preventDefault();
-        copyPhotoPrompt(name());
+        const guide = window.PhotoGuide,
+          copied = await guide.copyText(guide.promptFor(guide.spec(button.dataset.photoPrompt || "all"), name()));
+        window.Utils?.toast?.(copied ? "Prompt copiado. Cole na IA junto com a foto original." : "Não foi possível copiar o prompt neste aparelho.", !copied);
       };
     });
+  }
+  // A loja só aparece no editor do cadastro quando a empresa usa os templates da Loja Online (marcado ao abrir a loja)
+  // ou quando o produto já tem enquadramento da loja.
+  const STORE_FLAG = "veconi.loja.templates.";
+  function storeFramingEnabled(subject) {
+    if (Object.keys(normalizeFrames(subject?.image?.frames)).length) return true;
+    try {
+      return localStorage.getItem(STORE_FLAG + (window.BusinessContext?.getCurrentBusinessId?.() || "")) === "1";
+    } catch {
+      return false;
+    }
+  }
+  // Central de apresentação: miniaturas de cada contexto, com o enquadramento atual. Toque abre o editor nele.
+  function framingStrip(draft, preview) {
+    const guide = window.PhotoGuide;
+    if (!guide || !preview) return "";
+    const store = !draft.allowInherit && storeFramingEnabled(draft.subject),
+      items = [["pdv", draft.presentation, guide.FRAMES.pdv[0], "cover"]];
+    if (store)
+      items.push(["loja", draft.frames.loja, guide.FRAMES.loja[0]], ["destaque", draft.frames.destaque, guide.FRAMES.destaque[0]]);
+    const label = (value, key) => {
+      const v = normalizeFraming(value, key !== "pdv"),
+        fitChanged = key === "pdv" ? v.fit !== "cover" : Boolean(v.fit);
+      return fitChanged || v.positionX !== 50 || v.positionY !== 50 || v.zoom !== 1 || v.inset ? "Ajustado" : "Automático";
+    };
+    return `<div class="product-framing-strip" role="group" aria-label="Como a foto aparece">${items.map(([key, value, frame]) => `<button type="button" data-framing-open="${key}" aria-label="Ajustar a foto em ${esc(guide.CONTEXTS[key].label)}">
+        <span class="product-photo-shell" style="aspect-ratio:${frame.w}/${frame.h};${framingStyle(value, frame.fit || "cover")}"><img src="${esc(preview)}" alt="" loading="lazy" decoding="async"></span>
+        <small><b>${esc(guide.CONTEXTS[key].label)}</b>${label(value, key)}</small></button>`).join("")}</div>`;
   }
   function editorMarkup(draft, options = {}) {
     const preview = previewForDraft(draft),
@@ -430,8 +445,9 @@
         <button type="button" data-image-camera><i data-lucide="camera"></i> Tirar foto</button>
         <button type="button" data-image-gallery><i data-lucide="images"></i><span class="mobile-image-label">Galeria</span><span class="desktop-image-label">Escolher arquivo</span></button>
         ${preview ? `<button type="button" class="danger" data-image-remove><i data-lucide="trash-2"></i> Remover</button>` : ""}
-        ${preview ? `<button type="button" data-image-adjust><i data-lucide="scan"></i> Ajustar enquadramento</button>` : ""}
+        ${preview ? `<button type="button" data-image-adjust><i data-lucide="scan"></i> Ajustar apresentação</button>` : ""}
       </div>
+      ${inherited ? "" : framingStrip(draft, preview ? versionedUrl(preview, draft.subject?.imageUpdatedAt) : "")}
       ${inherited ? "" : photoGuideMarkup()}
       <div class="product-image-state ${draft.status}" role="status">${
         draft.status === "optimizing"
@@ -458,149 +474,56 @@
     if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
     draft.previewUrl = "";
   }
-  function openPresentationEditor({ src, presentation, title = "Ajustar foto", guideName = null } = {}) {
-    if (!src) return Promise.resolve(null);
-    const current = normalizePresentation(presentation),
-      overlay = document.createElement("div");
-    overlay.className = "product-image-adjust-overlay";
-    overlay.innerHTML = `<section class="product-image-adjust-modal" role="dialog" aria-modal="true" aria-labelledby="product-image-adjust-title">
-      <header><div><small>Foto do produto</small><h3 id="product-image-adjust-title">${esc(title)}</h3></div><button type="button" data-adjust-cancel aria-label="Cancelar ajuste"><i data-lucide="x"></i></button></header>
-      <div class="product-image-adjust-body">
-        <p class="product-image-adjust-intro">Arraste para escolher a parte mais importante da foto. O quadro tem a mesma proporção usada nos cards.</p>
-        <div class="product-image-adjust-stage" data-adjust-stage><img src="${esc(src)}" alt="Prévia do enquadramento"></div>
-        <div class="product-image-fit-options" role="radiogroup" aria-label="Modo de exibição">
-          <button type="button" data-adjust-fit="cover"><i data-lucide="maximize-2"></i><span><b>Preencher</b><small>Ocupa todo o espaço da foto.</small></span></button>
-          <button type="button" data-adjust-fit="contain"><i data-lucide="minimize-2"></i><span><b>Encaixar</b><small>Mostra a imagem inteira.</small></span></button>
-        </div>
-        <section class="product-image-zoom-control" aria-label="Zoom da foto"><div><b>Zoom</b><output data-adjust-zoom-output>100%</output></div><div><button type="button" data-adjust-zoom-out aria-label="Diminuir zoom"><i data-lucide="minus"></i></button><input data-adjust-zoom type="range" min="${MIN_ZOOM}" max="${MAX_ZOOM}" step="0.05" value="${current.zoom}" aria-label="Zoom"><button type="button" data-adjust-zoom-in aria-label="Aumentar zoom"><i data-lucide="plus"></i></button></div></section>
-        <div class="product-image-adjust-secondary"><button type="button" data-adjust-center><i data-lucide="focus"></i> Centralizar</button><button type="button" data-adjust-reset><i data-lucide="rotate-ccw"></i> Redefinir</button></div>
-        ${guideName ? photoGuideMarkup() : ""}
-      </div>
-      <footer><button type="button" class="btn btn-light" data-adjust-cancel>Cancelar</button><button type="button" class="btn btn-primary" data-adjust-use>Usar foto</button></footer>
-    </section>`;
-    document.body.append(overlay);
-    if (guideName) bindPhotoGuide(overlay, guideName);
-    document.body.classList.add("product-image-adjust-open");
-    window.lucide?.createIcons();
-    const stage = $("[data-adjust-stage]", overlay),
-      image = $("img", stage),
-      slider = $("[data-adjust-zoom]", overlay),
-      output = $("[data-adjust-zoom-output]", overlay),
-      pointers = new Map();
-    let dragStart = null,
-      pinchStart = null;
-    const paint = () => {
-      Object.assign(current, normalizePresentation(current));
-      stage.dataset.imageFit = current.fit;
-      stage.style.cssText = presentationStyle(current);
-      slider.value = String(current.zoom);
-      output.value = `${Math.round(current.zoom * 100)}%`;
-      output.textContent = output.value;
-      overlay.querySelectorAll("[data-adjust-fit]").forEach((button) => {
-        const active = button.dataset.adjustFit === current.fit;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-checked", String(active));
-      });
-    };
-    const setZoom = (value) => {
-      current.zoom = clamp(value, MIN_ZOOM, MAX_ZOOM, 1);
-      paint();
-    };
-    const endPointer = (event) => {
-      pointers.delete(event.pointerId);
-      if (pointers.size < 2) pinchStart = null;
-      if (!pointers.size) dragStart = null;
-    };
-    stage.addEventListener("pointerdown", (event) => {
-      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      stage.setPointerCapture?.(event.pointerId);
-      if (pointers.size === 1)
-        dragStart = {
-          x: event.clientX,
-          y: event.clientY,
-          positionX: current.positionX,
-          positionY: current.positionY,
-        };
-      if (pointers.size === 2) {
-        const [a, b] = [...pointers.values()];
-        pinchStart = {
-          distance: Math.hypot(a.x - b.x, a.y - b.y),
-          zoom: current.zoom,
-        };
-      }
+  // Editor único de enquadramento (js/image-framing.js + css/image-framing.css), carregado só quando abre.
+  let framingLoading = null;
+  function loadFraming() {
+    if (window.ImageFraming) return Promise.resolve(window.ImageFraming);
+    framingLoading ||= new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = new URL("image-framing.js?v=24225-enq", SELF_URL || document.baseURI).href;
+      script.onload = () => (window.ImageFraming ? resolve(window.ImageFraming) : reject(Error("Editor indisponível.")));
+      script.onerror = () => reject(Error("Não foi possível abrir o editor de fotos. Verifique a conexão e tente de novo."));
+      document.head.append(script);
+    }).catch((error) => {
+      framingLoading = null;
+      throw error;
     });
-    stage.addEventListener("pointermove", (event) => {
-      if (!pointers.has(event.pointerId)) return;
-      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (pointers.size >= 2 && pinchStart) {
-        const [a, b] = [...pointers.values()],
-          distance = Math.hypot(a.x - b.x, a.y - b.y);
-        setZoom(pinchStart.zoom * (distance / Math.max(1, pinchStart.distance)));
-        return;
-      }
-      if (!dragStart) return;
-      const bounds = stage.getBoundingClientRect();
-      current.positionX = clamp(
-        dragStart.positionX - ((event.clientX - dragStart.x) / Math.max(1, bounds.width)) * 100,
-        0,
-        100,
-        50,
-      );
-      current.positionY = clamp(
-        dragStart.positionY - ((event.clientY - dragStart.y) / Math.max(1, bounds.height)) * 100,
-        0,
-        100,
-        50,
-      );
-      paint();
+    return framingLoading;
+  }
+  async function openFraming(options) {
+    const Framing = await loadFraming();
+    return Framing.open(options);
+  }
+  // Compatível com a versão anterior: só o enquadramento do PDV.
+  async function openPresentationEditor({ src, presentation, title = "Ajustar foto" } = {}) {
+    if (!src) return null;
+    const result = await openFraming({ src, title, contexts: [{ key: "pdv", value: presentation }] });
+    return result ? normalizePresentation(result.values.pdv) : null;
+  }
+  // Abre o editor do cadastro: PDV sempre; card e destaque da loja na foto principal (variações: só PDV).
+  async function editDraftFraming(root, draft, src, active = "pdv", fresh = false) {
+    const store = !draft.allowInherit && storeFramingEnabled(draft.subject),
+      contexts = [{ key: "pdv", value: fresh ? DEFAULT_PRESENTATION : draft.presentation }];
+    if (store)
+      contexts.push({ key: "loja", value: fresh ? null : draft.frames.loja }, { key: "destaque", value: fresh ? null : draft.frames.destaque });
+    const result = await openFraming({
+      src,
+      productName: promptName(root, draft),
+      title: fresh ? "Apresentação da nova foto" : "Apresentação da foto",
+      contexts,
+      active: contexts.some((c) => c.key === active) ? active : "pdv",
     });
-    ["pointerup", "pointercancel", "lostpointercapture"].forEach((name) =>
-      stage.addEventListener(name, endPointer),
-    );
-    slider.addEventListener("input", () => setZoom(slider.value));
-    $("[data-adjust-zoom-out]", overlay).onclick = () => setZoom(current.zoom - 0.1);
-    $("[data-adjust-zoom-in]", overlay).onclick = () => setZoom(current.zoom + 0.1);
-    overlay.querySelectorAll("[data-adjust-fit]").forEach(
-      (button) =>
-        (button.onclick = () => {
-          current.fit = button.dataset.adjustFit;
-          paint();
-        }),
-    );
-    $("[data-adjust-center]", overlay).onclick = () => {
-      current.positionX = 50;
-      current.positionY = 50;
-      paint();
-    };
-    $("[data-adjust-reset]", overlay).onclick = () => {
-      Object.assign(current, DEFAULT_PRESENTATION);
-      paint();
-    };
-    paint();
-    return new Promise((resolve) => {
-      let finished = false;
-      const onKeydown = (event) => {
-          if (event.key === "Escape") finish(null);
-        },
-        finish = (value) => {
-          if (finished) return;
-          finished = true;
-          document.removeEventListener("keydown", onKeydown);
-          document.body.classList.remove("product-image-adjust-open");
-          overlay.remove();
-          resolve(value);
-        };
-      overlay.querySelectorAll("[data-adjust-cancel]").forEach(
-        (button) => (button.onclick = () => finish(null)),
-      );
-      $("[data-adjust-use]", overlay).onclick = () =>
-        finish(normalizePresentation(current));
-      overlay.addEventListener("click", (event) => {
-        if (event.target === overlay) finish(null);
-      });
-      document.addEventListener("keydown", onKeydown);
-      image.addEventListener("error", () => finish(null), { once: true });
-    });
+    if (!result) return false;
+    draft.presentation = normalizePresentation(result.values.pdv);
+    draft.presentationDirty = draft.presentationDirty || fresh || result.changed.pdv;
+    if (store) {
+      draft.frames = normalizeFrames({ loja: result.values.loja, destaque: result.values.destaque });
+      draft.framesDirty = draft.framesDirty || fresh || result.changed.loja || result.changed.destaque;
+    } else if (fresh && Object.keys(draft.frames).length) {
+      draft.frames = {};
+      draft.framesDirty = true;
+    }
+    return true;
   }
   function bindEditor(root, draft, options = {}) {
     const section = root.querySelector(`[data-image-editor="${draft.id}"]`);
@@ -617,11 +540,7 @@
       try {
         const processed = await processImage(file);
         const previewUrl = URL.createObjectURL(processed.mainBlob),
-          adjusted = await openPresentationEditor({
-            src: previewUrl,
-            presentation: DEFAULT_PRESENTATION,
-            guideName: () => promptName(root, draft),
-          });
+          adjusted = await editDraftFraming(root, draft, previewUrl, "pdv", true);
         if (!adjusted) {
           URL.revokeObjectURL(previewUrl);
           draft.status = draft.processed ? "ready" : "idle";
@@ -634,8 +553,6 @@
         draft.remove = false;
         draft.mode = "own";
         draft.status = "ready";
-        draft.presentation = adjusted;
-        draft.presentationDirty = true;
         options.onChange?.(draft);
       } catch (error) {
         draft.status = "error";
@@ -648,18 +565,20 @@
     $("[data-image-gallery]", section)?.addEventListener("click", () => gallery.click());
     camera.onchange = () => choose(camera.files?.[0]);
     gallery.onchange = () => choose(gallery.files?.[0]);
-    $("[data-image-adjust]", section)?.addEventListener("click", async () => {
-      const adjusted = await openPresentationEditor({
-        src: previewForDraft(draft),
-        presentation: draft.presentation,
-        guideName: () => promptName(root, draft),
-      });
-      if (!adjusted) return;
-      draft.presentation = adjusted;
-      draft.presentationDirty = true;
+    const adjust = async (active) => {
+      try {
+        if (!(await editDraftFraming(root, draft, previewForDraft(draft), active))) return;
+      } catch (error) {
+        window.Utils?.toast?.(error.message || "Não foi possível abrir o editor de fotos.", true);
+        return;
+      }
       options.onChange?.(draft);
       refreshEditor(root, draft, options);
-    });
+    };
+    $("[data-image-adjust]", section)?.addEventListener("click", () => adjust("pdv"));
+    section.querySelectorAll("[data-framing-open]").forEach((button) =>
+      button.addEventListener("click", () => adjust(button.dataset.framingOpen)),
+    );
     $("[data-image-remove]", section)?.addEventListener("click", () => {
       cleanupDraft(draft);
       draft.processed = null;
@@ -668,6 +587,8 @@
       draft.mode = draft.allowInherit ? "inherit" : "own";
       draft.presentation = { ...DEFAULT_PRESENTATION };
       draft.presentationDirty = false;
+      draft.frames = {};
+      draft.framesDirty = false;
       options.onChange?.(draft);
       refreshEditor(root, draft, options);
     });
@@ -695,15 +616,29 @@
     imageUploadStatus: "none",
     imageOperationId: window.Utils?.uuid?.() || null,
   });
-  function withPresentation(imageData, presentation) {
+  // Grava o enquadramento do PDV e, se houver, os da loja (image.frames) junto com a foto.
+  function withFraming(image, presentation, frames) {
+    const next = { ...image, presentation: normalizePresentation(presentation) },
+      clean = normalizeFrames(frames);
+    if (Object.keys(clean).length) next.frames = clean;
+    else delete next.frames;
+    return next;
+  }
+  function withPresentation(imageData, presentation, frames) {
     if (!imageData?.image || typeof imageData.image !== "object") return imageData;
-    return {
-      ...imageData,
-      image: {
-        ...imageData.image,
-        presentation: normalizePresentation(presentation),
-      },
-    };
+    return { ...imageData, image: withFraming(imageData.image, presentation, frames) };
+  }
+  // Mapa "image" de um produto, inclusive dos cadastros antigos que só tinham os campos soltos.
+  function imageMapOf(subject) {
+    return subject?.image && typeof subject.image === "object"
+      ? subject.image
+      : {
+          url: subject?.imageUrl || subject?.imagem || "",
+          storagePath: subject?.imageStoragePath || null,
+          thumbnailUrl: subject?.imageThumbUrl || "",
+          thumbnailStoragePath: subject?.imageThumbStoragePath || null,
+          updatedAt: subject?.imageUpdatedAt || null,
+        };
   }
   async function commit(draft, options = {}) {
     const oldSubject = options.oldSubject || draft.subject || {},
@@ -731,7 +666,7 @@
           onProgress: options.onProgress,
         },
       );
-      return withPresentation(uploaded, draft.presentation);
+      return withPresentation(uploaded, draft.presentation, draft.frames);
     }
     if (draft.remove && hasOldImage) {
       if (!navigator.onLine)
@@ -739,23 +674,10 @@
       await window.ProductImageStorage?.remove?.(oldSubject, options);
       return emptyImageFields(draft.allowInherit ? draft.mode : "own");
     }
-    if (draft.presentationDirty && hasOldImage) {
-      const previousImage =
-        oldSubject.image && typeof oldSubject.image === "object"
-          ? oldSubject.image
-          : {
-              url: oldSubject.imageUrl || oldSubject.imagem || "",
-              storagePath: oldSubject.imageStoragePath || null,
-              thumbnailUrl: oldSubject.imageThumbUrl || "",
-              thumbnailStoragePath: oldSubject.imageThumbStoragePath || null,
-              updatedAt: oldSubject.imageUpdatedAt || null,
-            };
+    if ((draft.presentationDirty || draft.framesDirty) && hasOldImage) {
       return {
         ...(draft.allowInherit ? { imageMode: draft.mode } : {}),
-        image: {
-          ...previousImage,
-          presentation: normalizePresentation(draft.presentation),
-        },
+        image: withFraming(imageMapOf(oldSubject), draft.presentation, draft.framesDirty ? draft.frames : oldSubject.image?.frames),
       };
     }
     return draft.allowInherit ? { imageMode: draft.mode } : {};
@@ -996,6 +918,16 @@
     window.lucide?.createIcons();
     setTimeout(() => $("input[name='nome']", root)?.focus(), 50);
   }
+  // Enquadramento da loja para a foto do cadastro, aberto pela Loja Online: salva no produto, pelo mesmo caminho
+  // do cadastro (funciona offline). A vitrine só muda quando a loja for publicada.
+  function saveFrames(productId, frames) {
+    const product = window.Produtos?.obter?.(productId);
+    if (!product || !ownImage(product).hasOwnImage) throw Error("Este produto não tem foto no cadastro.");
+    const next = normalizeFrames(frames);
+    if (JSON.stringify(normalizeFrames(product.image?.frames)) === JSON.stringify(next)) return product;
+    const image = withFraming(imageMapOf(product), presentationFrom(product), next);
+    return window.Produtos.salvar({ ...product, image });
+  }
   function enhance(root = document) {
     if (!window.Produtos) return;
     renderSaveNotice();
@@ -1066,6 +998,12 @@
     bindEditor,
     cleanupDraft,
     openPresentationEditor,
+    openFraming,
+    normalizeFraming,
+    normalizeFrames,
+    framingStyle,
+    storeFramingEnabled,
+    saveFrames,
     commit,
     openForm,
     enhance,
