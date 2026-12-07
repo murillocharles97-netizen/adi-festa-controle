@@ -285,3 +285,40 @@ test('rollback na ordem corrigida: pausa, liquida com a publicação vigente, s�
     assert.equal((await f.root.collection('catalogOrders').get()).size, 3);
   } finally { now = start; }
 });
+
+// Cenário da empresa piloto na V242.21: loja publicada antes da liberação (layout 1 com o banner Cesta), liberação das
+// quatro novidades, editor novo salva só o banner de pontos, ainda sem programa de pontos escolhido, e publica.
+test('loja já publicada antes da liberação: mesmo endereço e mesmos produtos, novo visual só ao publicar e volta possível', async () => {
+  const f = await company();
+  const slide = (template, active) => ({ template, title: 'Compre com facilidade', description: '', button: 'Escolher produtos', target: 'catalog', active, imageUrl: '' });
+  const activated = await f.store.save(f.req({ ...f.params, action: 'activate' })), token = activated.store.publicToken;
+  const live = async () => (await db.doc('publicCatalogs/' + token).get()).data(), revision = async () => (await f.store.load(f.req({ spaceId: f.spaceId }))).store.revision;
+  await f.store.save(f.req({ ...f.params, action: 'save', revision: activated.store.revision, presentation: { storefrontLayout: { version: 1, featured: true, slides: [slide('easy', true)], secondary: slide('easy', false) } } }));
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
+  const before = await live();
+  assert.equal(before.storefrontLayout.version, 1); assert.equal(before.storefrontPilot, undefined);
+  // Liberação no painel master: o painel passa para o editor novo e a loja só muda na próxima publicação.
+  const on = await grant(f, ALL, 0);
+  assert.equal((await f.store.save(f.req({ spaceId: f.spaceId, action: 'layout_support' }))).storefrontLayoutVersion, 2);
+  await f.store.save(f.req({ ...f.params, action: 'save', revision: await revision(), presentation: { storefrontLayout: { version: 2, featured: true, banners: [loyaltyBanner] } } }));
+  assert.deepEqual(await live(), before, 'liberar e salvar o rascunho não mexe na loja publicada');
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
+  const pilot = await live();
+  assert.deepEqual(pilot.storefrontPilot, { visual: 2, consumerAccess: true, onlineLoyalty: false });
+  assert.equal(pilot.storefrontLayout.version, 2);
+  assert.deepEqual(pilot.storefrontLayout.banners, [], 'sem programa de pontos escolhido, o banner de pontos fica guardado');
+  assert.equal(pilot.catalogToken, token); assert.equal((await db.doc('publicCatalogSlugs/' + f.params.slug).get()).data().catalogToken, token);
+  assert.deepEqual(pilot.items, before.items, 'mesmos produtos, preços e estoque');
+  // Com o programa de pontos escolhido, a próxima publicação mostra o banner de pontos e os preços em pontos.
+  await f.loyalty.manage(f.req({ action: 'setCampaign', campaignId: 'qa-campanha' }));
+  await f.loyalty.manage(f.req({ action: 'setOffer', productId: f.productId, variantId: null, unitPoints: 60 }));
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
+  const loyal = await live();
+  assert.deepEqual(loyal.storefrontLayout.banners.map(b => b.id), ['b2']); assert.equal(loyal.storefrontPilot.onlineLoyalty, true);
+  // O layout anterior continua guardado: desligar o novo visual e publicar devolve a loja de antes.
+  assert.equal((await f.store.load(f.req({ spaceId: f.spaceId }))).store.presentation.storefrontLayoutV1.slides[0].template, 'easy');
+  await grant(f, {}, on.revision);
+  await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: await revision() }));
+  const back = await live();
+  assert.deepEqual(back.storefrontLayout, before.storefrontLayout); assert.equal(back.storefrontPilot, undefined); assert.equal(back.catalogToken, token);
+});

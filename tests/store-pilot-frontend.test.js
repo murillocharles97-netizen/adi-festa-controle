@@ -45,3 +45,31 @@ test('arquivos novos entram no pacote público e no cache offline', () => {
     assert.ok(sw.includes('./' + file), file);
   }
 });
+
+// V242.21: o service worker só entregava storefront-pilot.js?v=24221-loja e a loja importava ?v=2426.
+// Quem já tinha o app instalado (lojista na prévia e clientes que voltam) via a loja antiga com o robô.
+test('toda etiqueta ?v= pedida pela loja e pelo app é entregue pelo service worker', () => {
+  const vm = require('node:vm'), base = 'https://veconi.test/';
+  const ctx = { self: { addEventListener() {}, registration: { scope: base } }, location: { href: base + 'service-worker.js' }, caches: {}, URL, Set, Map, Promise, Response: function () {}, console };
+  vm.runInNewContext(read('service-worker.js') + ';this.files=ARQUIVOS;', ctx);
+  // Mesma regra de getReleaseAsset: arquivo do cache só sai com uma etiqueta declarada (ou sem etiqueta, se for a única).
+  const assets = new Map();
+  for (const file of ctx.files) {
+    const url = new URL(file, base);
+    if (!/\.(?:js|css)$/.test(url.pathname)) continue;
+    const asset = assets.get(url.pathname) || { tags: new Set(), plain: false };
+    asset.tags.add(url.href); if (!url.search) asset.plain = true;
+    assets.set(url.pathname, asset);
+  }
+  const served = href => { const url = new URL(href), asset = assets.get(url.pathname); return !asset || asset.tags.has(url.href) || (asset.plain && asset.tags.size === 1); };
+  const pilot = /import\('(\.\/loja\/storefront-pilot\.js\?v=[^']+)'\)/.exec(read('js/catalogo-publico.js'));
+  assert.ok(pilot && served(new URL(pilot[1], base + 'js/catalogo-publico.js').href), 'módulo do novo visual');
+  const files = ['index.html', 'catalogo.html'];
+  (function walk(dir) { for (const e of fs.readdirSync(path.join(__dirname, '..', dir), { withFileTypes: true })) { const f = dir + '/' + e.name; if (e.isDirectory()) walk(f); else if (/\.js$/.test(e.name)) files.push(f); } })('js');
+  const refused = [];
+  for (const file of files) {
+    const re = /(?:import\s*\(\s*|from\s*|src=|href=)['"]([^'"\s]+\.(?:js|css)\?v=[^'"\s]+)['"]/g;
+    for (let m, text = read(file); (m = re.exec(text));) { if (/^[a-z]+:/i.test(m[1])) continue; const href = new URL(m[1], base + file).href; if (!served(href)) refused.push(file + ' -> ' + m[1]); }
+  }
+  assert.deepEqual(refused, []);
+});
