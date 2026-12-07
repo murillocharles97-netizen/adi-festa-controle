@@ -9,7 +9,7 @@ const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const ROOT_FILES = new Set(['.nojekyll', '404.html', 'catalogo.html', 'index.html', 'manifest.json', 'service-worker.js']);
-const SHARED_FILES = new Set(['fiado-account.js', 'installment-plan.js', 'online-order.js', 'online-store.js', 'plan-catalog.js', 'product-model.js', 'flexible-service.js', 'product-spreadsheet.js', 'permission-policy.js', 'operational-privacy-policy.js', 'prior-sale-policy.js', 'sync-rejection.js'].map(name => 'functions/src/shared/' + name));
+const SHARED_FILES = new Set(['fiado-account.js', 'installment-plan.js', 'online-order.js', 'online-store.js', 'plan-catalog.js', 'product-model.js', 'flexible-service.js', 'product-spreadsheet.js', 'permission-policy.js', 'operational-privacy-policy.js', 'prior-sale-policy.js', 'sync-rejection.js', 'storefront-theme.js'].map(name => 'functions/src/shared/' + name));
 const RETIRED_FILES = new Set(['kyteData.js', 'kyteBalances.js', 'kyteBootstrap.js', 'saldoCorrecoes.js', 'cleanupDemo.js', 'financeMigration.js',
   'central-fiado.html', 'fiado-central.css', 'fiado-central-entry.js', 'fiado-central.js'].map(name => name.toLowerCase()));
 const HISTORICAL_HASHES = new Set([
@@ -22,7 +22,7 @@ function assertSafePublicFile(file, bytes) {
   if (typeof file !== 'string' || !file || file.includes('\\') || file.includes('\0') || path.posix.normalize(file) !== file || file.startsWith('/') || file.split('/').some(part => part === '..' || part.startsWith('.'))) {
     if (file !== '.nojekyll') throw new Error('Invalid public path');
   }
-  const allowed = ['assets/storefront-courier.webp','assets/storefront-models.webp'].includes(file) || ROOT_FILES.has(file) || SHARED_FILES.has(file) ||
+  const allowed = ['assets/storefront-courier.webp','assets/storefront-models.webp'].includes(file) || /^assets\/loja-templates\/(?:essencial|criativo|imersivo)-[a-z-]+\.webp$/.test(file) || ROOT_FILES.has(file) || SHARED_FILES.has(file) ||
     /^(?:js\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.js|css\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.css|assets\/[a-zA-Z0-9_.-]+\.(?:png|svg|ico|js|txt)|assets\/fonts\/[a-zA-Z0-9_.-]+\.(?:woff2|txt))$/.test(file);
   if (!allowed || RETIRED_FILES.has(path.posix.basename(file).toLowerCase())) throw new Error('Non-public resource rejected: ' + file);
   if (bytes) {

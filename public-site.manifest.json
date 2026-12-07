@@ -304,6 +304,22 @@
     "js/flexible-service-ui.js",
     "css/flexible-service.css",
     "js/veconi-fluxo.js",
-    "css/veconi-fluxo.css"
+    "css/veconi-fluxo.css",
+    "functions/src/shared/storefront-theme.js",
+    "css/store-templates.css",
+    "css/store-tpl-essencial.css",
+    "css/store-tpl-criativo.css",
+    "css/store-tpl-imersivo.css",
+    "css/store-studio.css",
+    "js/loja/template-studio.js",
+    "assets/loja-templates/criativo-celular.webp",
+    "assets/loja-templates/criativo-exemplo-celular.webp",
+    "assets/loja-templates/criativo-exemplo-computador.webp",
+    "assets/loja-templates/essencial-celular.webp",
+    "assets/loja-templates/essencial-exemplo-celular.webp",
+    "assets/loja-templates/essencial-exemplo-computador.webp",
+    "assets/loja-templates/imersivo-celular.webp",
+    "assets/loja-templates/imersivo-exemplo-celular.webp",
+    "assets/loja-templates/imersivo-exemplo-computador.webp"
   ]
 }

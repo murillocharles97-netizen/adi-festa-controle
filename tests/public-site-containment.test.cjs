@@ -75,6 +75,10 @@ test('server shared code is restricted to the five existing browser modules', ()
   assert.throws(() => assertSafePublicFile('functions/src/shared/sale-exchange.js'), /Non-public/);
   assert.throws(() => assertSafePublicFile('functions/src/services/client-service.js'), /Non-public/);
   assertSafePublicFile('functions/src/shared/online-order.js');
+  // V242.23: tema dos templates da loja e capturas dos templates (painel).
+  assertSafePublicFile('functions/src/shared/storefront-theme.js');
+  assertSafePublicFile('assets/loja-templates/criativo-exemplo-celular.webp');
+  assert.throws(() => assertSafePublicFile('assets/loja-templates/outra.webp'), /Non-public/);
 });
 test('duplicate manifest paths fail before any output is written', () => {
   const outDir = path.join(fixture, 'duplicate-output');
