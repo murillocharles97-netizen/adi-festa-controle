@@ -32,6 +32,14 @@ test('IDs canônicos são determinísticos e a venda preserva escopo, operação
 test('saída de estoque da própria venda não cria uma segunda ação',()=>{
   assert.equal(buildActivityEvent({businessId:'biz',sourceCollection:'stockMovements',sourceDocumentId:'stock-1',data:{tipo:'saida_venda'},Timestamp}),null);
 });
+test('histórico projeta somente UUID de lote em vendas',()=>{
+  const saleBatchId='f05ef28f-82c1-4966-92c7-8e62a7fdc0f5';
+  const event=(sourceCollection,data)=>buildActivityEvent({businessId:'qa-company',sourceCollection,
+    sourceDocumentId:'qa-document',data,Timestamp});
+  assert.equal(event('sales',{saleBatchId}).summary.saleBatchId,saleBatchId);
+  assert.equal(event('sales',{saleBatchId:'sem-escopo'}).summary.saleBatchId,undefined);
+  assert.equal(event('payments',{saleBatchId}).summary.saleBatchId,undefined);
+});
 
 test('reentrega do trigger grava por merge no mesmo documento',async()=>{
   const writes=[];

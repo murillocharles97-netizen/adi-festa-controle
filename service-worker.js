@@ -6,6 +6,7 @@ ARQUIVOS.push('./js/campaign-engine-v2.js','./js/phone.js','./css/campanhas-mobi
 ARQUIVOS.push('./functions/src/shared/flexible-service.js','./js/flexible-service-ui.js','./css/flexible-service.css');
 // VECONI Fluxo V1 (visual): tema e Início. A versão do cache (CACHE) é decidida na publicação.
 ARQUIVOS.push('./js/veconi-fluxo.js','./css/veconi-fluxo.css');
+ARQUIVOS.push('./js/batch-sales.js', './js/batch-sales-ui.js', './css/batch-sales.css');
 ARQUIVOS.push('./functions/src/shared/plan-catalog.js','./functions/src/shared/permission-policy.js','./functions/src/shared/sync-rejection.js','./js/permission-mutations.js');
 ARQUIVOS.push('./js/product-variations.js','./css/product-variations.css');
 ARQUIVOS.push('./js/product-spreadsheet.js','./js/product-spreadsheet-ui.js','./js/product-spreadsheet-worker.js','./js/firebase/product-spreadsheet-service.js','./css/product-spreadsheet.css','./assets/xlsx-0.20.3.full.min.js');

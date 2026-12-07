@@ -13,6 +13,7 @@ window.MessageCenterV2=(()=>{
     ['notice','Avisos','bell'],
     ['inactive','Clientes inativos','user-minus'],
     ['birthday','Aniversariantes','cake'],
+    ['sale-receipts','Comprovantes de venda','receipt-text'],
     ['models','Modelos de mensagens','files'],
     ['history','Histórico de comunicações','history']
   ];
@@ -74,7 +75,8 @@ window.MessageCenterV2=(()=>{
     const rows=clients();
     return '<section class="message-v2-dashboard"><div class="message-v2-progress" data-v2-progress></div>'+
       (window.FiadoConditions?.note?.()||'')+
-      '<div class="message-v2-grid">'+segments.filter(([id])=>id!=='renewal'||canSeeRenewal()).map(([id,label,icon])=>{
+      '<div class="message-v2-grid">'+segments.filter(([id])=>(id!=='renewal'||canSeeRenewal())&&
+        (id!=='sale-receipts'||Mensagens.saleReceipts?.scope())).map(([id,label,icon])=>{
         const count=shortcutCount(rows,id);
         return '<button type="button" data-v2-section="'+id+'">'+icons(icon)+'<span>'+label+'</span>'+
           (count===null?'':'<strong>'+count+'</strong>')+'</button>';
@@ -153,5 +155,76 @@ window.MessageCenterV2=(()=>{
     target.querySelector('[data-v2-new]').onclick=()=>open();
     target.querySelectorAll('[data-v2-edit]').forEach(button=>button.onclick=()=>open(templates().find(row=>row.id===button.dataset.v2Edit)));
   }
-  return Object.freeze({home,history,models,progress,templates,enter,matches,canUse,activeSpace});
+  async function saleReceipts(root) {
+    const target=root.querySelector('[data-v2-sale-receipts]'),api=Mensagens.saleReceipts,origin=api?.scope();
+    const current=()=>target?.isConnected&&api.scope()?.key===origin.key&&api.scope()?.session===origin.session;
+    if(!target||!origin)return;
+    let rows;
+    try{rows=await api.list();}
+    catch(error){if(current())target.textContent=error.message;return;}
+    if(!current())return;
+    let count=20,selection=0;
+    function paint(){
+      target.innerHTML='<p>Confira cada comprovante antes de abrir o WhatsApp. Confirme o envio somente depois de enviar no WhatsApp.</p>'+
+        (rows.length?'<div class="message-v2-history">'+rows.slice(0,count).map((row,index)=>
+          '<article><b>'+esc(row.sale.clienteNome||'Cliente')+'</b><span>'+
+          ({prepared:'Aguardando conferência',opened:'WhatsApp aberto',sent_confirmed:'Envio confirmado pelo operador'}[row.status]||'A conferir')+
+          '</span><small>Venda #'+esc(window.Recibos.publicSaleNumber(row.sale))+'</small>'+
+          (row.status==='sent_confirmed'?'':'<button class="btn btn-light" type="button" data-v2-sale-preview="'+index+'">Revisar comprovante</button>')+
+          '</article>').join('')+'</div>':'<p>Selecione vendas no Histórico para preparar seus comprovantes.</p>')+
+        (rows.length>count?'<button class="btn btn-light" type="button" data-v2-sale-more>Mostrar mais</button>':'')+
+        '<div data-v2-sale-draft></div><p role="status" data-v2-sale-feedback></p>';
+    }
+    paint();
+    target.onclick=async event=>{
+      const button=event.target.closest('button'),index=button?.dataset.v2SalePreview;
+      if(!current()||!button)return;
+      if(button.hasAttribute('data-v2-sale-more')){selection++;count+=20;paint();return;}
+      if(index===undefined)return;
+      const draft=target.querySelector('[data-v2-sale-draft]'),feedback=target.querySelector('[data-v2-sale-feedback]');
+      const row=rows[Number(index)];
+      if(!row)return;
+      const ticket=++selection,valid=()=>current()&&ticket===selection&&draft.isConnected;
+      button.disabled=true;
+      draft.replaceChildren();
+      feedback.textContent='Conferindo a venda…';
+      try{
+        const preview=await api.preview(row.saleId);
+        if(!valid())return;
+        draft.innerHTML='<label class="field">Prévia do comprovante<textarea rows="7" readonly></textarea></label>'+
+          '<div class="actions"><button class="btn btn-light" type="button" data-v2-sale-open>Abrir WhatsApp</button>'+
+          '<button class="btn btn-primary" type="button" data-v2-sale-confirm>Confirmar envio</button></div>';
+        draft.querySelector('textarea').value=preview.details.finalMessage;
+        let opened=preview.record.status==='opened'?preview.record:null;
+        const open=draft.querySelector('[data-v2-sale-open]'),confirmSend=draft.querySelector('[data-v2-sale-confirm]');
+        confirmSend.disabled=!opened;
+        feedback.textContent=opened?'WhatsApp aberto anteriormente. Confira se você enviou o comprovante.':'';
+        open.onclick=async()=>{
+          if(!valid()||!open.isConnected)return;
+          open.disabled=true;
+          confirmSend.disabled=true;
+          try{opened=await api.open(preview);if(valid())feedback.textContent='WhatsApp aberto. Confira o envio antes de confirmar.';}
+          catch(error){if(valid())feedback.textContent=error.message;}
+          finally{open.disabled=false;confirmSend.disabled=!opened||opened.status!=='opened';}
+        };
+        confirmSend.onclick=async()=>{
+          if(!valid()||!confirmSend.isConnected||!opened)return;
+          confirmSend.disabled=true;
+          open.disabled=true;
+          try{
+            const confirmed=await api.confirm(preview,opened);
+            row.status=confirmed.status;
+            if(!valid())return;
+            selection++;
+            paint();
+            target.querySelector('[data-v2-sale-feedback]').textContent='Envio confirmado pelo operador.';
+          }catch(error){if(valid())feedback.textContent=error.message;}
+          finally{open.disabled=false;confirmSend.disabled=false;}
+        };
+        draft.querySelector('textarea').focus();
+      }catch(error){if(valid())feedback.textContent=error.message;}
+      finally{button.disabled=false;}
+    };
+  }
+  return Object.freeze({home,history,models,progress,templates,enter,matches,canUse,activeSpace,saleReceipts});
 })();

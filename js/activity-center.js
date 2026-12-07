@@ -26,6 +26,14 @@
       types: [],
     },
   };
+  const receiptSelection={key:null,active:false,busy:false,ids:new Set(),states:new Map()};
+  const receipts=()=>window.Mensagens?.saleReceipts;
+  const receiptScopeKey=(scope)=>scope?JSON.stringify([scope.key,scope.session]):null;
+  function resetReceiptSelection(key=null){
+    Object.assign(receiptSelection,{key,active:false,busy:false,ids:new Set(),states:new Map()});
+  }
+  const batchId=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value)?value:'';
+  const batchLabel=id=>'Lote '+id.slice(0,8).toUpperCase();
   const consignmentView = () => window.Consignments?.owner() &&
     new URLSearchParams(location.hash.split('?')[1] || '').has('consignados');
   let consignmentHistoryHash = '';
@@ -430,7 +438,7 @@
     };
   }
   function saleEvent(item) {
-    return movementEvent({}, {
+    const event=movementEvent({}, {
       ...item,
       id: item.id,
       tipo: "venda",
@@ -444,6 +452,8 @@
           : item.status,
       data: item.data || item.createdAt,
     });
+    event.saleBatchId=batchId(item.saleBatchId);
+    return event;
   }
   function paymentEvent(item) {
     return movementEvent({}, {
@@ -471,6 +481,7 @@
         formaPagamento: summary.paymentMethod,
         paymentMethod: summary.paymentMethod,
         amount: summary.amount,
+        saleBatchId:summary.saleBatchId,
         actorUid: event.actorUid || null,
         actorNameSnapshot: event.actorNameSnapshot || null,
         actorRoleSnapshot: event.actorRoleSnapshot || null,
@@ -631,8 +642,13 @@
   });
   function events(cloudOverride = cloudEvents) {
     const db = (window.DB?.readForView?.()||window.DB?.carregar?.()) || {},
+      batches=new Map((db.vendas||[]).filter(sale=>batchId(sale.saleBatchId)).map(sale=>[sale.id,sale.saleBatchId])),
       canonical = (cloudOverride || [])
-        .map((item) => canonicalEvent(db, item))
+        .map((item) => {
+          const event=canonicalEvent(db,item);
+          if(event?.type==='sale'&&!event.saleBatchId)event.saleBatchId=batches.get(event.resourceId)||'';
+          return event;
+        })
         .filter(Boolean),
       cloudIds = new Set(canonical.map((item) => item.id)),
       merged = [...canonical, ...pendingLocalEvents(db, cloudIds), ...(window.Consignments?.historyEvents() || [])],
@@ -680,7 +696,7 @@
     if (f.max !== "" && value > Number(f.max)) return false;
     return (
       !query ||
-      `${item.title} ${item.subtitle} ${item.search || ""} ${item.status || ""}`
+      `${item.title} ${item.subtitle} ${item.search || ""} ${item.status || ""} ${item.saleBatchId||""}`
         .toLowerCase()
         .includes(query)
     );
@@ -709,15 +725,20 @@
       hour: "2-digit",
       minute: "2-digit",
     });
-  function card(item) {
+  function card(item,sales,scope) {
     const meta = TYPE_META[item.type] || TYPE_META.system,
       value =
         item.value !== null && item.value !== undefined
           ? `<strong class="activity-value ${Number(item.value) < 0 ? "negative" : ""}">${money(item.value)}</strong>`
           : "";
-    return `<button class="activity-card tone-${meta.tone}" type="button" data-activity-id="${esc(item.id)}"><span class="activity-icon">${icon(meta.icon)}</span><span class="activity-copy"><em>${esc(meta.label)}</em><b>${esc(item.title)}</b><small>${esc(item.subtitle || "")}</small></span><span class="activity-end"><time>${when(item.date)}</time>${value}<i class="activity-status ${esc(item.statusTone || "info")}">${esc(item.status || "")}</i></span>${icon("chevron-right")}</button>`;
+    const id=item.resourceId,sale=sales?.get(id),batch=item.type==='sale'&&(item.saleBatchId||batchId(sale?.saleBatchId));
+    const receiptState=receiptSelection.active&&receiptSelection.states.get(id);
+    const receiptLabel={prepared:'Na Central de Mensagens',opened:'WhatsApp aberto',sent_confirmed:'Envio confirmado pelo operador'}[receiptState];
+    const selectable=receiptSelection.active&&item.type==='sale'&&item.status!=='Cancelada'&&!receiptState&&receipts()?.eligible(sale,scope);
+    const detail=`<button class="activity-card tone-${meta.tone}" type="button" data-activity-id="${esc(item.id)}"><span class="activity-icon">${icon(meta.icon)}</span><span class="activity-copy"><em>${esc(meta.label)}</em><b>${esc(item.title)}</b><small>${esc(item.subtitle || "")}</small>${batch?`<small>${esc(batchLabel(batch))}</small>`:''}${receiptLabel?`<small>${receiptLabel}</small>`:''}</span><span class="activity-end"><time>${when(item.date)}</time>${value}<i class="activity-status ${esc(item.statusTone || "info")}">${esc(item.status || "")}</i></span>${icon("chevron-right")}</button>`;
+    return selectable?`<div class="activity-receipt-select"><label><input type="checkbox" data-history-pick-receipt="${esc(id)}" aria-label="${esc('Selecionar comprovante de '+item.title)}" ${receiptSelection.ids.has(id)?'checked':''} ${receiptSelection.busy?'disabled':''}></label>${detail}</div>`:detail;
   }
-  function groups(list) {
+  function groups(list,sales,scope) {
     const map = new Map();
     list.forEach((item) => {
       const label = dayLabel(item.date);
@@ -727,7 +748,7 @@
     return [...map]
       .map(
         ([label, items]) =>
-          `<section class="activity-day"><h2>${esc(label)}</h2><div>${items.map(card).join("")}</div></section>`,
+          `<section class="activity-day"><h2>${esc(label)}</h2><div>${items.map(item=>card(item,sales,scope)).join("")}</div></section>`,
       )
       .join("");
   }
@@ -749,6 +770,12 @@
       state.query = '';
       state.filters = { start:"", end:"", min:"", max:"", status:"todos", types:[] };
     }
+    const scope=receipts()?.scope(),key=receiptScopeKey(scope);
+    if (key!==receiptSelection.key)resetReceiptSelection(key);
+    const sales=scope&&receiptSelection.active?new Map(((window.DB?.readForView?.()||window.DB?.carregar?.())?.vendas||[]).map(sale=>[sale.id,sale])):null;
+    const receiptTools=scope&&!hash?`<div class="activity-receipt-tools actions">${receiptSelection.active?
+      `<button class="btn btn-light" type="button" data-history-toggle-receipts ${receiptSelection.busy?'disabled':''}>Sair da seleção</button><button class="btn btn-primary" type="button" data-history-queue-receipts ${receiptSelection.busy||!receiptSelection.ids.size?'disabled':''}>Preparar ${receiptSelection.ids.size} comprovante(s)</button>`:
+      `<button class="btn btn-light" type="button" data-history-toggle-receipts>${icon('receipt-text')} Selecionar comprovantes</button>`}</div>`:'';
     const list = filtered(),
       shown = list.slice(0, state.page * PAGE_SIZE),
       count = activeFilterCount();
@@ -771,7 +798,7 @@
       )
       .join(
         "",
-      )}</div><div class="activity-sort"><span>${list.length} ${list.length === 1 ? "ação" : "ações"}</span><label>Ordenar por <select id="activity-sort"><option value="recentes" ${state.sort === "recentes" ? "selected" : ""}>Mais recentes</option><option value="antigos" ${state.sort === "antigos" ? "selected" : ""}>Mais antigos</option></select></label></div><div class="activity-list">${shown.length ? groups(shown) : `<div class="activity-empty">${icon("history")}<h2>Nenhuma atividade encontrada</h2><p>Tente mudar a busca ou os filtros. O histórico só mostra registros reais já sincronizados.</p></div>`}</div>${shown.length < list.length || (!consignmentView() && cloudHasMore) || window.Consignments?.hasMoreHistory() ? `<button class="activity-load-more" type="button" data-history-more ${cloudLoading ? "disabled" : ""}>${cloudLoading ? "Carregando…" : `Carregar mais ${shown.length < list.length ? `${Math.min(PAGE_SIZE, list.length - shown.length)} ações` : "ações"}`}</button>` : ""}</section>`;
+      )}</div>${receiptTools}<div class="activity-sort"><span>${list.length} ${list.length === 1 ? "ação" : "ações"}</span><label>Ordenar por <select id="activity-sort"><option value="recentes" ${state.sort === "recentes" ? "selected" : ""}>Mais recentes</option><option value="antigos" ${state.sort === "antigos" ? "selected" : ""}>Mais antigos</option></select></label></div><div class="activity-list">${shown.length ? groups(shown,sales,scope) : `<div class="activity-empty">${icon("history")}<h2>Nenhuma atividade encontrada</h2><p>Tente mudar a busca ou os filtros. O histórico só mostra registros reais já sincronizados.</p></div>`}</div>${shown.length < list.length || (!consignmentView() && cloudHasMore) || window.Consignments?.hasMoreHistory() ? `<button class="activity-load-more" type="button" data-history-more ${cloudLoading ? "disabled" : ""}>${cloudLoading ? "Carregando…" : `Carregar mais ${shown.length < list.length ? `${Math.min(PAGE_SIZE, list.length - shown.length)} ações` : "ações"}`}</button>` : ""}</section>`;
   }
   function closeCloudSubscription() {
     clearSaleStatuses();
@@ -954,6 +981,22 @@
     root.querySelector('[data-history-payment-receipt]')?.addEventListener('click',()=>{try{window.ReceiptMessageUI.openExisting(item.paymentId,item.clientId,{operationId:item.operationId,onClose:()=>openDetail(id)});}catch(error){Utils.toast(error.message,true);}});
     root.querySelector('[data-authorize-sale-task]')?.addEventListener('click',()=>window.OperationalReadPolicy.authorize(db.vendas.find(s=>s.id===root.querySelector('[data-authorize-sale-task]').dataset.authorizeSaleTask)).catch(e=>Utils.toast(e.message,true)));
     const exchangeSaleId=root.querySelector('[data-history-receipt]')?.dataset.historyReceipt;
+    const batch=item.type==='sale'&&item.saleBatchId;
+    if(batch){
+      const action=document.createElement('button');
+      action.type='button';
+      action.className='btn btn-light';
+      action.textContent='Ver vendas do '+batchLabel(batch).toLowerCase();
+      action.onclick=()=>{
+        state.query=batch;
+        state.quick='sale';
+        state.page=1;
+        state.filters={start:'',end:'',min:'',max:'',status:'todos',types:[]};
+        root.innerHTML='';
+        rerender();
+      };
+      root.querySelector('.modal-body')?.prepend(action);
+    }
     const creditSale=db.vendas?.find(s=>s.id===exchangeSaleId&&s.source==='exchange_credit_checkout');
     if(creditSale)root.querySelector('.activity-detail-total')?.insertAdjacentHTML('afterend',`<section class="exchange-credit-card"><b>Pagamento com crédito de troca</b><p>Crédito utilizado: ${money(Number(creditSale.exchangeCreditUsedCents||0)/100)}</p><p>Complemento recebido: ${money(Number(creditSale.cashReceivedCents||0)/100)}</p><small>Crédito separado do Fiado e do novo recebimento.</small></section>`);
     if(exchangeSaleId)window.SaleExchanges?.attach(root,db.vendas?.find(s=>s.id===exchangeSaleId));
@@ -1005,6 +1048,50 @@
     readSaleStatuses();
     window.Consignments?.historyPage().then(changed => { if (changed && root.isConnected) rerender(); });
     let timer;
+    $('[data-history-toggle-receipts]',root)?.addEventListener('click',async()=>{
+      const scope=receipts()?.scope(),key=receiptScopeKey(scope);
+      if(!key||receiptSelection.busy)return;
+      if(receiptSelection.active){resetReceiptSelection(key);rerender();return;}
+      receiptSelection.active=true;
+      state.quick='sale';
+      state.page=1;
+      rerender();
+      try{
+        const rows=await receipts().list();
+        if(receiptSelection.active&&key===receiptScopeKey(receipts().scope())){
+          receiptSelection.states=new Map(rows.map(row=>[row.saleId,row.status]));
+          for(const id of receiptSelection.states.keys())receiptSelection.ids.delete(id);
+          rerender();
+        }
+      }catch(error){if(key===receiptScopeKey(receipts().scope()))window.Utils?.toast?.(error.message,true);}
+    });
+    const queueButton=$('[data-history-queue-receipts]',root);
+    $$('[data-history-pick-receipt]',root).forEach(box=>box.addEventListener('change',()=>{
+      const id=box.dataset.historyPickReceipt;
+      if(box.checked&&receiptSelection.ids.size>=receipts().limit){
+        box.checked=false;
+        return window.Utils?.toast?.('Selecione até '+receipts().limit+' vendas por vez.',true);
+      }
+      if(box.checked)receiptSelection.ids.add(id);
+      else receiptSelection.ids.delete(id);
+      queueButton.disabled=!receiptSelection.ids.size;
+      queueButton.textContent='Preparar '+receiptSelection.ids.size+' comprovante(s)';
+    }));
+    queueButton?.addEventListener('click',async()=>{
+      const key=receiptScopeKey(receipts()?.scope());
+      if(!key||receiptSelection.busy||!receiptSelection.ids.size)return;
+      receiptSelection.busy=true;
+      rerender();
+      try{
+        const result=await receipts().queue(receiptSelection.ids);
+        if(key!==receiptScopeKey(receipts().scope())||!$('[data-activity-root]'))return;
+        resetReceiptSelection(key);
+        if(result.existing)window.Utils?.toast?.('Os comprovantes já preparados foram mantidos na Central.');
+        await window.MobileMessages?.openCenter?.({section:'sale-receipts',returnRoute:'historico'});
+      }catch(error){
+        if(key===receiptScopeKey(receipts().scope()))window.Utils?.toast?.(error.message,true);
+      }finally{if(key===receiptSelection.key){receiptSelection.busy=false;rerender();}}
+    });
     $("#activity-search", root)?.addEventListener("input", (event) => {
       clearTimeout(timer);
       timer = setTimeout(() => {

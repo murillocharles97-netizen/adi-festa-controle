@@ -8,9 +8,13 @@
   const iso=v=>v?.toDate?v.toDate().toISOString():v;
   const pick=(v,fields)=>Object.fromEntries([...new Set(fields)].filter(k=>Object.hasOwn(v||{},k)).map(k=>[k,iso(v[k])]));
   const clientFields=['nome','nomeNormalizado','apelido','telefone','telefone2','normalizedPhone','email','endereco','bairro','cidade','estado','complemento','documento','origemCadastro','observacao','observacoes','etiquetas','promessaPagamento','marketingConsent','marketingConsentAt','marketingConsentSource','marketingConsentRevokedAt','aniversario','saldo','financialVersion','legacyBalance','legacyBalanceRemaining','campaignFinanceVersion','criadoEm','atualizadoEm'];
-  const saleFields=['serviceBeneficiaryName','clienteId','customerId','clientId','clienteNome','formaPagamento','valorFinal','valorTotal','subtotal','subtotalOriginal','desconto','descontoTotal','descontoGeral','discountBreakdown','monetaryPolicy','monetaryVersion','subtotalCents','totalCents','discountCents','observacao','cancelledAt','canceledAt','cancelOperationId','desfeita','creditOriginalAmount','creditPaidAmount','creditRemainingAmount','creditSettled','creditSettledAt','financialAppliedAt','financialOperationId','financialReversalEventId','onlineOrderId','source','paymentIntentId','exchangeCreditUsedCents','exchangeCreditRestoredCents','cashReceivedCents','tender'];
+  const saleFields=['serviceBeneficiaryName','clienteId','customerId','clientId','clienteNome','formaPagamento','valorFinal','valorTotal','subtotal','subtotalOriginal','desconto','descontoTotal','descontoGeral','discountBreakdown','monetaryPolicy','monetaryVersion','subtotalCents','totalCents','discountCents','observacao','cancelledAt','canceledAt','cancelOperationId','desfeita','creditOriginalAmount','creditPaidAmount','creditRemainingAmount','creditSettled','creditSettledAt','financialAppliedAt','financialOperationId','financialReversalEventId','onlineOrderId','saleBatchId','source','paymentIntentId','exchangeCreditUsedCents','exchangeCreditRestoredCents','cashReceivedCents','tender'];
   const itemFields=['produtoId','productId','variantId','nome','productNameSnapshot','variantNameSnapshot','quantidade','quantity','precoOriginal','precoBaseUnitario','precoUnitario','precoFinalUnitario','descontoItem','descontoItemCents','descontoGeralCents','unitPriceSnapshot','subtotalOriginal','subtotalFinal','valorTotal','discountCents','subtotalCents','finalCents','itemKind','productType','categoryId','categoryNameSnapshot','attributesSnapshot','attributeValues','campaignDiscounts','recurringActivation','serviceExecution'];
-  function sale(v){const out=pick(v,[...scopeFields,...saleFields]);out.itens=(v.itens||[]).map(i=>pick(i,itemFields));return out;}
+  function sale(v){
+    const out=pick(v,[...scopeFields,...saleFields]);
+    if(typeof out.saleBatchId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(out.saleBatchId))delete out.saleBatchId;
+    out.itens=(v.itens||[]).map(i=>pick(i,itemFields));return out;
+  }
   function sanitize(collection,v){
     if(collection==='clients')return pick(v,[...scopeFields,...clientFields]);
     if(collection==='sales')return sale(v);
