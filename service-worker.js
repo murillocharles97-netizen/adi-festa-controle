@@ -1,4 +1,4 @@
-const CACHE='veconi-v24223-loja-v1';
+const CACHE='veconi-v24224-loja-v1';
 // Trocas V1: retain compatible server fences and ledgers when rolling back the UI.
 // Shared entitlement catalog (same source consumed by Cloud Functions).
 const ARQUIVOS=['./js/pwa-update.js','./functions/src/shared/fiado-account.js','./functions/src/shared/installment-plan.js','./js/installment-credit.js','./functions/src/shared/prior-sale-policy.js','./js/prior-sales.js','./css/prior-sales.css','./js/online-checkout-attempts.js','./js/online-order-finalization.js','./js/online-orders-ui.js','./functions/src/shared/online-order.js','./css/online-orders.css','./','./index.html','./catalogo.html','./404.html','./manifest.json','./css/style.css','./css/finance.css','./css/mobile.css','./css/import.css','./css/visual.css','./css/firebase.css','./css/firebase-audit.css','./css/backup.css','./css/clientes-page.css','./css/clientes-mobile.css','./css/produtos-mobile.css','./css/product-images.css','./css/produtos-desktop.css','./css/home-mobile.css','./css/checkout-mobile.css','./css/mobile-fixes.css','./css/mensagens-mobile.css','./css/visitas.css','./css/campanhas.css','./css/catalogo.css','./assets/veconi-icon-v133.svg','./assets/veconi-icon-192-v133.png','./assets/veconi-icon-512-v133.png','./assets/lucide.min.js','./js/utils.js','./js/storage.js','./js/backup.js','./js/financial-concurrency.js','./js/clientes.js','./js/product-brand.js','./js/produtos.js','./js/product-images.js','./js/campanhas.js','./js/campanhas-ui.js','./js/vendas.js','./js/fiados.js','./js/fiado-conditions.js','./js/fiado-space-regularization.js','./js/cobrancas.js','./js/mensagens.js','./js/visitas.js','./js/router.js','./js/csvImport.js','./js/recibos.js','./js/repositories.js','./js/checkout.js','./js/checkout-mobile.js','./js/clientes-page.js','./js/mensagens-mobile.js','./js/message-center-v2.js','./js/clientes-mobile.js','./js/produtos-mobile.js','./js/home-mobile.js','./js/visual-ui.js','./js/app.js','./js/catalog-portal.js','./js/catalogo-publico.js','./js/firebase/firebase-config.js','./js/firebase/business-context.js','./js/firebase/firestore-utils.js','./js/firebase/firestore-repository.js','./js/firebase/usage-monitor.js','./js/firebase/sync.js','./js/firebase/auth.js','./js/firebase/firebase-ui.js','./js/firebase/catalog-bridge.js','./js/firebase/product-image-storage.js'];
@@ -103,7 +103,7 @@ self.addEventListener('install', event => event.waitUntil(
 // Only this release's cache is eligible for fallback. Old static caches cannot serve retired data.
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 self.addEventListener('message', event => {
-  if (event.data === 'GET_VERSION') event.ports?.[0]?.postMessage({cache: CACHE, release: '242', appVersion: '242.23'});
+  if (event.data === 'GET_VERSION') event.ports?.[0]?.postMessage({cache: CACHE, release: '242', appVersion: '242.24'});
   // Older pages cannot prove they are safe to replace. Finish any sale/payment,
   // save the draft, then close all VECONI windows so normal activation can run.
   if (event.data === 'CHECK_UPDATE_WINDOW' && event.ports?.[0]) {
@@ -189,6 +189,9 @@ ARQUIVOS.push('./functions/src/shared/storefront-theme.js?v=243-tpl','./css/stor
 // V242.23: templates da loja com liberação própria no painel master. Arquivos alterados ganham a etiqueta nova.
 ARQUIVOS.push('./css/online-store.css?v=24223-loja','./js/online-store-ui.js?v=24223-loja','./js/loja/store-kit.js?v=24223-loja','./js/loja/storefront-banners.js?v=24223-loja','./js/firebase/catalog-image-storage.js?v=24223-loja','./js/catalogo-publico.js?v=24223-loja','./js/loja/storefront-pilot.js?v=24223-loja');
 
+// V242.24: envio de imagens da loja (regra com 2 documentos, PNG transparente e mensagens por causa).
+ARQUIVOS.push('./js/product-images.js?v=24224-loja','./js/firebase/catalog-image-storage.js?v=24224-loja','./js/loja/banner-editor.js?v=24224-loja','./js/online-store-ui.js?v=24224-loja','./js/loja/template-studio.js?v=24224-loja');
+
 ARQUIVOS.push('./css/online-orders.css?v=24221-loja','./js/online-orders-ui.js?v=24221-loja');
 ARQUIVOS.push('./js/online-loyalty-admin.js','./js/online-loyalty-admin.js?v=24221-loja');
 
@@ -197,6 +200,6 @@ ARQUIVOS.push('./js/client-actions.js?v=24221-loja');
 ARQUIVOS.push('./js/cobrancas.js?v=24214-perf');
 ARQUIVOS.push('./css/style.css?v=24215-perf','./js/client-filter-rules.js?v=24215-perf','./js/router.js?v=242171-painel','./js/runtime-diagnostics.js?v=24215-perf');
 ARQUIVOS.push("./js/sale-item-discount-ui.js","./css/sale-item-discount.css");
-ARQUIVOS.push('./css/sale-item-discount.css?v=242181-atualizacoes-descontos','./functions/src/shared/operational-privacy-policy.js?v=24216-desconto-item','./js/activity-center.js?v=24221-loja','./js/app.js?v=242171-painel','./js/build-info.js?v=24223-loja','./js/storage.js?v=24219-venda','./js/checkout-mobile.js?v=24219-venda','./js/checkout.js?v=24219-venda','./js/desktop-sales.js?v=242182-desconto-geral','./css/desktop-sales.css?v=242182-desconto-geral','./js/recibos.js?v=24219-venda','./js/sale-item-discount-ui.js?v=242182-desconto-geral','./js/sale-money.js?v=24216-desconto-item','./js/terminal-payments.js?v=24217-dispositivos','./js/vendas.js?v=24216-desconto-item');
+ARQUIVOS.push('./css/sale-item-discount.css?v=242181-atualizacoes-descontos','./functions/src/shared/operational-privacy-policy.js?v=24216-desconto-item','./js/activity-center.js?v=24221-loja','./js/app.js?v=242171-painel','./js/build-info.js?v=24224-loja','./js/storage.js?v=24219-venda','./js/checkout-mobile.js?v=24219-venda','./js/checkout.js?v=24219-venda','./js/desktop-sales.js?v=242182-desconto-geral','./css/desktop-sales.css?v=242182-desconto-geral','./js/recibos.js?v=24219-venda','./js/sale-item-discount-ui.js?v=242182-desconto-geral','./js/sale-money.js?v=24216-desconto-item','./js/terminal-payments.js?v=24217-dispositivos','./js/vendas.js?v=24216-desconto-item');
 ARQUIVOS.push('./js/device-management.js?v=242181-atualizacoes-descontos','./js/device-management-admin.js?v=24221-loja','./css/device-management-admin.css?v=24221-loja','./js/desktop-settings.js?v=24217-dispositivos','./js/pwa-update.js?v=24217-dispositivos');
 ARQUIVOS.push('./css/settings-system.css','./css/settings-system.css?v=242171-painel','./js/team-access.js?v=242171-painel','./js/coupons-admin.js?v=242171-painel','./js/veconi-fluxo.js?v=242171-painel');
