@@ -69,6 +69,8 @@ test('session hotfix keeps app/SW version and both Sync singleton imports aligne
     else if (appVersion === '242.26.1' && url !== buildUrl) assert.equal(pin, '24226-lote');
     // V242.28 (Loja Online: pedidos, clientes e acessos, jornada e templates) mantém os módulos de Sync da V242.27.
     else if (appVersion === '242.28' && url !== buildUrl) assert.equal(pin, '24227-perf');
+    // V242.28.1 (erro de console antes do login na Loja Online) também mantém os módulos de Sync da V242.27.
+    else if (appVersion === '242.28.1' && url !== buildUrl) assert.equal(pin, '24227-perf');
     else assert.match(pin || '', new RegExp(`^${releaseTag}(?:-[\\w-]+)?$`), `${url} must use the current release tag`);
     assert.ok(precache.includes(url), `${url} must be precached under the exact versioned URL`);
   }

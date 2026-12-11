@@ -7,7 +7,9 @@
   'use strict';
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-  const business = () => window.BusinessContext?.getCurrentBusinessId?.() || window.FirebaseSession?.businessId || window.FirebaseSession?.profile?.businessId || window.DB?.getBusinessId?.() || '';
+  // Sem login não há empresa ativa: getCurrentBusinessId lança erro, então tratamos como vazio.
+  const currentBusiness = () => { try { return window.BusinessContext?.getCurrentBusinessId?.() || ''; } catch { return ''; } };
+  const business = () => currentBusiness() || window.FirebaseSession?.businessId || window.FirebaseSession?.profile?.businessId || window.DB?.getBusinessId?.() || '';
   const user = () => window.FirebaseSession?.user?.uid || 'local';
   const isV2 = o => window.OnlineOrderModel?.isV2?.(o) === true;
   const TERMINAL = ['entregue', 'cancelado', 'expirado'];

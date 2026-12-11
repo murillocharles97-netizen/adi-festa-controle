@@ -4,7 +4,9 @@
 (function () {
   'use strict';
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const business = () => window.BusinessContext?.getCurrentBusinessId?.() || window.FirebaseSession?.businessId || window.FirebaseSession?.profile?.businessId || '';
+  // Sem login não há empresa ativa: getCurrentBusinessId lança erro, então tratamos como vazio.
+  const currentBusiness = () => { try { return window.BusinessContext?.getCurrentBusinessId?.() || ''; } catch { return ''; } };
+  const business = () => currentBusiness() || window.FirebaseSession?.businessId || window.FirebaseSession?.profile?.businessId || '';
   const pilot = { businessId: '', at: 0, value: null, loading: null };
   const when = iso => { const d = new Date(iso); return Number.isNaN(+d) ? '' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', ' às'); };
   const day = iso => { const d = new Date(iso); return Number.isNaN(+d) ? '' : d.toLocaleDateString('pt-BR'); };
