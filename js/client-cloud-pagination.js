@@ -66,12 +66,14 @@
     const empty = `<div class="empty-state"><i data-lucide="users"></i><strong>Nenhum cliente encontrado</strong><span>Tente ajustar a busca ou os filtros.</span></div>`;
     controller.shown = controller.items.slice();
     // Mobile: keyed update, so unchanged cards are kept (no flicker, no replayed animation).
-    if (!(context.mobile && window.ClientesMobile?.patchCards?.(list, controller.items, empty)))
+    const patched = context.mobile && window.ClientesMobile?.patchCards?.(list, controller.items, empty);
+    if (!patched) {
       list.innerHTML = controller.items.length
         ? (context.mobile && window.ClientesMobile?.renderCards?.(controller.items) || controller.items.map((client, index) => renderer(client, index)).join(""))
         : empty;
+      if (context.mobile) list.querySelectorAll(".mobile-swipe-shell").forEach((card) => window.ClientesMobile?.bindCard?.(card));
+    }
     context.page.querySelectorAll("#load-more-clients,#mobile-load-sentinel,[data-client-cloud-more]").forEach((item) => item.remove());
-    if (context.mobile) list.querySelectorAll(".mobile-swipe-shell").forEach((card) => window.ClientesMobile?.bindCard?.(card));
     if (controller.hasMore) {
       const more = document.createElement(context.mobile ? "div" : "button");
       more.dataset.clientCloudMore = "";
@@ -88,7 +90,8 @@
         observer.observe(more);
       } else more.onclick = () => load(context, false);
     }
-    window.lucide?.createIcons();
+    // patchCards already binds and paints new nodes; Lucide would replace existing SVGs.
+    if (!patched) window.lucide?.createIcons();
   }
   function renderError(context, error) {
     if (!document.contains(context.page)) return;
