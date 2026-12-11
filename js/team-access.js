@@ -88,7 +88,8 @@
   }
   const canRoute = (route) => {
     // Exclusive to the VECONI platform master (not every subscriber owner); the server repeats the check.
-    if (route === "dispositivos" || route === "performance") return window.DeviceManagement?.canAdmin?.() === true;
+    if (route === "performance") route = "dispositivos";
+    if (route === "dispositivos") return window.DeviceManagement?.canAdmin?.() === true;
     if (route === "consignados") return current().role === "owner" && has("settings.manage");
     if (['relatorios','crm','campanhas'].includes(route) && !has('performance.history')) return false;
     if (route === 'historico') return has('sales.create') || (has('sales.viewAll') && has('performance.history'));
