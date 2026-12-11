@@ -139,11 +139,12 @@ async function main(){
     if((profile.mobile||process.env.PERF_INCLUDE_OFFLINE) && !process.env.PERF_SKIP_OFFLINE){
      offline=true;
      await cdp.send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
-     await track('offline-dashboard-route',()=>page.evaluate(async()=>{
-      Router.ir('produtos');await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-      Router.ir('inicio');await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-      if(!document.querySelector('#app[data-route="inicio"]')?.children.length)throw Error('Dashboard nao reabriu');
-     }));
+     await track('offline-dashboard-route',async()=>{
+      await page.evaluate(()=>Router.ir('produtos'));
+      await page.waitForSelector('#app[data-route="produtos"] > *', {timeout:12000});
+      await page.evaluate(()=>Router.ir('inicio'));
+      await shell();
+     });
      offline=false;
      const resumedNetwork={offline:false,latency:profile.mobile?80:0,downloadThroughput:profile.mobile?200000:-1,uploadThroughput:profile.mobile?93750:-1};
      await cdp.send('Network.emulateNetworkConditions',resumedNetwork);
