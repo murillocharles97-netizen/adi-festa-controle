@@ -507,6 +507,7 @@
       planos,
       cupons,
       dispositivos,
+      performance: () => window.VeconiPerformance?.render?.() || vazio("Diagnóstico indisponível"),
     },
     titles = {
       inicio: "Início",
@@ -529,6 +530,7 @@
       planos: "Planos e assinatura",
       cupons: "Cupons de desconto",
       dispositivos: "Dispositivos e versões",
+      performance: "VECONI Performance",
     };
   function formularioCliente(id) {
     return window.ClientesPage?.clientForm(id);
@@ -1289,7 +1291,7 @@
                   ? "Análises detalhadas do seu negócio."
                   : route === "configuracoes"
                     ? "Ajustes essenciais do seu negócio"
-                    : route === "dispositivos"
+                    : ["dispositivos", "performance"].includes(route)
                     ? "Área do desenvolvedor"
                     : route === "planos"
                       ? "Escolha o plano ideal para o seu negócio."
@@ -1366,6 +1368,7 @@
     if (route === "planos") window.PlansUI.bind($("#app"));
     if (route === "cupons") window.CouponsAdmin?.bind?.();
     if (route === "dispositivos") window.DeviceManagementAdmin?.bind?.();
+    if (route === "performance") window.VeconiPerformance?.bind?.();
     if (route === "configuracoes") window.DeviceManagement?.bindSettings?.();
     window.PlansUI?.syncNavigation?.();
     window.TeamAccess?.syncNavigation?.();
@@ -1640,6 +1643,7 @@
     if (root.dataset.route === route || window.TeamAccess?.canRoute?.(route) === false)
       return mountRoute(route);
     const timing = window.AppBootDiagnostics?.beginNavigation?.(route);
+    const measured = window.VeconiPerformance?.navigation?.(route);
     const spaceScope = window.SpaceContext?.viewScope?.();
     leavePage(root, route);
     advancePageInstance(root);
@@ -1668,9 +1672,10 @@
         }
         // A change of Espaço can occur while the shell is visible. The mount reads the current view.
         timing?.shell();
+        measured?.shell();
         if (route === "vender" && spaceScope !== window.SpaceContext?.viewScope?.())
           remountSpaceRoute(route);
-        else if (mountRoute(route)) timing?.useful();
+        else if (mountRoute(route)) { timing?.useful(); measured?.useful(); }
       }, 0);
     };
     task.frame = requestAnimationFrame(() => {

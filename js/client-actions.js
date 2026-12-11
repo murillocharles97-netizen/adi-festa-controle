@@ -133,6 +133,7 @@
   }
 
   function openSheet(clientId) {
+    const end = window.VeconiPerformance?.begin("customer.actions");
     const client = Clientes.scopedScreen?.() ? Clientes.viewClient(clientId) : Clientes.obter(clientId);
     if (!client) return Utils.toast("Cliente não encontrado.", true);
     const root = document.querySelector("#modal");
@@ -142,7 +143,11 @@
       button.onclick = () => run(button.dataset.clientAction, button.dataset.clientActionId);
     });
     window.lucide?.createIcons();
-    requestAnimationFrame(() => root.querySelector(".client-action-sheet")?.classList.add("open"));
+    requestAnimationFrame(() => {
+      const surface = root.querySelector(".client-action-sheet");
+      surface?.classList.add("open");
+      if (surface) end?.();
+    });
   }
 
   document.addEventListener("click", (event) => {

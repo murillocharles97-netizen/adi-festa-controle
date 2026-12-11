@@ -12,6 +12,11 @@ function remember(entry){
 export function setUsageScreen(screen){state.screen=String(screen||'unknown')}
 export function recordFirestoreOperation(type,{collection='unknown',documents=0,durationMs=0,source='server',error=null}={}){
   const target=bucket(),count=Math.max(0,Number(documents)||0),latency=Math.max(0,Number(durationMs)||0);
+  const monitor=window.VeconiPerformance;
+  if(monitor?.active()){
+    monitor.record(type==='write'?'firestore.write':type==='listen'?'firestore.listen':'firestore.read',latency,state.screen);
+    monitor.record('firestore.documents',count,state.screen);
+  }
   state.queries++;target.queries++;target.operations++;state.totalLatencyMs+=latency;target.latencyMs+=latency;
   if(type==='read'||type==='listen'){state.reads+=count;target.reads+=count}
   if(type==='write'){state.writes+=Math.max(1,count);target.writes+=Math.max(1,count)}
@@ -20,10 +25,10 @@ export function recordFirestoreOperation(type,{collection='unknown',documents=0,
   if(enabled())console.debug('[Firebase usage]',state.operations.at(-1));
 }
 export function listenerOpened(collection){
-  state.activeListeners++;state.peakListeners=Math.max(state.peakListeners,state.activeListeners);remember({type:'listener_open',collection,documents:0,durationMs:0,source:'realtime'});
+  state.activeListeners++;window.VeconiPerformance?.record('firestore.listeners',state.activeListeners,state.screen);state.peakListeners=Math.max(state.peakListeners,state.activeListeners);remember({type:'listener_open',collection,documents:0,durationMs:0,source:'realtime'});
 }
 export function listenerClosed(collection){
-  state.activeListeners=Math.max(0,state.activeListeners-1);remember({type:'listener_close',collection,documents:0,durationMs:0,source:'realtime'});
+  state.activeListeners=Math.max(0,state.activeListeners-1);window.VeconiPerformance?.record('firestore.listeners',state.activeListeners,state.screen);remember({type:'listener_close',collection,documents:0,durationMs:0,source:'realtime'});
 }
 export function usageSnapshot(){
   return structuredClone({...state,averageLatencyMs:state.queries?Math.round(state.totalLatencyMs/state.queries):0,enabled:enabled()});

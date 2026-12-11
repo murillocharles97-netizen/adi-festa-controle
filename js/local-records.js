@@ -22,12 +22,13 @@
   }
   async function transaction(mode, action) {
     const database = await open();
+    const end = window.VeconiPerformance?.begin(mode === 'readwrite' ? 'idb.write' : 'idb.read');
     return new Promise((resolve, reject) => {
       let result, failure;
       const tx = database.transaction('records', mode, { durability: mode === 'readwrite' ? 'strict' : 'default' }), store = tx.objectStore('records');
       const fail = error => { failure = error; tx.abort(); };
-      tx.oncomplete = () => resolve(result);
-      tx.onabort = tx.onerror = () => reject(failure || tx.error || Error('Não foi possível salvar o progresso.'));
+      tx.oncomplete = () => { end?.(); resolve(result); };
+      tx.onabort = tx.onerror = () => { end?.(); reject(failure || tx.error || Error('Não foi possível salvar o progresso.')); };
       try { action(store, value => { result = value; }, fail); } catch (error) { fail(error); }
     });
   }

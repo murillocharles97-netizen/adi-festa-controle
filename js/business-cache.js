@@ -480,6 +480,11 @@
       try{if(current.running)await current.running;}finally{await current.unlock?.();if(session===current)session=null;}
     },
     ready: () => Boolean(session && !session.suspended && !session.obsolete && !session.error && !session.retired), pending: () => Boolean(session?.dirty || session?.running)};
-  DB.flush = () => flush();
+  DB.flush = () => {
+    const end = window.VeconiPerformance?.begin('cache.flush');
+    const result = flush();
+    if (end) result.then(end, end);
+    return result;
+  };
   window.addEventListener('beforeunload', event => { if (DB.businessCache.pending()) {event.preventDefault(); event.returnValue = '';} });
 })();

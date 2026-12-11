@@ -31,7 +31,15 @@
     return counters[name];
   }
 
+  const performancePhases = new Map([
+    ["route rendered", "view.render"],
+    ["dashboard data aggregated", "dashboard.aggregate"],
+    ["cloud hydration completed", "sync.hydrate"],
+  ]);
   function phase(name, detail = {}) {
+    const monitor = window.VeconiPerformance;
+    if (monitor?.active() && performancePhases.has(name))
+      monitor.record(performancePhases.get(name), detail.durationMs, detail.route);
     const entry = {
       type: "phase",
       name,

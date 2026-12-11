@@ -15,7 +15,13 @@ export const auth=getAuth(app);
 // proprietário sejam reaproveitados pelo próximo login no mesmo navegador.
 export const db=initializeFirestore(app,{localCache:memoryLocalCache()});
 export const functions=getFunctions(app,'southamerica-east1');
-window.FirebaseCallable=(name,data)=>httpsCallable(functions,name)(window.WorkspaceCallables.payload(name,data,window.WorkspaceRuntime));
+function measuredCallable(name,data){
+  const end=window.VeconiPerformance?.begin('server.call');
+  const result=httpsCallable(functions,name)(window.WorkspaceCallables.payload(name,data,window.WorkspaceRuntime));
+  if(end)result.then(end,end);
+  return result;
+}
+window.FirebaseCallable=(name,data)=>measuredCallable(name,data);
 window.FirebaseBusinessReader=async businessId=>{const snapshot=await getDoc(doc(db,'businesses',businessId));return snapshot.exists()?{id:snapshot.id,...snapshot.data()}:null};
 window.FirebaseDocumentListener=(segments,onValue,onError)=>onSnapshot(doc(db,...segments),{includeMetadataChanges:true},snapshot=>onValue(snapshot.exists()?{id:snapshot.id,...snapshot.data()}:null,{fromCache:snapshot.metadata.fromCache,hasPendingWrites:snapshot.metadata.hasPendingWrites}),onError);
 export const authPersistenceReady=setPersistence(auth,browserLocalPersistence)

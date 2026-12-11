@@ -330,6 +330,7 @@
   function renderSearch(query, options) {
     const page = activePage(), root = page?.querySelector('#mobile-client-list');
     if (!root) return;
+    const end = window.VeconiPerformance?.begin('clients.search');
     setSearchTerm(query);
     observer?.disconnect();
     page.querySelector('#mobile-load-sentinel')?.remove();
@@ -357,6 +358,7 @@
     base.afterPatch?.(page);
     changes.takeRecords();
     if (options.cloud !== false) window.ClientCloudPagination?.refresh?.();
+    end?.();
   }
   // Cards from the cloud pager go through the same keyed update as local ones.
   function patchCards(root, clients, emptyMarkup) {

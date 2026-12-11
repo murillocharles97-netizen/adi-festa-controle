@@ -377,6 +377,7 @@ window.Fiados = (() => {
         assertCanReceive();window.TeamAccess?.assertSession?.(session);
         const key=JSON.stringify([Number(value),String(note||''),options.paymentMode,options.paymentMethod,options.spaceId,options.saleId,options.allowAdvance]);
         if(payment&&key!==inputKey)throw Object.assign(Error('Este recebimento já foi preparado com os dados anteriores. Confira a sincronização antes de registrar outro valor.'),{code:'payment-already-prepared'});
+        let localDurability;
         if(!payment){
           const scheduled=window.InstallmentCredit?.has(clientId);
           // V242.20: the space account check below does not depend on the route; it is read together with it.
@@ -416,10 +417,12 @@ window.Fiados = (() => {
           }else if(scheduled)options={...options,fiadoAccount:await window.InstallmentCredit.refresh(clientId)};
           window.TeamAccess?.assertSession?.(session);
           if(receiptRoute)assertRouteScope(originalScope||spaceScope,session);
+          localDurability=window.VeconiPerformance?.begin("payment.local");
           payment=receber(clientId,value,note,{...options,operationId,receiptRoute});inputKey=key;
         }
         else window.SyncFirebase?.assertPaymentTracked?.(payment);
         try{await DB.flush?.();}catch{throw Object.assign(Error('O recebimento já foi preparado, mas a gravação ainda não foi confirmada. Mantenha esta janela e tente confirmar novamente; não registre outro pagamento.'),{code:'payment-confirmation-pending'});}
+        localDurability?.();
         window.TeamAccess?.assertSession?.(session);
         const current=(DB.carregar().pagamentos||[]).find(p=>String(p.operationId||p.id)===operationId)||payment;
         if(['conflict','error','cancelled'].includes(current.status))throw Object.assign(Error('O recebimento foi preservado, mas ainda exige conferência na Sincronização. Não registre um segundo pagamento.'),{code:'payment-review-required'});

@@ -315,6 +315,7 @@ window.Checkout = (() => {
   function filter(event, { keepLimit = false } = {}) {
     const grid = catalogGrid();
     if (!grid || !catalog) return;
+    const end = window.VeconiPerformance?.begin("products.search");
     const q = norm(control("product-search")?.value),
       category = control("pos-category")?.value || "",
       brand = control("desktop-sale-brand")?.value || "",
@@ -368,6 +369,7 @@ window.Checkout = (() => {
     if (!sameCards) renderCatalog(grid, true, emptyRecent);
     if (!sameCards && focusedFavorite) grid.querySelector(`[data-fav="${CSS.escape(focusedFavorite)}"]`)?.focus({ preventScroll: true });
     dispatchEvent(new CustomEvent("sale-products-filtered", { detail: { query: q, visible: matches.length } }));
+    end?.();
   }
 
   function bindCatalogSearch(search) {
@@ -1313,6 +1315,7 @@ window.Checkout = (() => {
   function drawCart() {
     const host = document.querySelector("#cart");
     if (!host) return;
+    const end = window.VeconiPerformance?.begin("cart.render");
     if (!cart.length && !activeAttempt?.locked && !hasSavedSaleAttempt()) {
       // Remove the discounted draft using its own key before resetting the pricing mode.
       if (discountPricing) saveDraft();
@@ -1361,6 +1364,7 @@ window.Checkout = (() => {
     });
     renderCartTotals(totals(displayItems,quote),quote,clientId);
     window.lucide?.createIcons();
+    end?.();
   }
   function updateServiceCosts(quote) {
     cart.forEach((item,index)=>{
@@ -2026,10 +2030,15 @@ window.Checkout = (() => {
                 throw Error('A venda mudou durante a conferência. Revise o carrinho.');
             }
             traceSale("[SALE] local write started", { operationId: attempt.operationId });
+            const localDurability = window.VeconiPerformance?.begin("sale.local");
             sale = Repositories.saleRepository().create(saleDraft);
             await DB.flush?.();
-            if (status === "fiado" && navigator.onLine !== false)
+            localDurability?.();
+            if (status === "fiado" && navigator.onLine !== false) {
+              const confirmation = window.VeconiPerformance?.begin("sale.remote");
               sale = await window.SyncFirebase.confirmCreditSale(sale);
+              confirmation?.();
+            }
             if (status === "fiado" && sale.status !== "fiado")
               sale = { ...sale, status: "fiado", formaPagamento: "fiado" };
             }
@@ -2134,6 +2143,12 @@ window.Checkout = (() => {
   }
 
   function openCartSurface() {
+    const end = window.VeconiPerformance?.begin("cart.open");
+    try { return showCartSurface(); }
+    finally { end?.(); }
+  }
+
+  function showCartSurface() {
     if(!window.PriorSales?.active?.())void window.TerminalPayments?.refreshAvailability?.(selectedSalesSpaceId());
     traceSale("[CART] checkout opened", { items: cartCount(), spaceId: selectedSalesSpaceId() });
     if (window.DesktopSales?.isDesktop?.())

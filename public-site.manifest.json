@@ -269,6 +269,7 @@
     "js/router.js",
     "js/runtime-access.js",
     "js/runtime-diagnostics.js",
+    "js/performance-monitor.js",
     "js/sale-cancellation.js",
     "js/sale-exchanges.js",
     "js/sale-monetary-analysis-client.js",

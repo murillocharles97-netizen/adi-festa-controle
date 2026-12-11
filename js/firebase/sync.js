@@ -266,6 +266,9 @@ function traceSync(stage, detail = {}) {
 }
 async function syncStep(stage, operation, detail = {}) {
   const readScopeToken=captureCloudReadScope();
+  const metric = stage === "downloading_changes" ? "sync.pull" :
+    stage === "persisting_cloud_snapshot" ? "sync.apply" : null;
+  const end = metric && window.VeconiPerformance?.begin(metric);
   traceSync(stage, detail);
   try {
     const result = await operation();
@@ -281,7 +284,7 @@ async function syncStep(stage, operation, detail = {}) {
       ...(error.storageDetail ? {storage: error.storageDetail} : {}),
     };
     throw error;
-  }
+  } finally { if (end) end(); }
 }
 function writeSyncTime(key, value) {
   try { localStorage.setItem(key, value); }
@@ -2404,6 +2407,7 @@ const diagnostic = () => {
   };
 };
 const emit = (patch) => {
+  const end = window.VeconiPerformance?.begin("sync.emit");
   Object.assign(state, patch);
   const counts = queueCounts(),
     snapshot = {
@@ -2423,6 +2427,7 @@ const emit = (patch) => {
     (state.dataAudit ? 0 : "Não verificado");
   subscribers.forEach((callback) => callback(snapshot));
   dispatchEvent(new CustomEvent("firebase-sync-status", { detail: snapshot }));
+  end?.();
 };
 function retireResolvedQueueFailure() {
   const failure=state.syncFailure;
@@ -4607,6 +4612,9 @@ async function processSyncQueue(options = {}) {
         message: `Sincronizando ${index + 1} de ${queue.length}…`,
         progress: Math.round(((index + 1) / Math.max(1, queue.length)) * 100),
       });
+      const paymentConfirmation = window.VeconiPerformance?.active() &&
+        live[position].payload?.writes?.some(write => write.entityType === "payments" && write.operation === "create")
+        ? window.VeconiPerformance.begin("payment.remote") : null;
       try {
         const outcome = await commitQueueItem(live[position],{checkingPreviousAttempt});
         assertSession();
@@ -4620,8 +4628,10 @@ async function processSyncQueue(options = {}) {
         }
         markLocalSaleConfirmed(live[position]);
         if (!["financial_conflict", "financial_payment_adjustment_required",
-          "financial_payment_applied_adjusted"].includes(outcome?.status))
+          "financial_payment_applied_adjusted"].includes(outcome?.status)) {
           markLocalPaymentConfirmed(live[position]);
+          paymentConfirmation?.();
+        }
         const after = readQueue().filter(
           (item) => item.queueId !== queued.queueId,
         );

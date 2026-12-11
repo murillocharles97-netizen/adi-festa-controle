@@ -1160,6 +1160,7 @@
     saveState();
   }
   function search(query) {
+    const end = window.VeconiPerformance?.begin("products.search");
     state.query = query;
     state.limit = 50;
     dataCache = null;
@@ -1172,6 +1173,7 @@
     root.innerHTML = shown.map(card).join("") + empty(list);
     $$("[data-product-shell]", root).forEach(bindSwipe);
     window.lucide?.createIcons();
+    end?.();
   }
   window.ProdutosMobile = {
     isMobile: () => mq.matches,
