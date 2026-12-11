@@ -283,6 +283,38 @@ test('pedidos de nova senha: quem cuida de parte dos Espaços só vê os pedidos
   assert.equal(await list(seller), 1);
 });
 
+test('clientes e acessos: situação de todos numa leitura, sem telefone nem senha, e só dos clientes de quem cuida do Espaço', async () => {
+  const f = await company({ granted: { storefront: true, consumerAccess: true } });
+  const activated = await f.store.save(f.req({ ...f.params, action: 'activate' }));
+  const pub = await f.store.save(f.req({ ...f.params, action: 'publish', published: true, revision: activated.store.revision }));
+  const other = 'qa-cliente-outro', outside = 'qa-cliente-fora', seller = 'qa-vendedora-' + f.bid.slice(-8);
+  await Promise.all([
+    f.root.collection('clients').doc(other).set({ id: other, businessId: f.bid, workspaceGeneration: 0, active: true, nome: 'Bia Exemplo', normalizedPhone: '5511987651111', customerSpaceIds: [f.spaceId] }),
+    f.root.collection('clients').doc(outside).set({ id: outside, businessId: f.bid, workspaceGeneration: 0, active: true, nome: 'Caio Fictício', normalizedPhone: '5511987652222', customerSpaceIds: ['qa-espaco-outro'] }),
+    db.doc('users/' + seller).set({ businessId: f.bid, active: true, role: 'seller' }),
+    f.root.collection('members').doc(seller).set({ status: 'active', role: 'seller', spaceAccess: 'selected', allowedSpaceIds: [f.spaceId], permissions: { 'customers.edit': true } })]);
+  const { shop } = shopper(f, pub.store.publicToken);
+  // Marina: ativa. Bia: convite pendente. Caio (outro Espaço): convite pendente.
+  const link = await f.access.manage(f.req({ action: 'issueLink', clientId: f.clientId }));
+  await shop('activate', { token: link.path.split('#ativar=')[1], password: 'marina-2026' });
+  await f.access.manage(f.req({ action: 'issueLink', clientId: other }));
+  await f.access.manage(f.req({ action: 'issueLink', clientId: outside }));
+  await shop('requestReset', { phone: '11987650000' });
+  const view = uid => f.access.manage(f.req({ action: 'overview' }, uid)).then(r => Object.fromEntries(r.clients.map(c => [c.clientId, c])));
+  const all = await view(f.owner);
+  assert.deepEqual(Object.keys(all).sort(), [outside, other, f.clientId].sort());
+  assert.equal(all[f.clientId].access, 'active'); assert.equal(all[f.clientId].openLink, null); assert.ok(all[f.clientId].resetRequestedAt);
+  assert.equal(all[other].access, 'none'); assert.equal(all[other].openLink.purpose, 'activate');
+  assert.doesNotMatch(JSON.stringify(all), /phone|hash|salt|token|987650000/i, 'nada de telefone, senha ou token');
+  const mine = await view(seller);
+  assert.deepEqual(Object.keys(mine).sort(), [other, f.clientId].sort(), 'cliente de outro Espaço fica de fora');
+  await f.root.collection('members').doc(seller).update({ permissions: {} });
+  await assert.rejects(view(seller), { code: 'permission-denied' });
+  // Bloquear muda a situação; um link usado não aparece mais como aberto.
+  await f.access.manage(f.req({ action: 'revoke', clientId: f.clientId }));
+  assert.equal((await view(f.owner))[f.clientId].access, 'blocked');
+});
+
 test('empresa sem liberação: loja e painel continuam como estão', async () => {
   const f = await company();
   assert.equal((await f.store.save(f.req({ spaceId: f.spaceId, action: 'layout_support' }))).storefrontLayoutVersion, 1);

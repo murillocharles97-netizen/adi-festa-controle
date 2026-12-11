@@ -12,6 +12,8 @@ function ordersFixture(){
 }
 test('summary and cards only include authorized V2 orders in current business/space',()=>{
   const {c,data,api}=ordersFixture(),before=JSON.stringify(data),html=c.OnlineOrdersUI.render();
+  // A tela abre em "A atender" (novos e em andamento); "Todos" mostra o resto.
+  assert.deepEqual(Array.from(api.list(),o=>o.id),['NEW','PREP']);api.setFilter('all');
   assert.equal(api.list().length,6);assert.doesNotMatch(html,/VC-OTHER-SPACE|VC-OTHER-BUSINESS|VC-FORBIDDEN|VC-LEGACY/);
   assert.match(html,/data-orders-filter="recebido"[^]*?<b>1<\/b>/);assert.match(html,/data-orders-filter="ongoing"[^]*?<b>1<\/b>/);assert.match(html,/data-orders-filter="today"[^]*?<b>1<\/b>/);
   assert.equal(JSON.stringify(data),before);api.setSpace('b');assert.equal(api.list().length,1);assert.equal(api.list()[0].id,'OTHER-SPACE');
@@ -28,9 +30,10 @@ test('summary filters reuse canonical statuses; search remains case-insensitive 
 });
 test('cards escape content, show quantities/status/total, and keep operations inside canonical details',()=>{
   const {api}=ordersFixture(),html=api.card({id:'safe',publicOrderNumber:'<img>',customerName:'<script>',customerPhone:'0000',items:[{quantity:2},{quantity:3}],total:25,orderStatus:'recebido',createdAt:current,spaceId:'a'});
-  assert.match(html,/&lt;script&gt;/);assert.match(html,/5 itens/);assert.match(html,/Atender pedido/);assert.match(html,/data-order="safe"/);assert.match(html,/data-status="recebido"/);
+  assert.match(html,/&lt;script&gt;/);assert.match(html,/5 itens/);assert.match(html,/Confirmar pedido/);assert.match(html,/data-card-action="status"[^>]*data-next="confirmado"/);assert.match(html,/data-order="safe"/);assert.match(html,/data-status="recebido"/);
+  // A venda só é registrada na janela de detalhes (Concluir e registrar venda); o card só avança etapas simples.
   assert.doesNotMatch(html,/data-order-status|data-finalize-order|<script>/);
-  assert.match(api.card({id:'done',items:[],orderStatus:'entregue',createdAt:current}),/Ver detalhes/);
+  const done=api.card({id:'done',items:[],orderStatus:'entregue',createdAt:current});assert.match(done,/Detalhes/);assert.doesNotMatch(done,/data-card-action/);
   assert.match(api.card({id:'pending',items:[],orderStatus:'separando',finalizationStatus:'pending',createdAt:current}),/Retomar conclusão/);
 });
 // Loja Online V3: o painel é testado com DOM real em tests/loja-online-v3.test.js.
@@ -54,5 +57,5 @@ test('loja em rascunho fica em preparação; sem link público nem ativação au
 });
 test('CSS confines horizontal scrolling to tabs and retains mobile touch targets/reduced motion',()=>{
   const styles=fs.readFileSync('css/online-store.css','utf8'),orders=fs.readFileSync('css/online-orders.css','utf8');
-  assert.match(styles,/\.lo-tabs \{[^}]*overflow-x: auto/);assert.match(styles,/min-height: 44px/);assert.match(styles,/prefers-reduced-motion: reduce/);assert.match(orders,/prefers-reduced-motion:reduce/);assert.match(orders,/\.online-v2-grid\{grid-template-columns:minmax\(0,1fr\)/);
+  assert.match(styles,/\.lo-tabs \{[^}]*overflow-x: auto/);assert.match(styles,/min-height: 44px/);assert.match(styles,/prefers-reduced-motion: reduce/);assert.match(orders,/prefers-reduced-motion:reduce/);assert.match(orders,/\.vo-list\{grid-template-columns:minmax\(0,1fr\)/);assert.match(orders,/\.vo-chips\{[^}]*overflow-x:auto/);
 });

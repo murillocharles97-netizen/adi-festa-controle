@@ -35,7 +35,7 @@ const v2=()=>Number(catalog?.schemaVersion)>=6;
 const vitrine=()=>!!pilot&&catalog?.storefrontPilot?.visual===2;
 function ensurePilot(){
   if(pilot||catalog?.storefrontPilot?.visual!==2||!window.StoreBanners)return Promise.resolve(pilot);
-  pilotLoading||=import('./loja/storefront-pilot.js?v=24225-enq').then(m=>(pilot=m.createPilot({catalog:()=>catalog,visitToken,preview,callable,esc,money,I,root,
+  pilotLoading||=import('./loja/storefront-pilot.js?v=24228-loja').then(m=>(pilot=m.createPilot({catalog:()=>catalog,visitToken,preview,callable,esc,money,I,root,
     render:()=>render(),go:v=>go(v),toast:t=>toast(t),openSheet:(id,el)=>openSheet(id,el),topbar:(t,b)=>topbar(t,b),initials:n=>initials(n),
     setCategory:k=>{catalogLimit=catalogBatch;category=k;if(view!=='catalog')go('catalog');else paintMain();},
     category:()=>category,query:()=>query,clearSearch:()=>{query='';catalogLimit=catalogBatch;},sections:()=>sections(),count:()=>count(),cartLines:()=>cartLines(),
@@ -291,9 +291,13 @@ function whatsAppActions(href,confirmed=false){
     <p class="sf-muted sf-center">O pedido só é confirmado quando a loja responder.</p>`;
 }
 function pendingOrderView(){
+  const p=pendingOrderAttempt?.payload||{},n=(p.items||[]).reduce((s,i)=>s+Number(i.quantity||0),0);
   return `${topbar('Pedido em confirmação','catalog')}<main class="sf-page"><form class="sf-panel" id="sf-checkout" novalidate>
     <h2>Verifique o envio pendente</h2><p role="status">Existe um envio em confirmação. Vamos consultar a mesma tentativa para evitar outro pedido.</p>
+    ${p.customerName?`<dl class="sf-facts"><div><dt>Nome</dt><dd>${esc(p.customerName)}</dd></div><div><dt>Itens</dt><dd>${n} ${n===1?'item':'itens'} · ${money(p.total||0)}</dd></div></dl>`:''}
     <button type="submit" class="sf-btn sf-btn-accent sf-btn-wide" ${submittingOrder?'disabled':''}>${submittingOrder?'Verificando pedido…':'Verificar envio pendente'}</button>
+    <button type="button" class="sf-btn sf-btn-ghost sf-btn-wide" data-pending-edit ${submittingOrder?'disabled':''}>Corrigir dados do pedido</button>
+    <p class="sf-muted">Para corrigir, primeiro conferimos com a loja se este envio chegou. Assim nenhum pedido sai duplicado.</p>
   </form></main>`;
 }
 function checkoutView(){
@@ -320,7 +324,23 @@ function sentView(){
   return `${topbar('Pedido no WhatsApp','checkout')}<main class="sf-page"><section class="sf-panel sf-sent"><span class="sf-sent-icon">${I.wa}</span><h2>Agora é só enviar no WhatsApp</h2><p>Se a conversa com <b>${esc(catalog.publicName)}</b> abriu, confira o pedido e toque em enviar. Se precisar, use o botão abaixo para tentar de novo.</p><p class="sf-muted">A loja confirma disponibilidade, entrega e pagamento pela conversa. Seu pedido ainda não foi confirmado.</p>
     <div class="sf-actions"><a class="sf-btn sf-btn-wa sf-btn-wide" href="${esc(sentUrl)}" target="_blank" rel="noopener">${I.wa}<span>Abrir o WhatsApp de novo</span></a><button type="button" class="sf-btn sf-btn-ghost sf-btn-wide" data-clear-cart>Já enviei, limpar o carrinho</button><button type="button" class="sf-link" data-go="catalog">Voltar à loja</button></div></section></main>`;
 }
-const orderLabel=s=>window.OnlineOrderModel?.labels?.[s]||({recebido:'Recebido',confirmado:'Confirmado',preparando:'Preparando',separando:'Pronto',deslocamento:'Enviado',entregue:'Concluído',cancelado:'Cancelado',expirado:'Expirado'}[s]||s);
+const orderModeOf=o=>o?.serviceModeType==='delivery'?'delivery':'pickup';
+const orderLabel=(s,o)=>s==='recebido'?'Recebido':window.OnlineOrderModel?.stageLabel?.(s,orderModeOf(o))||window.OnlineOrderModel?.labels?.[s]||({confirmado:'Confirmado',preparando:'Em preparação',separando:'Pronto',deslocamento:'Saiu para entrega',entregue:'Concluído',cancelado:'Cancelado',expirado:'Expirado'}[s]||s);
+// Andamento do pedido para quem comprou: recebido, confirmado, em preparação, pronto, (saiu para entrega), concluído.
+function trackHtml(o,compact=false){
+  const mode=orderModeOf(o),steps=window.OnlineOrderModel?.stages?.(mode)||(mode==='delivery'?['recebido','confirmado','preparando','separando','deslocamento','entregue']:['recebido','confirmado','preparando','separando','entregue']);
+  if(['cancelado','expirado'].includes(o.orderStatus))return '';
+  const at=Math.max(0,steps.indexOf(o.orderStatus));
+  return `<ol class="sf-track${compact?' is-compact':''}" aria-label="Andamento do pedido">${steps.map((st,i)=>`<li class="${i<at?'is-done':i===at?'is-now':''}"${i===at?' aria-current="step"':''}><i aria-hidden="true"></i><span>${esc(orderLabel(st,o))}</span></li>`).join('')}</ol>`;
+}
+const STATUS_COPY={recebido:['Pedido recebido pela loja','A loja vai conferir e confirmar seu pedido. Você acompanha cada etapa por aqui.'],confirmado:['Pedido confirmado','A loja confirmou seu pedido.'],preparando:['Seu pedido está em preparação','A loja está preparando seus itens.'],
+  separando:['Seu pedido está pronto',''],deslocamento:['Seu pedido saiu para entrega','Ele está a caminho do endereço informado.'],entregue:['Pedido concluído','Obrigado pela compra!'],cancelado:['Pedido cancelado','A loja cancelou este pedido. Nenhum valor foi cobrado por aqui.'],expirado:['Reserva expirada','A loja não confirmou a tempo e a reserva foi liberada. Revise a disponibilidade antes de fazer um novo pedido.']};
+function orderFactsHtml(o,withTotal=true){
+  const mode=orderModeOf(o),pay=K.PAYMENT_LABELS?.[o.paymentPreference]||'';
+  const where=mode==='delivery'?`Entrega${o.customerLocation?` em ${esc(o.customerLocation)}`:''}<small>Taxa de entrega combinada com a loja.</small>`:`Retirada${catalog.pickupAddress?` em ${esc(catalog.pickupAddress)}`:''}${catalog.openingHours?`<small>${esc(catalog.openingHours)}</small>`:''}`;
+  const paid=o.paymentStatus==='pago'?'Pagamento registrado pela loja.':`${pay?`${esc(pay)}, `:''}pago ${mode==='delivery'?'na entrega':'na retirada'} ou como combinar com a loja.<small>Nada foi cobrado por aqui.</small>`;
+  return `<dl class="sf-facts"><div><dt>${mode==='delivery'?'Entrega':'Retirada'}</dt><dd>${where}</dd></div><div><dt>Pagamento</dt><dd>${paid}</dd></div>${withTotal?`<div><dt>Total</dt><dd><b>${money(o.total||0)}</b></dd></div>`:''}</dl>`;
+}
 const reservationInfo=order=>order.expiryEligibility==='review_required'?'<p class="sf-muted">A reserva aguarda revisão da loja. Nenhuma liberação foi realizada.</p>':order.orderStatus==='expirado'?'<p class="sf-muted">Reserva liberada: a loja não confirmou em 30 minutos. Revise a disponibilidade antes de fazer um novo pedido.</p>':order.orderStatus==='recebido'&&order.reservationExpiresAt?`<p class="sf-muted">Reserva aguardando confirmação da loja até ${esc(new Date(order.reservationExpiresAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}))}.</p>`:'';
 function successView(order){
   const o=order||successOrder||{};
@@ -328,12 +348,16 @@ function successView(order){
     items:o.items.map(i=>({name:i.productNameSnapshot||i.name,variant:i.variantNameSnapshot,quantity:i.quantity,unitPrice:i.unitPrice})),
     customer:{name:o.customerName,phone:o.customerPhone,address:o.customerLocation},mode:o.serviceModeType,pickupAddress:catalog.pickupAddress,
     payment:o.paymentPreference,note:o.note}).text:`Pedido #${o.publicOrderNumber||''} · ${catalog.publicName}`;
-  const href=phoneOk()?waHref(text):'';
-  return `${topbar('Pedido recebido')}<main class="sf-page"><section class="sf-panel sf-sent"><span class="sf-sent-icon sf-ok">${I.check}</span><h2>${o.orderStatus==='expirado'?'Reserva expirada':'Pedido recebido pela loja'}</h2><p>Pedido <b>#${esc(o.publicOrderNumber||'')}</b></p>${reservationInfo(o)}<p class="sf-muted">A loja confirma o atendimento. O pagamento é combinado com ela.</p><div class="sf-actions">${phoneOk()?`<details><summary>Resumo do pedido</summary><div class="sf-bubble" data-msg>${esc(text)}</div></details>${whatsAppActions(href,true)}`:''}<button type="button" class="sf-btn sf-btn-ghost sf-btn-wide" data-go="orders">Acompanhar meus pedidos</button><button type="button" class="sf-link" data-go="catalog">Voltar à loja</button></div></section></main>`;
+  const href=phoneOk()?waHref(text):'',st=o.orderStatus||'recebido',[title,lead]=STATUS_COPY[st]||STATUS_COPY.recebido,bad=['cancelado','expirado'].includes(st);
+  const ready=st==='separando'?(orderModeOf(o)==='delivery'?'A loja vai sair para a entrega em breve.':'Já pode retirar na loja.'):lead;
+  return `${topbar('Pedido recebido')}<main class="sf-page"><section class="sf-panel sf-sent sf-receipt"><span class="sf-sent-icon ${bad?'sf-warn':'sf-ok'}">${bad?I.x||'!':I.check}</span><h2>${esc(title)}</h2><p>Pedido <b>#${esc(o.publicOrderNumber||'')}</b>${o.customerName?` · ${esc(o.customerName)}`:''}</p>${ready?`<p class="sf-muted">${esc(ready)}</p>`:''}${reservationInfo(o)}
+    ${trackHtml(o)}${orderFactsHtml(o)}
+    <div class="sf-actions"><button type="button" class="sf-btn sf-btn-accent sf-btn-wide" data-go="orders">Acompanhar pedido</button><button type="button" class="sf-btn sf-btn-ghost sf-btn-wide" data-go="catalog">Voltar à loja</button>
+      ${href?`<a class="sf-link sf-wa-link" href="${esc(href)}" target="_blank" rel="noopener">${I.wa}<span>Falar com a loja no WhatsApp (opcional)</span></a>`:''}</div></section></main>`;
 }
 function ordersView(){
   const list=orders.map(o=>o.data).filter(Boolean).sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));
-  return `${topbar('Meus pedidos')}<main class="sf-page"><p class="sf-muted">Pedidos feitos neste aparelho.</p>${list.length?list.map(o=>`<article class="sf-panel sf-order"><header><b>Pedido #${esc(o.publicOrderNumber)}</b><span class="sf-pill">${esc(orderLabel(o.orderStatus))}</span></header><small class="sf-muted">${esc(new Date(o.createdAt?.toDate?.()||o.createdAt).toLocaleString('pt-BR'))}</small>${reservationInfo(o)}<ul class="sf-review">${(o.items||[]).map(i=>`<li><span>${i.quantity}x ${esc(i.name)}</span><b>${money(i.subtotal)}</b></li>`).join('')}</ul><div class="sf-sum"><span>Total</span><b>${money(o.total)}</b></div></article>`).join(''):'<div class="sf-empty"><h2>Nenhum pedido ainda</h2></div>'}</main>`;
+  return `${topbar('Meus pedidos')}<main class="sf-page"><p class="sf-muted" role="status">Pedidos feitos neste aparelho.${ordersCheckedAt?` Atualizado às ${esc(new Date(ordersCheckedAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}))}.`:''}</p>${list.length?list.map(o=>`<article class="sf-panel sf-order"><header><b>Pedido #${esc(o.publicOrderNumber)}</b><span class="sf-pill" data-state="${esc(o.orderStatus)}">${esc(orderLabel(o.orderStatus,o))}</span></header><small class="sf-muted">${esc(new Date(o.createdAt?.toDate?.()||o.createdAt).toLocaleString('pt-BR'))}</small>${reservationInfo(o)}${trackHtml(o,true)}<ul class="sf-review">${(o.items||[]).map(i=>`<li><span>${i.quantity}x ${esc(i.name)}</span><b>${money(i.subtotal)}</b></li>`).join('')}</ul><div class="sf-sum"><span>Total</span><b>${money(o.total)}</b></div>${orderFactsHtml(o,false)}</article>`).join(''):'<div class="sf-empty"><h2>Nenhum pedido ainda</h2></div>'}</main>`;
 }
 function footer(){
   if(view!=='catalog')return '';
@@ -468,6 +492,7 @@ async function copyWhatsApp(){
 root.addEventListener('click',event=>{
   const t=event.target;
   if(vitrine()&&pilot.onClick(event))return;
+  if(t.closest('[data-pending-edit]')){void editPendingOrder();return;}
   if(t.closest('[data-viva-more]')){
     const shown=root.querySelectorAll('.sf-grid .sf-card').length;
     catalogLimit+=catalogBatch;paintMain();
@@ -519,7 +544,7 @@ function previewMessage(text){
 }
 
 /* ---------- Pedido registrado (fluxo existente, com reserva de estoque) ---------- */
-async function acceptV2(payload,order){await attempts().accept(payload,order);orders=await attempts().list();cart={};pendingOrderAttempt=null;save();view='success';render(order);return true;}
+async function acceptV2(payload,order){await attempts().accept(payload,order);orders=await attempts().list();cart={};pendingOrderAttempt=null;save();view='success';render(order);scheduleOrdersRefresh();return true;}
 async function restoreV2(checkStatus=true){
   orders=await attempts().list();const payload=await attempts().pending();
   if(payload){pendingOrderAttempt={payload};cart=Object.fromEntries(payload.items.map(i=>[i.catalogItemId,i.quantity]));customer={...customer,name:payload.customerName,phone:payload.customerPhone,address:payload.customerLocation};serviceModeId=payload.serviceModeId;view='checkout';
@@ -527,11 +552,17 @@ async function restoreV2(checkStatus=true){
     try{const r=await orderStatusCall({catalogToken:visitToken,id:payload.id,orderAccessToken:payload.orderAccessToken});await acceptV2(payload,r.data.order);return true;}catch(e){if(!String(e.code||'').endsWith('not-found'))setTimeout(()=>toast('Há um envio em confirmação. Tente verificar novamente, sem criar outro pedido.'),300);}
   }return false;
 }
+let ordersCheckedAt=0,ordersTimer=0;
+function scheduleOrdersRefresh(){clearTimeout(ordersTimer);if(preview||!['orders','success'].includes(view))return;if(!orders.some(o=>!['entregue','cancelado','expirado'].includes(o.data?.orderStatus)))return;ordersTimer=setTimeout(()=>{if(['orders','success'].includes(view))void refreshV2Orders();},45000);}
+if(!preview)document.addEventListener('visibilitychange',()=>{if(!document.hidden&&['orders','success'].includes(view))void refreshV2Orders();});
 async function refreshV2Orders(){
-  if(preview||document.hidden||!navigator.onLine)return;
+  if(preview||document.hidden||!navigator.onLine)return scheduleOrdersRefresh();
   for(const entry of orders.filter(o=>!['entregue','cancelado','expirado'].includes(o.data?.orderStatus)).slice(0,5)){
     try{const r=await orderStatusCall({catalogToken:visitToken,id:entry.id,orderAccessToken:entry.accessToken});entry.data=r.data.order;await attempts().accept({orderAccessToken:entry.accessToken},entry.data);}catch{/* Mantém o último estado confirmado; nunca afirma sucesso por falha de transporte. */}
-  }if(view==='orders')render();
+  }ordersCheckedAt=Date.now();
+  if(view==='orders')render();
+  else if(view==='success'&&successOrder){const fresh=orders.find(o=>o.id===successOrder.id)?.data;if(fresh&&fresh.orderStatus!==successOrder.orderStatus){successOrder=fresh;render(fresh);}}
+  scheduleOrdersRefresh();
 }
 function orderErrorMessage(error){
   const code=String(error?.code||'').replace(/^(firestore|functions)\//,'');
@@ -557,6 +588,18 @@ async function submitOrder(){
     }else await submitOrderData();
   }finally{submittingOrder=false;if(view==='checkout')render();}
 }
+const lookupOrder=async p=>(await orderStatusCall({catalogToken:visitToken,id:p.id,orderAccessToken:p.orderAccessToken})).data.order;
+const sameAttempt=(a,b)=>['customerName','customerPhone','customerLocation','paymentPreference','serviceModeId','note','total'].every(k=>String(a[k]??'')===String(b[k]??''))&&JSON.stringify(a.items||[])===JSON.stringify(b.items||[]);
+async function editPendingOrder(){
+  const prior=pendingOrderAttempt?.payload;if(!prior||submittingOrder)return;
+  submittingOrder=true;render();
+  try{
+    const r=await attempts().reconcileFailure(prior,lookupOrder);
+    if(r.status==='accepted'){submittingOrder=false;await acceptV2(prior,r.order);toast('Este envio já tinha chegado à loja. Acompanhe o pedido por aqui.');return;}
+    if(r.status==='absent'){pendingOrderAttempt=null;view='checkout';toast('Pode corrigir os dados e enviar de novo.');}
+    else toast('Ainda não conseguimos confirmar o envio. Tente de novo em instantes; nenhum pedido novo foi criado.');
+  }finally{submittingOrder=false;render();}
+}
 async function submitOrderData(){
   const mode=currentMode(),data={nome:String(customer.name||'').trim(),telefone:K.phoneDigits(customer.phone),local:String(customer.address||'').trim(),payment:normalizePaymentPreference(payment),serviceModeId:String(mode?.id||mode?.type||'')};
   const normalizedItems=cartLines().map(l=>({catalogItemId:String(l.key),quantity:l.qty,unitPrice:Number(l.price.toFixed(2)),subtotal:Number((l.qty*l.price).toFixed(2))}));
@@ -573,6 +616,14 @@ async function submitOrderData(){
     items:normalizedItems.map(i=>({catalogItemId:i.catalogItemId,quantity:i.quantity})),subtotal:canonicalTotal,discount:0,fee:0,total:canonicalTotal,expectedTotal:canonicalTotal,paymentPreference:data.payment,serviceModeId:data.serviceModeId||null,
     orderAccessToken,operationId:`catalog-order:${orderId}`,publicOrderNumber,visitId:catalog.visitId,clientRefToken:null,portalSessionHash:null,paymentStatus:'pendente',note:String(note||'').slice(0,1000),customerSessionToken:null};
   let durableAttempt=null;
+  // Uma tentativa anterior com outros dados (ex.: nome corrigido) nunca é reenviada no lugar da nova: primeiro
+  // confere no servidor se ela chegou. Chegou: mostra esse pedido. Não chegou: descarta. Sem resposta: não cria outro.
+  const prior=await attempts().pending().catch(()=>null);
+  if(prior&&prior.id!==payload.id&&!sameAttempt(prior,payload)){
+    const r=await attempts().reconcileFailure(prior,lookupOrder);
+    if(r.status==='accepted'){await acceptV2(prior,r.order);toast('Seu envio anterior já tinha chegado à loja. Este é o pedido registrado.');return true;}
+    if(r.status==='unknown'){view='checkout';render();toast('Ainda não conseguimos confirmar o envio anterior. Tente de novo em instantes; nenhum pedido novo foi criado.');return false;}
+  }
   try{
     // Grava a tentativa exata ANTES da rede. Outra aba ou recarga reutiliza a mesma.
     const durable=await attempts().prepare(payload);durableAttempt=durable;pendingOrderAttempt={payload:durable};

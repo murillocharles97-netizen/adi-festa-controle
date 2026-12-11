@@ -1006,7 +1006,7 @@ html[data-theme="dark"] #app[data-route="inicio"] [data-consignment-daily] { bor
    ===================================================================== */
 
 /* 9.1 Ponte das variáveis legadas para os tokens, no tema escuro */
-html[data-theme="dark"]:has(#app:is([data-route="vender"], [data-route="clientes"], [data-route="produtos"], [data-route="financeiro"])) {
+html[data-theme="dark"]:has(#app:is([data-route="vender"], [data-route="clientes"], [data-route="produtos"], [data-route="financeiro"], [data-route="pedidos"])) {
   --veconi-bg: var(--vf-bg);
   --veconi-surface: var(--vf-surface);
   --veconi-surface-soft: var(--vf-surface-2);
@@ -1081,9 +1081,9 @@ html[data-theme="dark"]:has(#app[data-route="financeiro"]) .financial-page {
 }
 
 /* 9.2 Fundo da página nos dois temas */
-html:has(#app:is([data-route="vender"], [data-route="clientes"], [data-route="produtos"], [data-route="financeiro"])),
-html:has(#app:is([data-route="vender"], [data-route="clientes"], [data-route="produtos"], [data-route="financeiro"])) body,
-html:has(#app:is([data-route="vender"], [data-route="clientes"], [data-route="produtos"], [data-route="financeiro"])) .shell { background: var(--vf-bg); }
+html:has(#app:is([data-route="vender"], [data-route="clientes"], [data-route="produtos"], [data-route="financeiro"], [data-route="pedidos"])),
+html:has(#app:is([data-route="vender"], [data-route="clientes"], [data-route="produtos"], [data-route="financeiro"], [data-route="pedidos"])) body,
+html:has(#app:is([data-route="vender"], [data-route="clientes"], [data-route="produtos"], [data-route="financeiro"], [data-route="pedidos"])) .shell { background: var(--vf-bg); }
 
 /* 9.3 Ponte escura gerada (cores fixas do CSS legado → tokens) */
 /* @veconi-dark-bridge:start */

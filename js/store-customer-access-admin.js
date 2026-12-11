@@ -97,7 +97,7 @@
       const r = await call({ action: kind === 'link' ? 'issueLink' : kind, workspaceGeneration: generation(), clientId: S.clientId });
       if (kind === 'link') { S.link = r; S.copied = false; S.focus = '[data-sca-wa],[data-sca="copy"]'; }
       else window.Utils?.toast?.(kind === 'revoke' ? 'Acesso bloqueado.' : 'Cliente desconectado de todos os aparelhos.');
-      S.busy = false; await load();
+      S.busy = false; people.at = 0; dispatchEvent(new CustomEvent('store-customer-access-changed', { detail: { clientId: S.clientId, action: kind } })); await load();
     } catch (e) { S.busy = false; S.error = friendly(e); draw(); }
   }
   async function copy() {
@@ -137,8 +137,102 @@
     el.querySelectorAll('[data-sca-open]').forEach(b => { b.onclick = () => open(b.dataset.scaOpen); });
   }
 
+  /* ---------- Clientes e acessos (painel da Loja Online) ---------- */
+  // Uma leitura (action "overview") traz a situação de todos; nomes e telefones vêm dos clientes que o app já tem.
+  // A janela de cada cliente (open) continua sendo o único lugar que gera link, copia, envia e bloqueia.
+  const people = { businessId: '', at: 0, rows: null, loading: null, truncated: false, error: '', q: '', filter: 'all', limit: 40 };
+  const PEOPLE_TTL = 60000;
+  // Quem precisa de uma ação vem primeiro: pediu nova senha, sem acesso, convite aberto, bloqueado, ativo.
+  const RANK = ['reset', 'none', 'invited', 'blocked', 'active'];
+  const FILTERS = [['all', 'Todos'], ['none', 'Sem acesso'], ['invited', 'Convite enviado'], ['active', 'Acesso ativo'], ['reset', 'Pediram nova senha'], ['blocked', 'Bloqueados']];
+  const digits = v => String(v || '').replace(/\D/g, '');
+  const phoneOk = v => { const d = digits(v).replace(/^55(?=\d{10,11}$)/, ''); return d.length === 10 || d.length === 11; };
+  const fold = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function loadPeople(force = false) {
+    const id = business();
+    if (!force && people.businessId === id && people.rows && Date.now() - people.at < PEOPLE_TTL) return Promise.resolve(people.rows);
+    if (people.loading && people.businessId === id) return people.loading;
+    if (people.businessId !== id) Object.assign(people, { rows: null, at: 0 });
+    people.businessId = id; people.error = '';
+    people.loading = call({ action: 'overview', workspaceGeneration: generation() })
+      .then(r => { if (people.businessId === id) { people.rows = new Map((r.clients || []).map(x => [x.clientId, x])); people.truncated = !!r.truncated; people.at = Date.now(); } return people.rows; })
+      .catch(e => { people.error = friendly(e); if (codeOf(e) === 'aborted') void refreshPilot(true); return null; })
+      .finally(() => { people.loading = null; });
+    return people.loading;
+  }
+  // Situação mostrada ao lojista, em palavras de quem atende.
+  function stateOf(client, row) {
+    if (!phoneOk(client.telefone)) return { key: 'none', tone: 'muted', label: 'Sem celular', note: 'Cadastre o celular com DDD para liberar o acesso.', action: 'Ver acesso' };
+    if (row?.access === 'blocked') return { key: 'blocked', tone: 'neg', label: 'Bloqueado', note: 'Gere um novo link para liberar de novo.', action: 'Liberar acesso' };
+    if (row?.access === 'active') {
+      if (row.resetRequestedAt) return { key: 'reset', tone: 'warn', label: 'Pediu nova senha', note: `Pediu em ${when(row.resetRequestedAt)}.`, action: 'Gerar link de nova senha', primary: true };
+      if (row.openLink) return { key: 'active', tone: 'pos', label: 'Acesso ativo', note: `Link de nova senha vale até ${when(row.openLink.expiresAt)}.`, action: 'Gerenciar' };
+      return { key: 'active', tone: 'pos', label: 'Acesso ativo', note: row.lastLoginAt ? `Última entrada ${when(row.lastLoginAt)}.` : `Ativo desde ${day(row.activatedAt)}.`, action: 'Gerenciar' };
+    }
+    if (row?.openLink) return { key: 'invited', tone: 'info', label: 'Convite enviado', note: `O link vale até ${when(row.openLink.expiresAt)}. Ainda não criou a senha.`, action: 'Reenviar link' };
+    return { key: 'none', tone: 'muted', label: 'Sem acesso', note: 'Ainda não recebeu o link de primeiro acesso.', action: 'Gerar link de acesso', primary: true };
+  }
+  function localClients() {
+    let list = []; try { list = window.Clientes?.listar?.() || []; } catch { list = []; }
+    return list.filter(c => c && c.id && c.deleted !== true && c.ativo !== false && c.active !== false);
+  }
+  function peopleHtml() {
+    const editable = window.Clientes?.canEdit ? window.Clientes.canEdit() : true;
+    const head = `<header class="lo-panel-head"><div><h2 id="sca-people-title">Clientes e acessos</h2><p>Gere o link de primeiro acesso ou de nova senha e envie pelo WhatsApp do seu aparelho. Cada link funciona uma vez.</p></div>
+      <button type="button" class="lo-btn lo-btn-quiet" data-sca-people="refresh" ${people.loading ? 'disabled' : ''} aria-label="Atualizar situação dos acessos">Atualizar</button></header>`;
+    if (!editable) return `${head}<p class="sca-muted">Para liberar o acesso de clientes, peça ao dono da empresa a permissão de editar clientes.</p>`;
+    if (people.error && !people.rows) return `${head}<p class="sca-error" role="alert">${esc(people.error)}</p>`;
+    if (!people.rows) return `${head}<p class="sca-muted" role="status">Conferindo os acessos…</p>`;
+    const all = localClients().map(c => ({ c, st: stateOf(c, people.rows.get(c.id)), row: people.rows.get(c.id) }));
+    const count = k => k === 'all' ? all.length : all.filter(x => x.st.key === k).length;
+    const q = fold(people.q).trim(), qd = digits(people.q);
+    const shown = all.filter(x => people.filter === 'all' || x.st.key === people.filter)
+      .filter(x => !q || fold(x.c.nome).includes(q) || (qd.length >= 3 && digits(x.c.telefone).includes(qd)))
+      .sort((a, b) => RANK.indexOf(a.st.key) - RANK.indexOf(b.st.key) || fold(a.c.nome).localeCompare(fold(b.c.nome)));
+    const chips = FILTERS.filter(([k]) => k === 'all' || k === 'none' || k === 'invited' || k === 'active' || count(k) > 0)
+      .map(([k, label]) => `<button type="button" class="sca-chip" data-sca-filter="${k}" aria-pressed="${people.filter === k}">${label}<b>${count(k)}</b></button>`).join('');
+    const rows = shown.slice(0, people.limit).map(({ c, st }) => `<li class="sca-person" data-tone="${st.tone}">
+        <span class="sca-avatar" aria-hidden="true">${esc((String(c.nome || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('') || '?').toUpperCase())}</span>
+        <span class="sca-person-main"><b>${esc(c.nome || 'Cliente')}</b><small>${esc(c.telefone || 'Sem telefone')}</small><small class="sca-person-note">${esc(st.note)}</small></span>
+        <span class="sca-pill" data-tone="${st.tone}">${st.label}</span>
+        <button type="button" class="lo-btn ${st.primary ? 'lo-btn-primary' : 'lo-btn-quiet'}" data-sca-open="${esc(c.id)}">${st.action}</button></li>`).join('');
+    const more = shown.length > people.limit ? `<button type="button" class="lo-btn lo-btn-quiet sca-more" data-sca-people="more">Mostrar mais ${Math.min(40, shown.length - people.limit)} de ${shown.length - people.limit}</button>` : '';
+    const empty = !all.length ? 'Cadastre seus clientes em Clientes para liberar o acesso à loja.' : 'Nenhum cliente encontrado com esse filtro.';
+    return `${head}<label class="sca-search"><span class="sca-sr">Buscar cliente</span><input type="search" data-sca-q value="${esc(people.q)}" placeholder="Buscar por nome ou telefone" autocomplete="off"></label>
+      <div class="sca-chips" role="group" aria-label="Filtrar por situação">${chips}</div>
+      ${people.error ? `<p class="sca-error" role="alert">${esc(people.error)}</p>` : ''}${people.truncated ? '<p class="sca-muted">Mostrando a situação dos primeiros 1.500 acessos.</p>' : ''}
+      ${rows ? `<ul class="sca-people-list">${rows}</ul>${more}` : `<p class="sca-muted sca-empty">${empty}</p>`}`;
+  }
+  function paintPeople(el, keepFocus) {
+    if (!el?.isConnected) return;
+    const active = document.activeElement, wasSearch = active?.matches?.('[data-sca-q]'), pos = wasSearch ? active.selectionStart : null;
+    el.innerHTML = `<section class="lo-panel sca-people" aria-labelledby="sca-people-title">${peopleHtml()}</section>`;
+    if (wasSearch || keepFocus === 'search') { const i = el.querySelector('[data-sca-q]'); i?.focus(); if (pos != null) i?.setSelectionRange?.(pos, pos); }
+    else if (keepFocus) el.querySelector(keepFocus)?.focus();
+  }
+  async function mountCustomers(el) {
+    if (!el) return;
+    if (!el.dataset.scaBound) {
+      el.dataset.scaBound = '1';
+      el.addEventListener('click', e => {
+        const open1 = e.target.closest('[data-sca-open]'); if (open1) return open(open1.dataset.scaOpen);
+        const f = e.target.closest('[data-sca-filter]'); if (f) { people.filter = f.dataset.scaFilter; people.limit = 40; return paintPeople(el, `[data-sca-filter="${f.dataset.scaFilter}"]`); }
+        const b = e.target.closest('[data-sca-people]'); if (!b) return;
+        if (b.dataset.scaPeople === 'more') { people.limit += 40; paintPeople(el); }
+        else { paintPeople(el); void loadPeople(true).then(() => paintPeople(el, '[data-sca-people="refresh"]')); }
+      });
+      el.addEventListener('input', e => { if (!e.target.matches('[data-sca-q]')) return; people.q = e.target.value; people.limit = 40; clearTimeout(el._scaT); el._scaT = setTimeout(() => paintPeople(el, 'search'), 160); });
+    }
+    const p = await refreshPilot();
+    if (!el.isConnected) return;
+    if (!p?.pilot?.consumerAccess) { el.innerHTML = '<section class="lo-panel sca-people"><h2>Clientes e acessos</h2><p class="sca-muted">O acesso de clientes à loja ainda não foi liberado para sua empresa.</p></section>'; return; }
+    paintPeople(el); await loadPeople(); paintPeople(el);
+  }
+  addEventListener('store-customer-access-changed', () => { const el = document.querySelector('[data-store-customers]'); if (el?.isConnected) void loadPeople(true).then(() => paintPeople(el)); });
+  addEventListener('cloud-data-updated', e => { if (['clientes', 'clients', 'all'].includes(e.detail?.collection)) { const el = document.querySelector('[data-store-customers]'); if (el?.isConnected && people.rows) paintPeople(el); } });
+
   addEventListener('firebase-auth-ready', () => void refreshPilot(true));
   addEventListener('business-context-changed', () => void refreshPilot(true));
   setTimeout(() => void refreshPilot(), 4000);
-  window.StoreCustomerAccessAdmin = Object.freeze({ available, features, refreshPilot, open, close, mountRequests });
+  window.StoreCustomerAccessAdmin = Object.freeze({ available, features, refreshPilot, open, close, mountRequests, mountCustomers });
 })();

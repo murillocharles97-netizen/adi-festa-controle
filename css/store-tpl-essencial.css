@@ -43,3 +43,11 @@
   .sf[data-tpl="essencial"] .tp-grade .tp-row, .sf[data-tpl="essencial"] .tp-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
   .sf[data-tpl="essencial"] .tp-tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 }
+
+/* V242.27 — um único destaque vira um card horizontal centralizado, sem metade da linha vazia. */
+.sf[data-tpl="essencial"] .tp-featured .tp-row[data-n="1"] { grid-template-columns: minmax(0, 1fr); max-width: 760px; margin-inline: auto; }
+.sf[data-tpl="essencial"] .tp-featured .tp-row[data-n="1"] .sf-card-open { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-rows: none; align-items: center; gap: 18px; }
+.sf[data-tpl="essencial"] .tp-featured .tp-row[data-n="1"] .sf-card-body { padding-bottom: 48px; }
+.sf[data-tpl="essencial"] .tp-featured .tp-row[data-n="1"] .sf-card-name { font-size: clamp(18px, 2.2vw, 24px); }
+.sf[data-tpl="essencial"] .tp-featured .tp-row[data-n="1"] .sf-card-price { font-size: 17px; }
+.sf[data-tpl="essencial"] .tp-featured .tp-row[data-n="1"] .sf-add { top: auto; bottom: 0; margin: 0; }

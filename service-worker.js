@@ -214,3 +214,5 @@ ARQUIVOS.push('./css/product-images.css?v=242261-pdv');
 ARQUIVOS.push('./js/crm-ui.js?v=24227-perf');
 ARQUIVOS.push('./js/local-records.js?v=24227-perf');
 ARQUIVOS.push('./js/performance-monitor.js?v=24227-perf');
+// V242.28 (Loja Online): pedidos, avisos de pedido novo, clientes e acessos, jornada de compra e templates.
+ARQUIVOS.push('./css/online-orders.css?v=24228-loja','./js/online-orders-ui.js?v=24228-loja','./js/online-order-alerts.js','./js/online-order-alerts.js?v=24228-loja','./js/veconi-fluxo.js?v=24228-loja','./css/veconi-fluxo.css?v=24228-loja','./css/online-store.css?v=24228-loja','./js/store-customer-access-admin.js?v=24228-loja','./js/online-store-ui.js?v=24228-loja','./functions/src/shared/online-order.js?v=24228-loja','./css/catalogo.css?v=24228-loja','./js/catalogo-publico.js?v=24228-loja','./js/loja/storefront-pilot.js?v=24228-loja','./css/store-templates.css?v=24228-loja','./css/store-tpl-essencial.css?v=24228-loja','./css/store-tpl-criativo.css?v=24228-loja');

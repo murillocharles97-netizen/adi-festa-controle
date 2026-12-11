@@ -102,6 +102,15 @@ function storeCustomerAccessService(db, { now = () => Date.now(), pepper = proce
       const allowed = new Set(snaps.filter(s => s.exists && s.data().deleted !== true && canEdit(a, s.data())).map(s => s.id));
       return { requests: rows.filter(r => allowed.has(r.clientId)) };
     }
+    if (data.action === 'overview') {
+      if (!a.owner && a.member.permissions?.['customers.edit'] !== true) throw new HttpsError('permission-denied', 'Sem permissão para editar clientes.');
+      const r = await auth.overview({ businessId });
+      if (a.owner || a.member.spaceAccess === 'all') return r;
+      // Acesso a parte dos Espaços: só a situação dos clientes que a pessoa pode editar (mesma regra de resetRequests).
+      const snaps = r.clients.length ? await db.getAll(...r.clients.map(x => db.doc(`businesses/${businessId}/clients/${x.clientId}`))) : [];
+      const allowed = new Set(snaps.filter(s => s.exists && s.data().deleted !== true && canEdit(a, s.data())).map(s => s.id));
+      return { ...r, clients: r.clients.filter(x => allowed.has(x.clientId)) };
+    }
     const clientId = validId(data.clientId, 'Cliente'), client = (await db.doc(`businesses/${businessId}/clients/${clientId}`).get()).data();
     if (!client || client.deleted === true) throw new HttpsError('not-found', 'Cliente não encontrado.');
     if (!canEdit(a, client)) throw new HttpsError('permission-denied', 'Sem permissão para editar este cliente.');

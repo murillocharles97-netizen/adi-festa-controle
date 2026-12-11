@@ -11,6 +11,8 @@
   --sf-page: var(--t-page); --sf-surface: var(--t-surface); --sf-ink: var(--t-ink); --sf-text: var(--t-text); --sf-text-2: var(--t-text2);
   --sf-line: var(--t-line); --sf-line-strong: var(--t-line); --vt-well: var(--t-well); --vt-ink-2: var(--t-text2);
   --sf-accent: var(--t-accent); --sf-on-accent: var(--t-on-accent); --sf-accent-text: var(--t-accent-text);
+  /* V242.27: a sacola (gaveta) acompanha o fundo do template, sem faixa clara sob painéis escuros. */
+  --sf-bg: var(--t-page);
   background: var(--t-page); color: var(--t-text);
 }
 :root[data-store-theme="dark"] .sf[data-tpl][data-dark="auto"] {
@@ -110,3 +112,13 @@
   .sf[data-tpl][data-align="centro"] .vt-cats { justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) { .sf[data-tpl] * { transition: none !important; } }
+
+/* V242.27 — refinamentos comuns, só em CSS: estrutura de cada template e motor de enquadramento seguem iguais. */
+/* Espaço entre seções = densidade escolhida no template (antes somava também o espaçamento da página, ~28px a mais). */
+.sf[data-tpl] .sf-main > .tp-sec { margin-bottom: max(0px, calc(var(--t-sec) - 28px)); }
+/* Foco visível no card e resposta leve ao toque; sem movimento para quem pediu menos movimento. */
+.sf[data-tpl] .sf-card-open:focus-visible { outline: 2px solid var(--t-accent-text); outline-offset: 3px; border-radius: var(--t-r); }
+@media (prefers-reduced-motion: no-preference) {
+  .sf[data-tpl] .sf-card-img { transition: transform .18s ease-out; }
+  .sf[data-tpl] .sf-card-open:active .sf-card-img { transform: scale(.985); }
+}

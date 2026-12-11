@@ -113,6 +113,8 @@ function orderFixture(t, fields = {}) {
   w.eval(source("online-orders-ui.js"));
   element("#app").innerHTML = w.OnlineOrdersUI.render();
   w.OnlineOrdersUI.bind();
+  // A tela abre em "A atender"; pedidos encerrados ficam em "Todos".
+  if (!element("[data-order]")) element('[data-orders-filter="all"]').click();
   element("[data-order]").click();
   return {...f,order,applied,legacy};
 }
@@ -240,9 +242,7 @@ test("a liberação da reserva mantém o resgate aberto e a nova ação usa a re
   await nextTask();
   assert.deepEqual(f.calls.map(call=>call.data.revision),[1,2]);
   assert.equal(f.applied[1].orderStatus,"entregue");
-  const orderFilter=f.element("#orders-status");
-  orderFilter.value="points";
-  orderFilter.dispatchEvent(new f.w.Event("change"));
+  f.element('[data-orders-filter="points"]').click();
   assert.match(f.element(".online-v2-grid").textContent,/Resgate em pontos/);
 });
 

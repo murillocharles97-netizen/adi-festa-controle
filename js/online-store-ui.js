@@ -245,9 +245,14 @@
   }
   // Cinco áreas: visão geral, aparência (templates), produtos, organização da página e banners.
   function tabs(){
-    if(!tplOn())return `<nav class="lo-tabs" aria-label="Seções da loja">${[['home','Painel','layout-dashboard'],['products','Produtos','package'],['layout','Layout e Banners','layers'],['design','Aparência','palette']].map(([id,label,ic])=>`<button type="button" data-act="view" data-v="${id}" aria-current="${state.view===id?'page':'false'}">${icon(ic)}<span>${label}</span>${id==='products'?`<b data-count="tab">${state.sel.size}</b>`:''}</button>`).join('')}</nav>`;
+    if(!tplOn())return `<nav class="lo-tabs" aria-label="Seções da loja">${[['home','Painel','layout-dashboard'],['products','Produtos','package'],['layout','Layout e Banners','layers'],['design','Aparência','palette']].map(([id,label,ic])=>`<button type="button" data-act="view" data-v="${id}" aria-current="${state.view===id?'page':'false'}">${icon(ic)}<span>${label}</span>${id==='products'?`<b data-count="tab">${state.sel.size}</b>`:''}</button>`).join('')}${customersTab()}</nav>`;
     const items=[['home','Visão geral','Geral','layout-dashboard'],['design','Templates e aparência','Aparência','palette'],['products','Produtos','Produtos','package'],['layout','Layout e categorias','Layout','layout-grid'],['banners','Banners','Banners','image']];
-    return `<nav class="lo-tabs" aria-label="Seções da loja">${items.map(([id,label,short,ic])=>`<button type="button" data-act="view" data-v="${id}" aria-current="${state.view===id?'page':'false'}">${icon(ic)}<span class="lo-tab-full">${label}</span><span class="lo-tab-short" aria-hidden="true">${short}</span>${id==='products'?`<b data-count="tab">${state.sel.size}</b>`:''}</button>`).join('')}</nav>`;
+    return `<nav class="lo-tabs" aria-label="Seções da loja">${items.map(([id,label,short,ic])=>`<button type="button" data-act="view" data-v="${id}" aria-current="${state.view===id?'page':'false'}">${icon(ic)}<span class="lo-tab-full">${label}</span><span class="lo-tab-short" aria-hidden="true">${short}</span>${id==='products'?`<b data-count="tab">${state.sel.size}</b>`:''}</button>`).join('')}${customersTab()}</nav>`;
+  }
+  // "Clientes e acessos": só com o acesso de clientes liberado no painel master (o servidor confirma; até lá, escondida).
+  function customersTab(){
+    const on=window.StoreCustomerAccessAdmin?.available?.()===true||state.view==='customers';
+    return `<button type="button" data-act="view" data-v="customers" data-store-customers-tab aria-current="${state.view==='customers'?'page':'false'}"${on?'':' hidden'}>${icon('users')}<span class="lo-tab-full">Clientes e acessos</span><span class="lo-tab-short" aria-hidden="true">Clientes</span></button>`;
   }
   function view(){
     if(status()==='new')return `<div data-region="main">${createView()}</div>`;
@@ -256,6 +261,7 @@
   }
   function mainContent(){if(status()==='new')return createView();
     // Empresas sem a liberação de templates: o painel de sempre (quatro áreas).
+    if(state.view==='customers')return '<div class="lo-customers" data-store-customers></div>';
     if(!tplOn())return state.view==='products'?productsView():['layout','banners'].includes(state.view)?layoutEditor():state.view==='design'?designView():homeView();
     return state.view==='products'?productsView():state.view==='banners'?bannersView():state.view==='layout'?layoutView():state.view==='design'?appearanceView():homeView();}
   /* ---------- Templates, organização e guias (módulo carregado só quando a área abre) ---------- */
@@ -821,6 +827,9 @@
   function mountPreviews(){
     mountBannerEditor();
     window.StoreCustomerAccessAdmin?.mountRequests?.(document.querySelector('#store-v2 [data-store-access-requests]'));
+    const peopleTab=document.querySelector('#store-v2 [data-store-customers-tab][hidden]');
+    if(peopleTab)void window.StoreCustomerAccessAdmin?.refreshPilot?.().then(p=>{if(p?.pilot?.consumerAccess&&peopleTab.isConnected)peopleTab.hidden=false;});
+    if(state.view==='customers')void window.StoreCustomerAccessAdmin?.mountCustomers?.(document.querySelector('#store-v2 [data-store-customers]'));
     document.querySelectorAll('#store-v2 .lo-preview-frame').forEach(frame=>{if(!frame.dataset.bound){frame.dataset.bound='1';frame.addEventListener('load',sendPreview);}});
     document.querySelectorAll('#store-v2 [data-stage]').forEach(stage=>{
       const fit=()=>{const w=stage.clientWidth,base=stage.classList.contains('is-desktop')?1280:390;stage.style.setProperty('--scale',String(Math.min(1,w/base)));if(w)schedulePreview();};

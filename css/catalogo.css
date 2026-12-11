@@ -174,6 +174,9 @@ svg { flex-shrink: 0; }
 .sf-mode small { color: var(--sf-text-2); font-size: 12.5px; }
 .sf-mode[aria-checked="true"] { border-color: var(--sf-accent); background: var(--sf-accent-soft); box-shadow: 0 0 0 1px var(--sf-accent) inset; }
 .sf-mode[aria-checked="true"] svg { color: var(--sf-accent-text); }
+/* V242.27: a opção escolhida usa o mesmo par de cores dos botões de pagamento (legível em todos os templates e temas). */
+.sf-mode[aria-checked="true"] { color: var(--sf-accent-text); }
+.sf-mode[aria-checked="true"] small { color: inherit; }
 .sf-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .sf-chip { min-height: 44px; padding: 0 16px; border: 1.5px solid var(--sf-line-strong); border-radius: 12px; background: var(--sf-surface); color: var(--sf-ink); font-size: 14.5px; font-weight: 700; }
 .sf-chip small { color: var(--sf-text-2); font-weight: 600; }
@@ -351,3 +354,34 @@ html[data-store-theme=dark] .sf-stock{color:#ffd097}
 
 html[data-store-theme=dark] .sf-msg{background:#1b302d;border-color:var(--sf-line)}
 html[data-store-theme=dark] .sf-msg .sf-bubble{background:#20453b;color:#f0f6f4}
+
+/* V242.27 — pedido recebido e acompanhamento: etapas, entrega/retirada e pagamento claros; WhatsApp como opção. */
+.sf-track { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; margin: 6px 0 2px; padding: 0; list-style: none; counter-reset: sf-step; }
+.sf-track li { position: relative; display: grid; justify-items: center; gap: 6px; min-width: 0; color: var(--sf-text-2); font-size: 11.5px; font-weight: 650; line-height: 1.25; text-align: center; }
+.sf-track li i { position: relative; z-index: 1; width: 14px; height: 14px; border: 2px solid var(--sf-line-strong); border-radius: 50%; background: var(--sf-surface); }
+.sf-track li::before { content: ""; position: absolute; top: 6px; right: 50%; width: 100%; height: 2px; background: var(--sf-line-strong); }
+.sf-track li:first-child::before { display: none; }
+.sf-track li.is-done i, .sf-track li.is-now i { border-color: var(--sf-accent); background: var(--sf-accent); }
+.sf-track li.is-done::before, .sf-track li.is-now::before { background: var(--sf-accent); }
+.sf-track li.is-now { color: var(--sf-ink); font-weight: 800; }
+.sf-track li.is-now i { box-shadow: 0 0 0 4px var(--sf-accent-soft); }
+.sf-track.is-compact li span { display: none; }
+.sf-track.is-compact li.is-now span { display: block; position: absolute; top: 20px; white-space: nowrap; }
+.sf-track.is-compact { margin-bottom: 22px; }
+.sf-facts { display: grid; gap: 0; margin: 4px 0 0; text-align: left; }
+.sf-facts > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; padding: 10px 0; border-top: 1px solid var(--sf-line); }
+.sf-facts dt { color: var(--sf-text-2); font-size: 13px; font-weight: 700; }
+.sf-facts dd { display: grid; gap: 2px; margin: 0; color: var(--sf-ink); font-size: 14px; }
+.sf-facts dd small { color: var(--sf-text-2); font-size: 12.5px; }
+.sf-receipt { text-align: left; }
+.sf-receipt > h2, .sf-receipt > p, .sf-receipt > .sf-sent-icon { justify-self: center; text-align: center; }
+.sf-sent-icon.sf-warn { background: var(--sf-line); color: var(--sf-ink); }
+.sf-wa-link { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; color: var(--sf-text-2); font-size: 14px; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+.sf-wa-link svg { width: 18px; height: 18px; }
+.sf-pill[data-state="cancelado"], .sf-pill[data-state="expirado"] { background: var(--sf-line); color: var(--sf-ink); }
+@media (max-width: 519px) {
+  .sf-track:not(.is-compact) { grid-auto-flow: row; grid-auto-columns: auto; gap: 0; justify-self: stretch; }
+  .sf-track:not(.is-compact) li { grid-template-columns: 14px minmax(0, 1fr); justify-items: start; align-items: center; gap: 12px; padding: 6px 0; font-size: 14px; text-align: left; }
+  .sf-track:not(.is-compact) li::before { top: -50%; left: 6px; right: auto; width: 2px; height: 100%; }
+}
+@media (max-width: 380px) { .sf-facts > div { grid-template-columns: 78px minmax(0, 1fr); } }

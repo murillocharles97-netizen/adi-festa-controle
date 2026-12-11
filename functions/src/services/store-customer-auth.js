@@ -8,6 +8,8 @@ const { promisify } = require('node:util');
 const scrypt = promisify(crypto.scrypt);
 
 const MIN = 60 * 1000, DAY = 24 * 60 * MIN;
+// Teto do painel "Clientes e acessos" (contas e links válidos lidos de uma vez).
+const OVERVIEW_LIMIT = 1500;
 const POLICY = Object.freeze({
   linkTtl: DAY, sessionTtl: 90 * DAY, sessionTouchEvery: 60 * MIN,
   // Por aparelho: 5 erros seguidos travam só aquele aparelho por 15 min.
@@ -219,6 +221,20 @@ function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.ST
     const t = now(), docs = (await col(businessId, 'storeCustomerResetRequests').orderBy('requestedAt', 'desc').limit(50).get()).docs;
     return docs.map(d => d.data()).filter(r => Date.parse(r.expiresAt) > t).map(r => ({ clientId: r.clientId, maskedPhone: r.maskedPhone, matches: r.matches, count: r.count, requestedAt: r.requestedAt }));
   }
+  // Painel "Clientes e acessos": situação de todos de uma vez (acesso, link aberto e pedido de nova senha), sem telefone
+  // nem dado de senha. Uma leitura por conta, por link ainda válido e pelos pedidos de nova senha abertos.
+  async function overview({ businessId }) {
+    const t = now(), [accs, links, resets] = await Promise.all([col(businessId, 'storeCustomerAccounts').limit(OVERVIEW_LIMIT).get(),
+      col(businessId, 'storeCustomerLinks').where('expiresAt', '>', iso(t)).limit(OVERVIEW_LIMIT).get(), pendingResets({ businessId })]);
+    const rows = new Map(), row = id => rows.get(id) || rows.set(id, { clientId: id, access: 'none', openLink: null, resetRequestedAt: null }).get(id);
+    for (const d of accs.docs) { const a = d.data(), r = row(d.id); r.access = a.status === 'active' ? 'active' : 'blocked'; r.activatedAt = a.createdAt || null; r.lastLoginAt = a.lastLoginAt || null; }
+    for (const d of links.docs) {
+      const l = d.data(); if (!l.clientId || l.usedAt || l.revokedAt) continue;
+      const r = row(l.clientId); if (!r.openLink || r.openLink.expiresAt < l.expiresAt) r.openLink = { purpose: l.purpose, expiresAt: l.expiresAt };
+    }
+    for (const r of resets) if (r.clientId) row(r.clientId).resetRequestedAt = r.requestedAt;
+    return { clients: [...rows.values()], truncated: accs.size >= OVERVIEW_LIMIT || links.size >= OVERVIEW_LIMIT };
+  }
   // Ponte para o contrato do Codex (onlineOrderService({ consumerIdentity })): só leituras, dentro da transação dele.
   async function readIdentity(tx, businessId, accountSnap) {
     const a = accountSnap.data();
@@ -294,7 +310,7 @@ function storeCustomerAuth(db, { now = () => Date.now(), pepper = process.env.ST
     }
     return { ok: true };
   }
-  return Object.freeze({ issueLink, redeemLink, login, session, changePassword, logout, logoutAll, requestReset, status, revoke, pendingResets, consumerIdentity });
+  return Object.freeze({ issueLink, redeemLink, login, session, changePassword, logout, logoutAll, requestReset, status, revoke, pendingResets, overview, consumerIdentity });
 }
 
 module.exports = { storeCustomerAuth, StoreAuthError, POLICY, passwordProblem, hashPassword, verifyPassword, normalizePhone, maskPhone };

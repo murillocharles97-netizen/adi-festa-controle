@@ -48,7 +48,7 @@
   const toggle = () => set(current() === 'dark' ? 'light' : 'dark');
   // 1C: telas migradas ao design system. Marcadores curtos no <html> escopam o CSS:
   // vf-area-1c (tela migrada, qualquer tema), vf-dark-1c (+ tema escuro) e data-vf-route.
-  const DARK_AREAS = new Set(['vender', 'clientes', 'produtos', 'financeiro', 'configuracoes', 'dispositivos']);
+  const DARK_AREAS = new Set(['vender', 'clientes', 'produtos', 'financeiro', 'configuracoes', 'dispositivos', 'pedidos']);
   function syncArea() {
     const route = document.getElementById('app')?.dataset.route || '', inArea = DARK_AREAS.has(route);
     root.classList.toggle('vf-area-1c', inArea);

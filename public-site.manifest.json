@@ -239,6 +239,7 @@
     "js/online-order-finalization.js",
     "js/online-loyalty-admin.js",
     "js/online-orders-ui.js",
+    "js/online-order-alerts.js",
     "js/online-store-ui.js",
     "js/operation-mode.js",
     "js/operational-read-policy.js",

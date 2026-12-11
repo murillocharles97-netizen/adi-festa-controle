@@ -5,7 +5,7 @@
 import '../../functions/src/shared/storefront-theme.js?v=24225-enq';
 const B = window.StoreBanners;
 const T = window.StorefrontTheme;
-const TPL_CSS = { base: './css/store-templates.css?v=24225-enq', essencial: './css/store-tpl-essencial.css?v=24225-enq', criativo: './css/store-tpl-criativo.css?v=243-tpl', imersivo: './css/store-tpl-imersivo.css?v=24225-enq' };
+const TPL_CSS = { base: './css/store-templates.css?v=24228-loja', essencial: './css/store-tpl-essencial.css?v=24228-loja', criativo: './css/store-tpl-criativo.css?v=24228-loja', imersivo: './css/store-tpl-imersivo.css?v=24225-enq' };
 const cssLoads = new Map();
 // Só o CSS do template em uso é baixado. A primeira pintura espera o arquivo (no máximo 1,5 s) para não piscar sem estilo.
 function loadCss(href) {

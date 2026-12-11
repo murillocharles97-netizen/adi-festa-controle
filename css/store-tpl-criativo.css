@@ -80,3 +80,9 @@
   .sf[data-tpl="criativo"] .vt-banners .sb-rail[data-count="2"] { grid-auto-flow: row; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: start; overflow: visible; }
   .sf[data-tpl="criativo"] .vt-banners .sb-rail[data-count="2"] > .sb:last-child { margin-top: 54px; rotate: 1.2deg; }
 }
+
+/* V242.27 — destaque único no celular: proporção 4:3 mostra mais do produto que a faixa 8:5 do mosaico. */
+@media (max-width: 719px) {
+  .sf[data-tpl="criativo"] .tp-mosaic .tp-row[data-n="1"] .tp-first { --t-ratio-n: .75; }
+  .sf[data-tpl="criativo"] .tp-mosaic .tp-row[data-n="1"] .tp-first .sf-card-img { aspect-ratio: 4 / 3; }
+}
