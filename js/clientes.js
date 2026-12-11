@@ -1,6 +1,25 @@
 window.Clientes=(()=>{
   const normalizePhone=value=>PhoneUtils.normalizeBrazilianPhone(value);
-  const baseView = () => DB.readForView?.() || DB.carregar();
+  const readView = () => DB.readForView?.() || DB.carregar();
+  let presentation;
+  const baseView = () => presentation ? (presentation.data ??= readView()) : readView();
+  // One synchronous list render uses one authorized snapshot and one route/Space
+  // selection. The pass holds no financial proof for a later interaction.
+  function withListView(render) {
+    if (presentation) return render();
+    presentation = { clientsRoute: window.Router?.atual?.() === 'clientes' };
+    try { return render(); } finally { presentation = null; }
+  }
+  const isClientsRoute = () => presentation ? presentation.clientsRoute : window.Router?.atual?.() === 'clientes';
+  const spacesScopeCustomers = () => presentation
+    ? (presentation.scoped ??= Boolean(window.SpaceContext?.scopesCustomers?.()))
+    : window.SpaceContext?.scopesCustomers?.();
+  const activeSpace = () => presentation
+    ? (presentation.space ??= window.SpaceContext?.activeId?.() || '')
+    : window.SpaceContext?.activeId?.();
+  const maySeeScopedBalance = () => window.TeamAccess?.has?.('customers.receiveDebt') !== false && !window.OperationalReadPolicy?.restricted?.();
+  const scopedBalanceAccess = () => presentation
+    ? (presentation.maySeeBalance ??= maySeeScopedBalance()) : maySeeScopedBalance();
   const listar = () => baseView().clientes;
   const obter = id => listar().find(c => c.id === id);
   // V242.12: 'display' feeds the cards and totals and may keep the last server-confirmed
@@ -8,11 +27,13 @@ window.Clientes=(()=>{
   let lastView, calendarData, calendars, displayEpoch = 0;
   const caches = {display: null, strict: null};
   // Presentation only. These balances never authorize a financial write.
-  const localListBalances = () => window.Router?.atual?.() === 'clientes' &&
+  const canReadLocalListBalances = () => isClientsRoute() &&
     Boolean(window.SpaceContext?.activeId && window.SpaceContext?.homeSpaces) &&
     window.BusinessContext?.get?.().role === 'owner' &&
     window.TeamAccess?.has?.('customers.view') === true && window.TeamAccess?.has?.('customers.receiveDebt') === true &&
     !window.OperationalReadPolicy?.restricted?.();
+  const localListBalances = () => presentation
+    ? (presentation.local ??= canReadLocalListBalances()) : canReadLocalListBalances();
   const prepareList = () => { displayEpoch++; caches.display = caches.strict = null; lastView = calendarData = null; };
   const prepareStrictList = () => { caches.strict = null; };
   function legacyFiadoClosed() {
@@ -31,7 +52,7 @@ window.Clientes=(()=>{
     if (client.fiadoHistoryActivation?.spaceRegularization?.version === 1 || window.InstallmentCredit?.has?.(client.id)) return null;
     const foreign = (baseView().vendas || []).some(s => (s.clienteId || s.clientId) === client.id && s.fiadoOpeningHash === opening.hash &&
       s.formaPagamento === 'fiado' && !s.deletedAt && s.active !== false && (s.spaceId || s.financialSpaceId || adi) !== adi);
-    const space = window.SpaceContext?.activeId?.();
+    const space = activeSpace();
     if (foreign || scopedScreen() && space && space !== adi) return null;
     const saldo = Math.round((Number(client.saldo) || 0) * 100) / 100;
     return {saldo, futureCents: 0, status: saldo < 0 ? 'debt' : saldo > 0 ? 'credit' : 'zero', debt: Math.max(0, -saldo), credit: Math.max(0, saldo)};
@@ -40,12 +61,12 @@ window.Clientes=(()=>{
   // For the owner, who sees every Space, the sum must match the registered balance; while it
   // does not (one side has not synced yet), the screens keep their previous sources.
   function sharedAccount(client) {
-    if (scopedScreen() && (window.TeamAccess?.has?.('customers.receiveDebt') === false || window.OperationalReadPolicy?.restricted?.())) return null;
+    if (scopedScreen() && !scopedBalanceAccess()) return null;
     const version = window.SyncFirebase?.confirmedClientFinancialVersion?.(client);
     if (!Number.isSafeInteger(version)) return null;
     const shared = window.CustomerSpaceAccounts?.forClient?.(client.id, version);
     if (!shared || shared.complete && shared.totalCents !== -Math.round(client.saldo * 100)) return null;
-    const space = window.SpaceContext?.activeId?.();
+    const space = activeSpace();
     if (!shared.complete && (!scopedScreen() || !space || !Object.hasOwn(shared.spaces, space))) return null;
     return shared;
   }
@@ -71,7 +92,7 @@ window.Clientes=(()=>{
   }
   function sharedStatus(client) {
     const shared = sharedAccount(client); if (!shared) return null;
-    const scoped = scopedScreen(), active = window.SpaceContext?.activeId?.(), day = window.InstallmentPlan.today(), future = futureBySpace(client.id, baseView(), day);
+    const scoped = scopedScreen(), active = activeSpace(), day = presentationDay(), future = futureBySpace(client.id, baseView(), day);
     const ids = scoped ? (active ? [active] : []) : Object.keys(shared.spaces);
     const net = ids.reduce((n, id) => n + (shared.spaces[id] || 0), 0) + (scoped ? 0 : shared.unattributedCents);
     const fut = Math.min(Math.max(0, net), ids.reduce((n, id) => n + (future[id] || 0), 0));
@@ -79,11 +100,13 @@ window.Clientes=(()=>{
     return {saldo, futureCents: fut, status: saldo < 0 ? 'debt' : saldo > 0 ? 'credit' : 'zero', debt: due / 100, credit: credit / 100, displayOnly: true, shared: true,
       partial: !scoped && shared.unattributedCents > 0, live: shared.live};
   }
+  const presentationDay = () => presentation
+    ? (presentation.day ??= window.InstallmentPlan.today()) : window.InstallmentPlan.today();
   function listBalances(data = baseView(), mode = 'strict') {
     const displayCache = caches[mode];
     const context = window.SpaceContext, bid = DB.getBusinessId(), generation = DB.getWorkspaceGeneration?.() ?? 0;
-    const selected = context?.activeId?.(), closed = legacyFiadoClosed(), minute = Math.floor(Date.now() / 60000);
-    const day = displayCache?.minute === minute ? displayCache.day : window.InstallmentPlan.today();
+    const selected = activeSpace(), closed = legacyFiadoClosed(), minute = Math.floor(Date.now() / 60000);
+    const day = displayCache?.minute === minute ? displayCache.day : presentationDay();
     if (displayCache?.data === data && displayCache.bid === bid && displayCache.generation === generation && displayCache.selected === selected && displayCache.closed === closed && displayCache.day === day) return displayCache;
     const own = row => (!row.businessId || row.businessId === bid) && (row.workspaceGeneration ?? 0) === generation;
     const spaces = context?.homeSpaces?.() || [], known = new Set(spaces.map(s => s.id));
@@ -92,7 +115,7 @@ window.Clientes=(()=>{
     const historicalEnd = Date.parse('2026-11-10T13:27:02.114Z');
     const approvedCompany = bid === 'adi-festa', adi = 'business_adi-festa';
     const defaultSpace = approvedCompany ? (known.has(adi) ? adi : null)
-      : !context?.scopesCustomers?.() && spaces.length === 1 ? spaces[0].id : null;
+      : !spacesScopeCustomers() && spaces.length === 1 ? spaces[0].id : null;
     const sales = new Map();
     for (const sale of data.vendas || []) if (own(sale) && sale.formaPagamento === 'fiado' &&
       sale.active !== false && sale.ativo !== false && !sale.deletedAt && !sale.desfeita && !sale.cancelledAt &&
@@ -159,7 +182,7 @@ window.Clientes=(()=>{
             plans.push({space, due: rows.filter(r => r.dueDate <= day).reduce((n,r) => n + r.remainingCents, 0),
               future: rows.filter(r => r.dueDate > day).reduce((n,r) => n + r.remainingCents, 0)});
           } catch { calendarUnknown = true; }
-        } else if (!(approvedCompany && historical && !unresolvedSpace) && !(defaultSpace && !context?.scopesCustomers?.() && !unresolvedSpace && (!rawSpace || rawSpace === defaultSpace))) {
+        } else if (!(approvedCompany && historical && !unresolvedSpace) && !(defaultSpace && !spacesScopeCustomers() && !unresolvedSpace && (!rawSpace || rawSpace === defaultSpace))) {
           try {
             const amount = window.InstallmentPlan.cents(sale.creditOriginalAmount ?? sale.valorFinal ?? sale.valorTotal);
             const paid = window.InstallmentPlan.cents(sale.creditPaidAmount || 0);
@@ -223,8 +246,8 @@ window.Clientes=(()=>{
   }
   function viewData() {
     const data = baseView(), context = window.SpaceContext;
-    if (!context?.scopesCustomers?.()) return data;
-    const scope = context.viewScope();
+    if (!spacesScopeCustomers()) return data;
+    const scope = presentation ? (presentation.scope ??= context.viewScope()) : context.viewScope();
     if (lastView?.data !== data || lastView.scope !== scope || lastView.epoch !== displayEpoch) {
       const result = context.contextualData(data, 'clients');
       if (localListBalances()) {
@@ -242,7 +265,7 @@ window.Clientes=(()=>{
     return lastView.result;
   }
   const viewClient = id => (viewData().clientes || []).find(c => c.id === id);
-  const scopedScreen = () => window.Router?.atual?.() === 'clientes' && window.SpaceContext?.scopesCustomers?.();
+  const scopedScreen = () => isClientsRoute() && spacesScopeCustomers();
   const unknown = reason => ({saldo:NaN,status:'unverified',debt:0,credit:0,reason});
   const spaceAccountMessage = 'O saldo tem origem em outro espaço ou origem não comprovada. Confira o Fiado da empresa antes de cobrar ou receber.';
   function accountBelongsTo(account, spaceId) {
@@ -274,7 +297,7 @@ window.Clientes=(()=>{
   }
   function financialStatus(client, scoped = scopedScreen(), options = {}) {
     if (client?.customerDirectoryOnly) return unknown('O saldo precisa ser consultado no espaço de origem.');
-    if (scoped && (window.TeamAccess?.has?.('customers.receiveDebt') === false || window.OperationalReadPolicy?.restricted?.()))
+    if (scoped && !scopedBalanceAccess())
       return unknown('Seu perfil não pode consultar o Fiado neste espaço.');
     if (options.display) { const shared = sharedStatus(client); if (shared) return shared; }
     const credit = window.InstallmentCredit;
@@ -282,7 +305,7 @@ window.Clientes=(()=>{
     const closed = !account && closedOpeningStatus(client);
     if (closed) return closed;
     if (scoped) {
-      if (account && !accountBelongsTo(account, window.SpaceContext?.activeId?.())) return unknown(spaceAccountMessage);
+      if (account && !accountBelongsTo(account, activeSpace())) return unknown(spaceAccountMessage);
       if (!account && (Number(client?.saldo) !== 0 || window.InstallmentCredit?.has?.(client?.id))) return unknown();
     }
     if (!account && window.InstallmentCredit?.has?.(client?.id)) return unknown();
@@ -334,5 +357,5 @@ window.Clientes=(()=>{
       refreshScheduled = true;
       queueMicrotask(() => { refreshScheduled = false; if (localListBalances() && document.querySelector('#app .clients-page')) window.ClientesPage?.refresh?.(); });
     });
-  return{listar,obter,viewData,viewClient,scopedScreen,closedOpeningStatus,confirmSpaceAccount,accountBelongsTo,unassignedMarkup,originalAccountAction,legacyFiadoClosed,salvar,excluir,setActive,importar,ajustarSaldo,normalizePhone,financialStatus,listFinancialStatus,localListBalances,prepareList,prepareStrictList,sharedAccount,sharedStatus,listSummary,spaceReceivable,canEdit,canCreate,assertCanEdit,assertCanCreate,assertCanSave};
+  return{listar,obter,withListView,viewData,viewClient,scopedScreen,closedOpeningStatus,confirmSpaceAccount,accountBelongsTo,unassignedMarkup,originalAccountAction,legacyFiadoClosed,salvar,excluir,setActive,importar,ajustarSaldo,normalizePhone,financialStatus,listFinancialStatus,localListBalances,prepareList,prepareStrictList,sharedAccount,sharedStatus,listSummary,spaceReceivable,canEdit,canCreate,assertCanEdit,assertCanCreate,assertCanSave};
 })();
