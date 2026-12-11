@@ -1553,9 +1553,16 @@
         clearTimeout(clientSearchTimer);
         window.ClientesMobile?.setSearchTerm?.(value);
         window.ClientCloudPagination?.cancel?.();
-        clientSearchTimer = setTimeout(() => {
+        const search = () => {
           if (input.isConnected && input.value === value && Router.atual() === "clientes") window.ClientesMobile?.search(value);
-        }, 300);
+        };
+        const cloudSearchAvailable = () => navigator.onLine && window.SyncFirebase?.queryClientsPage;
+        // Retain the cloud debounce, even if the connection returns during the local delay.
+        const cloudDelay = 300, localDelay = 75;
+        clientSearchTimer = cloudSearchAvailable() ? setTimeout(search, cloudDelay) : setTimeout(() => {
+          if (cloudSearchAvailable()) clientSearchTimer = setTimeout(search, cloudDelay - localDelay);
+          else search();
+        }, localDelay);
       } else {
         clearTimeout(stableSearchTimer);
         stableSearchTimer = setTimeout(() => {
