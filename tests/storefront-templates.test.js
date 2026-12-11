@@ -146,7 +146,7 @@ test('cache: todo arquivo novo com etiqueta 243-tpl está na lista do service wo
   const list = new Set(vm.runInContext('ARQUIVOS', ctx).map(f => f.replace(/^\.\//, '')));
   const refs = new Set();
   for (const file of ['js/loja/storefront-pilot.js', 'js/loja/template-studio.js', 'js/online-store-ui.js']) {
-    for (const m of read(file).matchAll(/(?<=['"`}])([./a-z0-9_-]+\.(?:js|css)\?v=(?:243-tpl|24224-loja|24225-enq|24228-loja))['"`]/gi)) refs.add(path.posix.normalize(path.posix.join(m[1].startsWith('../') ? path.posix.dirname(file) : '.', m[1])).replace(/^\.\//, ''));
+    for (const m of read(file).matchAll(/(?<=['"`}])([./a-z0-9_-]+\.(?:js|css)\?v=(?:243-tpl|24224-loja|24225-enq|24228-loja|24230-studio))['"`]/gi)) refs.add(path.posix.normalize(path.posix.join(m[1].startsWith('../') ? path.posix.dirname(file) : '.', m[1])).replace(/^\.\//, ''));
   }
   assert.ok(refs.size >= 7, 'acha as referências');
   for (const ref of refs) { assert.ok(list.has(ref), `faltando no cache: ${ref}`); assert.ok(fs.existsSync(path.join(__dirname, '..', ref.split('?')[0])), `arquivo ausente: ${ref}`); }

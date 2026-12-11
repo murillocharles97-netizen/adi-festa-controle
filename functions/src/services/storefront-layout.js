@@ -122,9 +122,28 @@ function publicLayout(layout,{loyalty=false}={}){
     // Seções e categorias ocultas não vão para a loja pública.
     const cols=layout.collections?{collections:layout.collections.filter(c=>!c.hidden)}:{};
     const secs=layout.sections?{sections:layout.sections.filter(s=>!s.hidden&&(s.type!=='collection'||(cols.collections||[]).some(c=>c.id===s.collection)))}:{};
-    return {...layout,...home,...cols,...secs,banners:layout.banners.filter(b=>b.active&&(b.model!=='loyalty'||loyalty)).map(b=>b.target.type==='loyalty'&&!loyalty?{...b,target:{type:'catalog'}}:b)};
+    // Banner colocado num bloco próprio que está oculto: fica fora da loja (não volta para o carrossel), como na prévia.
+    const parked=new Set((layout.sections||[]).filter(s=>s.type==='banner'&&s.hidden).map(s=>s.banner));
+    return {...layout,...home,...cols,...secs,banners:layout.banners.filter(b=>b.active&&!parked.has(b.id)&&(b.model!=='loyalty'||loyalty)).map(b=>b.target.type==='loyalty'&&!loyalty?{...b,target:{type:'catalog'}}:b)};
   }
   const active=layout.slides.filter(s=>s.active);
   return {...layout,...(layout.home?{home:{...layout.home,placeholder:layout.home.search?layout.home.placeholder:'',featuredTitle:layout.featured?layout.home.featuredTitle:''}}:{}),slides:active,secondary:layout.secondary.active?layout.secondary:{active:false}};
 }
-module.exports={readLayout,publicLayout};
+// V242.30: versões anteriores do app não conhecem os blocos do Studio (banner entre as seções, fidelidade) nem os ajustes
+// por seção e salvariam o layout sem eles. Sem a marca do app novo, o servidor recoloca o que estava guardado.
+const STUDIO_TYPES=new Set(['banner','loyalty']);
+function keepStudioBlocks(prior,next,options={}){
+  if(prior?.version!==2||next?.version!==2||!Array.isArray(prior.sections)||!Array.isArray(next.sections))return next;
+  if(next.sections.some(s=>STUDIO_TYPES.has(s.type)||s.look))return next;
+  const looks=new Map(prior.sections.filter(s=>s.look).map(s=>[s.id,s.look]));
+  if(!looks.size&&!prior.sections.some(s=>STUDIO_TYPES.has(s.type)))return next;
+  const out=next.sections.map(s=>looks.has(s.id)?{...s,look:looks.get(s.id)}:s);
+  prior.sections.forEach((s,i)=>{
+    if(!STUDIO_TYPES.has(s.type)||out.some(x=>x.id===s.id))return;
+    let at=0;for(let j=i-1;j>=0;j--){const k=out.findIndex(x=>x.id===prior.sections[j].id);if(k>=0){at=k+1;break;}}
+    out.splice(at,0,s);
+  });
+  // Normaliza de novo: banner apagado no app antigo leva o bloco junto; limites continuam valendo.
+  return {...next,sections:Theme.extras({...next,sections:out},{productIds:options.productIds}).sections};
+}
+module.exports={readLayout,publicLayout,keepStudioBlocks};

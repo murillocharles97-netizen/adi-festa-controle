@@ -268,6 +268,50 @@ test('liberação própria dos templates: com só o editor de banners, o painel 
   assert.equal((await live()).storefrontLayout.theme.template, 'essencial');
 });
 
+test('V242.30 editor por blocos: grava no rascunho, publica separado, app anterior não apaga e outra empresa não mexe', async () => {
+  const f = await company({ granted: TPL }), other = await company({ granted: TPL });
+  const activated = await f.store.save(f.req({ ...f.params, action: 'activate' })), token = activated.store.publicToken;
+  const live = async () => (await db.doc('publicCatalogs/' + token).get()).data(), saved = async () => (await f.store.load(f.req({ spaceId: f.spaceId }))).store;
+  const save = (layout, extra = { layoutBlocks: 1 }) => saved().then(s => f.store.save(f.req({ ...f.params, action: 'save', revision: s.revision, ...extra, presentation: { storefrontLayout: layout } })));
+  const publish = () => saved().then(s => f.store.save(f.req({ ...f.params, action: 'publish', published: true, layoutBlocks: 1, revision: s.revision })));
+  const g = Theme.generate('essencial', { items: [{ productId: f.productId, category: 'Velas', productImage: '' }] });
+  const b3 = { ...banner(f.productId), id: 'b3', title: 'Faixa guardada' };
+  const plain = { ...g, version: 2, featured: true, banners: [banner(f.productId), b3] };
+  await save(plain); await publish();
+  const before = await live();
+  assert.ok(!before.storefrontLayout.sections.some(s => s.type === 'banner'));
+  // Rascunho com banner entre as seções, banner oculto, fidelidade e ajustes de título e cards.
+  const [first, ...rest] = g.sections;
+  const blocks = { ...plain, sections: [first, { id: 's-b1', type: 'banner', banner: 'b1', size: 'faixa', title: '', hidden: false },
+    { ...rest[0], look: { font: 'classica', card: 'g', colsM: 1 } }, { id: 's-b3', type: 'banner', banner: 'b3', size: 'medio', title: '', hidden: true },
+    { id: 's-loy', type: 'loyalty', title: 'Pontos', text: 'Troque por produtos', button: 'Ver', hidden: false }, ...rest.slice(1)] };
+  await save(blocks);
+  const draft = (await saved()).presentation.storefrontLayout;
+  assert.deepEqual(draft.sections.map(s => s.id), blocks.sections.map(s => s.id), 'blocos gravados no servidor, na ordem');
+  assert.deepEqual(draft.sections[2].look, { font: 'classica', card: 'g', colsM: 1 });
+  assert.deepEqual(await live(), before, 'loja publicada não muda antes de publicar');
+  await publish();
+  const pub = (await live()).storefrontLayout;
+  assert.deepEqual(pub.sections.filter(s => ['banner', 'loyalty'].includes(s.type)).map(s => s.id), ['s-b1', 's-loy'], 'bloco oculto não vai ao ar');
+  assert.deepEqual(pub.banners.map(b => b.id), ['b1'], 'banner do bloco oculto não volta para o carrossel');
+  // App anterior à V242.30: manda o layout sem blocos novos nem ajustes; o servidor mantém os dois.
+  const oldApp = { ...plain, sections: g.sections };
+  await save(oldApp, {});
+  const kept = (await saved()).presentation.storefrontLayout;
+  assert.deepEqual(kept.sections.map(s => s.id), blocks.sections.map(s => s.id), 'app anterior não apaga blocos');
+  assert.deepEqual(kept.sections[2].look, { font: 'classica', card: 'g', colsM: 1 }, 'app anterior não apaga ajustes');
+  // App anterior apagando um banner: o bloco dele sai junto.
+  await save({ ...oldApp, banners: [banner(f.productId)] }, {});
+  assert.ok(!(await saved()).presentation.storefrontLayout.sections.some(s => s.id === 's-b3'));
+  // App novo removendo os blocos de propósito: vale o que foi enviado.
+  await save({ ...plain, sections: g.sections });
+  const cleared = (await saved()).presentation.storefrontLayout;
+  assert.ok(!cleared.sections.some(s => ['banner', 'loyalty'].includes(s.type) || s.look));
+  // Outra empresa não grava nesta loja, nem com o próprio usuário.
+  await assert.rejects(f.store.save(f.req({ ...f.params, action: 'save', layoutBlocks: 1, revision: (await saved()).revision, presentation: { storefrontLayout: blocks } }, other.owner)));
+  assert.deepEqual((await saved()).presentation.storefrontLayout, cleared);
+});
+
 test('pedidos de nova senha: quem cuida de parte dos Espaços só vê os pedidos dos seus clientes', async () => {
   const f = await company({ granted: { storefront: true, consumerAccess: true } });
   const activated = await f.store.save(f.req({ ...f.params, action: 'activate' }));

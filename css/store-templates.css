@@ -122,3 +122,33 @@
   .sf[data-tpl] .sf-card-img { transition: transform .18s ease-out; }
   .sf[data-tpl] .sf-card-open:active .sf-card-img { transform: scale(.985); }
 }
+
+/* ---------- VECONI Studio (Fase 1): ajustes por seção e banners entre as seções ---------- */
+/* Só valem quando o lojista personaliza a seção; sem ajustes, cada template segue com a própria composição. */
+.sf[data-tpl] .tp-sec[data-ta="centro"] .tp-head { flex-direction: column; align-items: center; text-align: center; }
+.sf[data-tpl] .tp-sec[data-ta="inicio"] .tp-head { flex-direction: row; align-items: baseline; text-align: start; }
+.sf[data-tpl] .tp-sec[data-ta="inicio"] .tp-head h2::after { margin-inline: 0; }
+.sf[data-tpl] .tp-sec[data-bg] { padding: calc(var(--t-gap) * 1.4) 16px; margin-inline: -16px; background: var(--s-bg); color: var(--t-text); }
+@media (max-width: 719px) {
+  .sf[data-tpl] .tp-sec[data-cm]:not(.tp-rail) :is(.tp-row, .tp-grid) { grid-template-columns: repeat(var(--s-cm), minmax(0, 1fr)); }
+  .sf[data-tpl] .tp-sec[data-cm].tp-rail .tp-row { grid-auto-columns: calc((100% - var(--t-gap) * var(--s-cm)) / (var(--s-cm) + .25)); }
+}
+@media (min-width: 720px) {
+  .sf[data-tpl] .tp-sec[data-cd]:not(.tp-rail) :is(.tp-row, .tp-grid) { grid-template-columns: repeat(var(--s-cd), minmax(0, 1fr)); }
+  .sf[data-tpl] .tp-sec[data-cd].tp-rail .tp-row { grid-auto-columns: calc((100% - var(--t-gap) * (var(--s-cd) - 1)) / var(--s-cd)); margin-inline: 0; padding-inline: 0; }
+  .sf[data-tpl] .tp-sec[data-bg] { margin-inline: 0; padding: calc(var(--t-gap) * 1.8) calc(var(--t-gap) * 1.6); border-radius: calc(var(--t-r) + 6px); }
+}
+/* Card menor: textos e preço acompanham. */
+.sf[data-tpl] .tp-sec[data-cs="p"] .sf-card-name { font-size: 13.5px; }
+.sf[data-tpl] .tp-sec[data-cs="g"] .sf-card-name { font-size: 16.5px; }
+.sf[data-tpl] .tp-sec[data-cs="g"] .sf-card-price { font-size: 17px; }
+/* Banner individual: o mesmo componente do carrossel, em três alturas. */
+.sf[data-tpl] .tp-banner .sb { width: 100%; }
+.sf[data-tpl] .tp-banner[data-size="grande"] .sb { aspect-ratio: 16 / 9; }
+.sf[data-tpl] .tp-banner[data-size="medio"] .sb { aspect-ratio: 9 / 4; }
+.sf[data-tpl] .tp-banner[data-size="faixa"] .sb { aspect-ratio: 4 / 1; }
+@media (min-width: 720px) {
+  .sf[data-tpl] .tp-banner[data-size="grande"] .sb { aspect-ratio: 3 / 1; }
+  .sf[data-tpl] .tp-banner[data-size="medio"] .sb { aspect-ratio: 4 / 1; }
+  .sf[data-tpl] .tp-banner[data-size="faixa"] .sb { aspect-ratio: 8 / 1; }
+}

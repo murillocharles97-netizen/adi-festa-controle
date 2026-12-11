@@ -88,7 +88,22 @@
         info:{stock:typeof info.stock==='boolean'?info.stock:true,options:typeof info.options==='boolean'?info.options:true,desc:info.desc===true}},
       price:pick(t.price,CHOICES.price,base.price),points:pick(t.points,CHOICES.points,base.points),dark:pick(t.dark,CHOICES.dark,base.dark)};
   }
-  const SECTION_TYPES=Object.freeze({banners:'Banners',featured:'Destaques',categories:'Categorias em blocos',collection:'Categoria',all:'Todos os produtos'});
+  const SECTION_TYPES=Object.freeze({banners:'Banners',featured:'Destaques',categories:'Categorias em blocos',collection:'Categoria',all:'Todos os produtos',banner:'Banner',loyalty:'Programa de fidelidade'});
+  // VECONI Studio: blocos que podem se repetir (cada um aponta para um banner diferente) e ajustes visuais por seção.
+  // Tudo opcional: sem "look" a seção segue o template; lojas antigas continuam iguais.
+  const MULTI_SECTIONS=new Set(['banner']);
+  const BANNER_SIZES=Object.freeze({grande:'Grande',medio:'Médio',faixa:'Faixa'});
+  const LOOK_SECTIONS=new Set(['featured','collection','all','categories']);
+  const LOOK=Object.freeze({font:CHOICES.font,tsize:{p:'Pequeno',m:'Médio',g:'Grande'},weight:{leve:'Leve',normal:'Normal',forte:'Forte'},align:{inicio:'À esquerda',centro:'Centralizado'},
+    card:CHOICES.size,ratio:CHOICES.ratio,gap:CHOICES.density,display:{grade:'Grade',carrossel:'Carrossel'}});
+  const COLS_M=[1,2,3],COLS_D=[2,3,4,5,6];
+  function look(x){
+    if(!x||typeof x!=='object')return null;
+    const o={};for(const [k,list] of Object.entries(LOOK))if(Object.hasOwn(list,x[k]))o[k]=x[k];
+    const m=Number(x.colsM),d=Number(x.colsD),bg=hex(x.bg);
+    if(COLS_M.includes(m))o.colsM=m;if(COLS_D.includes(d))o.colsD=d;if(bg)o.bg=bg;
+    return Object.keys(o).length?o:null;
+  }
   const ids=(list,allowed,max=400)=>{const out=[],seen=new Set();for(const v of Array.isArray(list)?list:[]){const id=String(v||'');if(PID.test(id)&&!seen.has(id)&&(!allowed||allowed.has(id))){seen.add(id);out.push(id);}if(out.length>=max)break;}return out;};
   function collections(list,allowed){
     const out=[],seen=new Set();
@@ -100,15 +115,39 @@
     }
     return out;
   }
-  function sections(list,cols){
+  // bannerIds (Set, opcional): banners existentes no layout; um bloco de banner sem o banner dele é descartado.
+  function sections(list,cols,bannerIds){
     const out=[],seen=new Set(),colIds=new Set(cols.map(c=>c.id));
     for(const s of Array.isArray(list)?list:[]){
       if(!s||!ID.test(s.id||'')||seen.has(s.id)||!Object.hasOwn(SECTION_TYPES,s.type))continue;
-      if(s.type==='collection'?!colIds.has(s.collection)||out.some(x=>x.collection===s.collection):out.some(x=>x.type===s.type))continue;
-      seen.add(s.id);out.push({id:s.id,type:s.type,title:clean(s.title,60),hidden:s.hidden===true,...(s.type==='collection'?{collection:s.collection}:{})});
+      if(s.type==='collection'?!colIds.has(s.collection)||out.some(x=>x.collection===s.collection):s.type==='banner'?!ID.test(s.banner||'')||(bannerIds&&!bannerIds.has(s.banner))||out.some(x=>x.banner===s.banner):!MULTI_SECTIONS.has(s.type)&&out.some(x=>x.type===s.type))continue;
+      const lk=LOOK_SECTIONS.has(s.type)?look(s.look):null;
+      seen.add(s.id);out.push({id:s.id,type:s.type,title:clean(s.title,60),hidden:s.hidden===true,...(s.type==='collection'?{collection:s.collection}:{}),
+        ...(s.type==='banner'?{banner:s.banner,size:pick(s.size,BANNER_SIZES,'medio')}:{}),...(s.type==='loyalty'?{text:clean(s.text,110),button:clean(s.button,22)}:{}),...(lk?{look:lk}:{})});
       if(out.length>=24)break;
     }
     return out;
+  }
+  // Ajustes de uma seção na loja: variáveis CSS do próprio template (só sobrescreve o que o lojista mudou),
+  // estilo do título e cores legíveis sobre o fundo escolhido. v = vars(theme).
+  function sectionLook(s,v){
+    const k=s?.look;if(!k)return {attrs:'',style:'',title:'',display:''};
+    const css={},attrs=[];
+    if(k.card){const [col,mcol]=SIZES[k.card];css['--t-col']=col+'px';css['--t-mcol']=mcol;attrs.push(`data-cs="${k.card}"`);}
+    if(k.colsM){css['--t-mcol']=k.colsM;css['--s-cm']=k.colsM;attrs.push('data-cm');}
+    if(k.colsD){css['--s-cd']=k.colsD;attrs.push('data-cd');}
+    if(k.ratio){const r=RATIOS[k.ratio];css['--t-ratio']=r.css;css['--t-ratio-n']=r.n;}
+    if(k.gap){const [gap,sec]=DENSITY[k.gap];css['--t-gap']=gap+'px';css['--t-sec']=sec+'px';}
+    if(k.bg){
+      const bg=k.bg,text=ensure(mix(readable(bg),bg,0.12),bg,7),accent=v?.theme?.colors?.accent||text;
+      Object.assign(css,{'--s-bg':bg,'--t-page':bg,'--t-ink':text,'--t-text':text,'--t-text2':ensure(mix(text,bg,0.32),bg,4.5),'--t-accent-text':ensure(accent,bg,4.5)});attrs.push('data-bg');
+    }
+    const f=k.font?FONTS[k.font]:null,tcss={};
+    if(f){tcss['font-family']=f[0];tcss['letter-spacing']=f[2];tcss['font-weight']=f[1];}
+    if(k.weight)tcss['font-weight']={leve:500,normal:650,forte:850}[k.weight];
+    if(k.tsize&&k.tsize!=='m')tcss['font-size']=k.tsize==='p'?'clamp(17px, 2vw, 21px)':'clamp(25px, 3.6vw, 40px)';
+    if(k.align)attrs.push(`data-ta="${k.align}"`);
+    return {attrs:attrs.length?' '+attrs.join(' '):'',style:style(css),title:style(tcss),display:k.display||''};
   }
   // Enquadramento de um lugar da loja: encaixe ("" = padrão do template), posição, zoom e margem interna (só se > 0).
   // A foto exclusiva da loja guarda também o do destaque (featured); a do cadastro guarda os dela no produto.
@@ -130,7 +169,8 @@
     if(input.theme)out.theme=theme(input.theme);
     const cols=Array.isArray(input.collections)?collections(input.collections,productIds):null;
     if(cols)out.collections=cols;
-    if(Array.isArray(input.sections))out.sections=sections(input.sections,cols||[]);
+    const bannerIds=Array.isArray(input.banners)?new Set(input.banners.map(b=>b?.id).filter(Boolean)):null;
+    if(Array.isArray(input.sections))out.sections=sections(input.sections,cols||[],bannerIds);
     if(input.photos&&typeof input.photos==='object')out.photos=photos(input.photos,productIds);
     return out;
   }
@@ -208,5 +248,5 @@
     return out;
   }
 
-  return Object.freeze({TEMPLATES,CHOICES,RATIOS,SECTION_TYPES,hex,contrast,mix,readable,ensure,legible,lum,isDark,saturation,palette,theme,collections,sections,photos,extras,members,vars,style,generate});
+  return Object.freeze({TEMPLATES,CHOICES,RATIOS,SECTION_TYPES,BANNER_SIZES,LOOK,COLS_M,COLS_D,look,sectionLook,hex,contrast,mix,readable,ensure,legible,lum,isDark,saturation,palette,theme,collections,sections,photos,extras,members,vars,style,generate});
 });

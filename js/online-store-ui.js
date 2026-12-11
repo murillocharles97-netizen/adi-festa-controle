@@ -160,7 +160,7 @@
       payload.settings=M.settings({...d.settings,checkoutEnabled:store()?.checkoutEnabled===true});
       const revision=store()?.revision||0;
       let result;
-      try{result=await call('saveOnlineStore',{...c,action:'save',revision,...payload});}
+      try{result=await call('saveOnlineStore',{...c,action:'save',revision,layoutBlocks:1,...payload});}
       catch(error){
         if(codeOf(error)!=='aborted'||!ops.some(op=>op.t==='storefrontLayout'))throw error;
         const remote=await call('getOnlineStore',c);
@@ -224,7 +224,8 @@
   }
   function afterPaint(region){
     if((region==='all'||region==='view')&&state.view==='products'&&status()!=='new')mountGrid();
-    if(region!=='head'&&region!=='save'){mountPreviews();mountStudio();}
+    if(region!=='head'&&region!=='save'){mountPreviews();mountStudio();mountEditor();}
+    if(region==='save'||region==='head')storeEditor?.status();
     if(state.sheet?.type==='organize'&&(region==='sheet'||region==='all'))bindSortables();
   }
 
@@ -256,8 +257,8 @@
   }
   function view(){
     if(status()==='new')return `<div data-region="main">${createView()}</div>`;
-    const side=['home','design','layout','banners'].includes(state.view);
-    return `${['design','layout','banners'].includes(state.view)?`<button type="button" class="lo-btn lo-btn-quiet lo-fab" data-act="fullpreview">${icon('smartphone')}<span>Ver prévia</span></button>`:''}<div class="lo-layout lo-layout-${state.view}"><div class="lo-main" data-region="main">${mainContent()}</div>${side?`<aside class="lo-side">${previewPanel()}</aside>`:''}</div>`;
+    const editor=state.view==='layout'&&studioOn(),side=['home','design','layout','banners'].includes(state.view)&&!editor;
+    return `${['design','layout','banners'].includes(state.view)&&!editor?`<button type="button" class="lo-btn lo-btn-quiet lo-fab" data-act="fullpreview">${icon('smartphone')}<span>Ver prévia</span></button>`:''}<div class="lo-layout lo-layout-${state.view}"><div class="lo-main" data-region="main">${mainContent()}</div>${side?`<aside class="lo-side">${previewPanel()}</aside>`:''}</div>`;
   }
   function mainContent(){if(status()==='new')return createView();
     // Empresas sem a liberação de templates: o painel de sempre (quatro áreas).
@@ -273,7 +274,8 @@
   const studioOn=()=>tplOn()&&status()!=='new';
   function appearanceView(){return studioOn()?`<div class="lo-studio" data-studio="design"><div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Carregando templates…</div></div>${designView(true)}`:designView();}
   function layoutView(){
-    if(studioOn())return `<div class="lo-studio" data-studio="layout"><div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Carregando organização…</div></div>`;
+    // VECONI Studio: editor da página por blocos (carregado só aqui).
+    if(studioOn())return `<div class="se-host" data-store-editor><div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Carregando o editor da página…</div></div>`;
     return `<section class="lo-panel" aria-labelledby="lo-org-title"><header class="lo-panel-head"><div><h2 id="lo-org-title">Categorias e ordem dos produtos</h2><p>Renomeie categorias e escolha a ordem em que aparecem na loja.</p></div></header><button type="button" class="lo-btn lo-btn-quiet" data-act="organize" ${state.sel.size?'':'disabled'}>${icon('arrow-up-down')}<span>Organizar categorias e produtos</span></button></section>`;
   }
   function bannersView(){return `${layoutEditor()}${studioOn()?'<div class="lo-studio" data-studio="banners"></div>':''}`;}
@@ -297,7 +299,7 @@
       touched:()=>{buildIndex();if(store()?.published)state.unpublished=true;paint('save');paint('head');sendPreview();}};
   }
   // Mesmo endereço-base dos outros recursos da loja (ex.: QR Code), para funcionar fora da raiz do app.
-  const studioUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/template-studio.js?v=24225-enq`,document.baseURI).href;
+  const studioUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/template-studio.js?v=24230-studio`,document.baseURI).href;
   function mountStudioThen(fn){if(studio)return fn(studio);studioLoading||=import(studioUrl()).then(m=>{studio=m.createStudio(studioApi());});studioLoading.then(()=>studio&&fn(studio)).catch(()=>toast('Não foi possível abrir o editor de fotos.',true));}
   function mountStudio(){
     const els=document.querySelectorAll('#store-v2 [data-studio]');if(!els.length||!studioOn())return;
@@ -307,6 +309,27 @@
       studioLoading.then(()=>{if(studio)mountStudio();});return;
     }
     els.forEach(el=>studio.mount(el,el.dataset.studio));
+  }
+  /* ---------- VECONI Studio: editor por blocos (módulo carregado só na aba Layout) ---------- */
+  let storeEditor=null,editorLoading=null,editorBev=null,editorFrom='home';
+  const editorUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/store-editor.js?v=24230-studio`,document.baseURI).href;
+  function editorApi(){
+    return {...studioApi(),studio,bannerCtx:()=>bannerCtx(),previewSrc:()=>previewSrc()+'&studio=1',sendPreview:()=>sendPreview(),schedulePreview:()=>schedulePreview(true),
+      flush:async()=>{if(state.saveState==='error')state.saveState='pending';await flush();},
+      saveInfo:()=>({readonly:!owner(),busy:!!state.busy,error:state.saveState==='error',pending:!!(state.ops.length||state.inflight),unpublished:pendingPublish(),published:store()?.published===true}),
+      // Mesmo editor de banners da aba Banners, aberto num diálogo já no banner escolhido.
+      bannerEditor:(el,id)=>{const session=currentLayout();
+        if(editorBev?.session!==session)editorBev={session,ui:window.StoreBannerEditor.create({layout:()=>session.value,ctx:bannerCtx,upload:uploadBannerImage,changed:()=>{bannerCtxCache=null;changedLayout();},save:async()=>{if(state.saveState==='error')state.saveState='pending';await flush();},readOnly:()=>!owner()||state.busy,toast:(m,e)=>toast(m,e)})};
+        if(id)editorBev.ui.select(id);editorBev.ui.mount(el);},
+      back:()=>goView(editorFrom==='layout'?'home':editorFrom)};
+  }
+  function mountEditor(){
+    const el=document.querySelector('#store-v2 [data-store-editor]');
+    if(!el||!studioOn()){storeEditor?.leave();return;}
+    mountStudioThen(()=>{
+      editorLoading||=import(editorUrl()).then(m=>{storeEditor=m.createStoreEditor(editorApi());});
+      editorLoading.then(()=>{if(storeEditor&&el.isConnected)storeEditor.mount(el);}).catch(e=>{editorLoading=null;console.warn('[Store editor]',e?.message);el.innerHTML='<div class="lo-panel lo-fatal"><p>Não foi possível abrir o editor da página. Verifique a conexão e tente de novo.</p></div>';});
+    });
   }
   const initials=name=>String(name||'Loja').trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase()||'L';
   function emptySpaces(){return '<div class="lo-panel lo-fatal"><h2>Nenhum espaço disponível para a loja</h2><p>A loja online é criada por espaço. Peça ao proprietário acesso a um espaço com produtos e vendas.</p></div>';}
@@ -336,7 +359,7 @@
     try{
       const settings=M.settings({publicName:name,contactPhone:phone?K.formatPhone(phone):'',instagram:brand.instagram||'',address:brand.address||'',primaryColor:K.PALETTES[0].primary,secondaryColor:K.PALETTES[0].secondary,pickupEnabled:true,deliveryEnabled:false});
       const payload=K.savePayload({slug,settings,productIds:ids,presentation:{products:{},categories:[]}});
-      const r=await call('saveOnlineStore',{...c,action:'save',revision:0,...payload});
+      const r=await call('saveOnlineStore',{...c,action:'save',revision:0,layoutBlocks:1,...payload});
       if(ticket!==state.sequence)return;
       if(!confirmsDraft(r?.store,payload,0))throw Error('O servidor não confirmou a criação. Recarregue para conferir.');
       state.data.store=r.store;state.base=K.draftFromStore(r.store,spaceName());state.errors={};refreshDraft();state.view=ids.length?'design':'products';
@@ -634,8 +657,9 @@
   }
   const supportsLayout = () => state.data?.storefrontLayoutVersion >= 1 || (v2Layout() && owner());
   function changedLayout() {
+    const full=previewFull;
     if(supportsLayout())queue({t:'storefrontLayout',value:structuredClone(currentLayout().value)});
-    schedulePreview();
+    previewFull=full;schedulePreview(true);
   }
   function refreshLayoutEditor() {
     const panel=document.querySelector('#store-v2 .lo-banners');
@@ -800,13 +824,17 @@
       <div class="lo-stage is-${state.device}" data-stage><div class="lo-device"><iframe class="lo-preview-frame" src="${esc(previewSrc())}" title="Prévia da loja como o cliente vê" loading="lazy"></iframe></div></div>
       <button type="button" class="lo-btn lo-btn-quiet lo-btn-wide" data-act="fullpreview">${icon('maximize-2')}<span>Abrir prévia em tela cheia</span></button></section>`;
   }
+  // Ajuste só de layout (editor por blocos, banners) não muda produtos: reaproveita a lista já montada.
+  let previewItems=null,previewFull=true;
   function previewCatalog(bannerOnly=false){
     const d=state.draft;let s;try{s=M.settings(d.settings);}catch{s={...d.settings};}
-    const items=(bannerOnly?[]:d.productIds).map(id=>index.byId.get(id)).filter(Boolean).map(p=>{
+    const reuse=!bannerOnly&&!previewFull&&previewItems?.index===index&&previewItems.space===state.spaceId;
+    const items=reuse?previewItems.items:(bannerOnly?[]:d.productIds).map(id=>index.byId.get(id)).filter(Boolean).map(p=>{
       const raw=index.local.products.get(p.id);let item=null;
       if(raw)try{item=M.product(raw,index.local.variants,d.presentation);}catch{item=null;}
       if(!item){const x=pres(p.id);item={...p.src,category:x.category||p.baseCategory,featured:!!x.featured,displayOrder:Number(x.order||0),active:true};}
       return item;});
+    if(!bannerOnly&&!reuse)previewItems={space:state.spaceId,index,items};
     let categories=[];try{categories=M.publicPresentation(d.presentation).categories;}catch{}
     return {preview:true,previewTheme:document.documentElement.dataset.theme,schemaVersion:6,catalogType:'space_store',businessId:business(),spaceId:state.spaceId,...s,publicName:s.publicName||spaceName(),publicSettings:s,items,categories,banners:[],storefrontLayout:tplOn()?currentLayout().value:withoutTemplate(currentLayout().value),previewSlide:currentLayout().index,
       ...(state.data.pilot?.storefront?{storefrontPilot:{visual:2,consumerAccess:state.data.pilot.consumerAccess===true,onlineLoyalty:state.data.pilot.onlineLoyalty===true}}:{}),
@@ -820,10 +848,13 @@
       if(!f.getClientRects().length)return;
       const bannerOnly=f.classList.contains('lo-banner-stage');
       if(!snapshots.has(bannerOnly))snapshots.set(bannerOnly,previewCatalog(bannerOnly));
-      try{f.contentWindow?.postMessage({type:'veconi-store-preview',catalog:snapshots.get(bannerOnly)},location.origin);}catch{}
+      const studioMsg=f.classList.contains('se-frame')?storeEditor?.payload():null;
+      try{f.contentWindow?.postMessage({type:'veconi-store-preview',catalog:snapshots.get(bannerOnly),...(studioMsg?{studio:studioMsg}:{})},location.origin);}catch{}
     });
+    previewFull=false;
   }
-  function schedulePreview(){clearTimeout(previewTimer);previewTimer=setTimeout(sendPreview,140);}
+  // layoutOnly: a alteração não mexe em produtos (a próxima prévia reaproveita a lista); qualquer outra refaz tudo.
+  function schedulePreview(layoutOnly=false){if(!layoutOnly)previewFull=true;clearTimeout(previewTimer);previewTimer=setTimeout(sendPreview,140);}
   function mountPreviews(){
     mountBannerEditor();
     window.StoreCustomerAccessAdmin?.mountRequests?.(document.querySelector('#store-v2 [data-store-access-requests]'));
@@ -875,7 +906,7 @@
     try{
       payload.settings=M.settings({...d.settings,checkoutEnabled:store()?.checkoutEnabled===true});
       const revision=store()?.revision||0;
-      const r=await call('saveOnlineStore',{...c,action:'publish',confirmed:true,published:wanted,revision,...(explicit?payload:{})});
+      const r=await call('saveOnlineStore',{...c,action:'publish',confirmed:true,published:wanted,revision,layoutBlocks:1,...(explicit?payload:{})});
       if(ticket!==state.sequence)return;
       if(r?.store?.published!==wanted||!confirmsDraft(r.store,payload,revision))throw Error('O servidor não confirmou a publicação. Recarregue a loja para conferir.');
       state.data.store=r.store;state.base=K.draftFromStore(r.store,spaceName());refreshDraft();
@@ -927,7 +958,7 @@
   /* ---------- Eventos (delegação: um ouvinte por raiz) ---------- */
   function toast(message,error=false){const el=document.querySelector('#store-v2 .lo-toast');if(!el){window.Utils?.toast?.(message,error);return;}el.textContent=message;el.classList.toggle('is-error',!!error);el.classList.add('is-on');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('is-on'),error?6000:3200);}
   function goView(v,focus){
-    if(state.view===v&&!focus)return;state.view=v;state.selecting=false;state.picked=new Set();
+    if(state.view===v&&!focus)return;if(v==='layout')editorFrom=state.view;state.view=v;state.selecting=false;state.picked=new Set();
     if(['layout','banners'].includes(v))void checkLayoutSupport(state.data,state.sequence,scope());
     paint('view');
     document.querySelectorAll('#store-v2 .lo-tabs [data-v]').forEach(b=>b.setAttribute('aria-current',b.dataset.v===v?'page':'false'));

@@ -4,7 +4,7 @@ const {HttpsError}=require('firebase-functions/v2/https');
 const {assertWritable,validId}=require('./workspace-reset-policy');
 const {computeAccess}=require('./subscription-service');
 const Model=require('../shared/online-store');
-const {readLayout,publicLayout}=require('./storefront-layout');
+const {readLayout,publicLayout,keepStudioBlocks}=require('./storefront-layout');
 const {readStorePilot}=require('./store-pilot-grants');
 const {loyaltyPlanAllows,projectPublishedOffers}=require('./online-loyalty-config');
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -167,6 +167,8 @@ function onlineStoreService(db){
         if(existing?.catalogSettings?.bannerUrl)legacyImages.add(existing.catalogSettings.bannerUrl);
         const prior=presentation.storefrontLayout;
         let next=readLayout(input.presentation.storefrontLayout,c,legacyImages,{productIds:new Set(ids)});
+        // App anterior à V242.30 (sem a marca layoutBlocks): não apaga blocos e ajustes do editor por blocos.
+        if(input.layoutBlocks!==1)next=keepStudioBlocks(prior,next,{productIds:new Set(ids)});
         // Sem a liberação de templates, o painel de antes não mexe no template guardado: ele fica como estava.
         if(next.version===2&&pilot.templates!==true){
           const kept=prior?.version===2?prior:presentation.storefrontLayoutV2||{};

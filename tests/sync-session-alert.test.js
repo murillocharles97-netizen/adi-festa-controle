@@ -71,6 +71,8 @@ test('session hotfix keeps app/SW version and both Sync singleton imports aligne
     else if (appVersion === '242.28' && url !== buildUrl) assert.equal(pin, '24227-perf');
     // V242.28.1 (erro de console antes do login na Loja Online) também mantém os módulos de Sync da V242.27.
     else if (appVersion === '242.28.1' && url !== buildUrl) assert.equal(pin, '24227-perf');
+    // V242.30 (VECONI Studio fase 1) muda só a loja e mantém os módulos de Sync e Auth da V242.29.
+    else if (appVersion === '242.30' && url !== buildUrl) assert.equal(pin, '24229-perf');
     else assert.match(pin || '', new RegExp(`^${releaseTag}(?:-[\\w-]+)?$`), `${url} must use the current release tag`);
     assert.ok(precache.includes(url), `${url} must be precached under the exact versioned URL`);
   }

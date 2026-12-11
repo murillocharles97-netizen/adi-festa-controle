@@ -2,10 +2,10 @@
 // (telefone + senha) e troca de pontos. Só carrega quando a publicação traz storefrontPilot, ou seja,
 // em empresas liberadas no painel master. A compra em reais continua no fluxo atual da loja.
 // Templates (Essencial, Criativo, Imersivo): só quando o layout publicado traz "theme"; sem ele, o visual Vitrine de antes.
-import '../../functions/src/shared/storefront-theme.js?v=24225-enq';
+import '../../functions/src/shared/storefront-theme.js?v=24230-studio';
 const B = window.StoreBanners;
 const T = window.StorefrontTheme;
-const TPL_CSS = { base: './css/store-templates.css?v=24228-loja', essencial: './css/store-tpl-essencial.css?v=24228-loja', criativo: './css/store-tpl-criativo.css?v=24228-loja', imersivo: './css/store-tpl-imersivo.css?v=24225-enq' };
+const TPL_CSS = { base: './css/store-templates.css?v=24230-studio', essencial: './css/store-tpl-essencial.css?v=24228-loja', criativo: './css/store-tpl-criativo.css?v=24228-loja', imersivo: './css/store-tpl-imersivo.css?v=24225-enq' };
 const cssLoads = new Map();
 // Só o CSS do template em uso é baixado. A primeira pintura espera o arquivo (no máximo 1,5 s) para não piscar sem estilo.
 function loadCss(href) {
@@ -155,19 +155,24 @@ export function createPilot(api) {
     criativo: { featured: () => 'tp-mosaic', col: n => n % 2 ? 'tp-grade tp-varied' : 'tp-rail tp-band' },
     imersivo: { featured: () => 'tp-spot', col: () => 'tp-rail tp-depth' }
   };
-  function block(kind, title, items, card, more, n = 0, extra = '') {
+  // VECONI Studio: ajustes da seção (sec.look) entram como variáveis do próprio template; "Grade" ou "Carrossel" troca a forma.
+  const sx = sec => T.sectionLook(sec, theme());
+  const blockAttr = sec => sec?.id ? ` data-block="${esc(sec.id)}"` : '';
+  const headTitle = (tag, id, title, lk) => `<${tag}${id ? ` id="${id}"` : ''} tabindex="-1"${lk.title ? ` style="${esc(lk.title)}"` : ''}>${esc(title)}</${tag}>`;
+  function block(kind, title, items, card, more, n = 0, extra = '', sec = null) {
     if (!items.length) return '';
-    const shape = SHAPE[theme().theme.template]?.[kind === 'featured' ? 'featured' : 'col']?.(n) || '';
+    const lk = sx(sec), base = SHAPE[theme().theme.template]?.[kind === 'featured' ? 'featured' : 'col']?.(n) || '';
+    const shape = lk.display === 'carrossel' ? 'tp-rail' : lk.display === 'grade' ? 'tp-grade' : base;
     // Na grade de tamanhos variados o primeiro card ocupa duas colunas: 7 produtos fecham as fileiras.
     const shown = items.slice(0, shape.includes('tp-varied') ? HOME_LIMIT - 1 : HOME_LIMIT), id = `tp-${kind}-${Math.random().toString(36).slice(2, 7)}`;
-    return `<section class="sf-section tp-sec tp-${kind} ${shape}${extra}" aria-labelledby="${id}"><header class="sf-section-head tp-head"><h2 id="${id}" tabindex="-1">${esc(title)}</h2>${more && items.length > shown.length ? `<button type="button" class="tp-more" data-cat="${esc(more)}">Ver todos <span>(${items.length})</span></button>` : ''}</header>
+    return `<section class="sf-section tp-sec tp-${kind} ${shape}${extra}" aria-labelledby="${id}"${blockAttr(sec)}${lk.attrs}${lk.style ? ` style="${esc(lk.style)}"` : ''}><header class="sf-section-head tp-head">${headTitle('h2', id, title, lk)}${more && items.length > shown.length ? `<button type="button" class="tp-more" data-cat="${esc(more)}">Ver todos <span>(${items.length})</span></button>` : ''}</header>
       <div class="tp-row" data-n="${shown.length}">${shown.map((i, k) => card(i, (k === 0 ? 'tp-first' : '') + (kind === 'featured' ? ' tp-feat' : ''))).join('')}</div></section>`;
   }
-  function tiles(title, extra = '') {
-    const list = collections().filter(c => c.menu).map(c => ({ c, items: members(c) })).filter(x => x.items.length);
+  function tiles(title, extra = '', sec = null) {
+    const list = collections().filter(c => c.menu).map(c => ({ c, items: members(c) })).filter(x => x.items.length), lk = sx(sec);
     if (list.length < 2) return '';
     const img = items => { const i = items.find(x => photo(x)?.src || x.productImage); const src = i ? (photo(i)?.src || i.productImage) : ''; return src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : ''; };
-    return `<section class="sf-section tp-sec tp-cats${extra}" aria-label="${esc(title || 'Categorias')}">${title ? `<header class="sf-section-head tp-head"><h2>${esc(title)}</h2></header>` : ''}<div class="tp-tiles">${list.map(({ c, items }, n) => `<button type="button" class="tp-tile" data-cat="col:${esc(c.id)}" style="--n:${n % 4}"><span class="tp-tile-img">${img(items)}</span><b>${esc(c.name)}</b><small>${items.length} ${items.length === 1 ? 'produto' : 'produtos'}</small></button>`).join('')}</div></section>`;
+    return `<section class="sf-section tp-sec tp-cats${extra}" aria-label="${esc(title || 'Categorias')}"${blockAttr(sec)}${lk.attrs}${lk.style ? ` style="${esc(lk.style)}"` : ''}>${title ? `<header class="sf-section-head tp-head">${headTitle('h2', '', title, lk)}</header>` : ''}<div class="tp-tiles">${list.map(({ c, items }, n) => `<button type="button" class="tp-tile" data-cat="col:${esc(c.id)}" style="--n:${n % 4}"><span class="tp-tile-img">${img(items)}</span><b>${esc(c.name)}</b><small>${items.length} ${items.length === 1 ? 'produto' : 'produtos'}</small></button>`).join('')}</div></section>`;
   }
   // Página inicial montada pelas seções do template. ctx: card(), visible() (lotes), featured e sortItems da loja.
   function home(ctx) {
@@ -184,10 +189,12 @@ export function createPilot(api) {
     return secs.map((s, n) => {
       const after = hero && n === 1 ? ' tp-after-hero' : '';
       if (s.type === 'banners') return n === 0 ? '' : banners('main');
-      if (s.type === 'featured') return layout.featured === false ? '' : block('featured', s.title || layout.home?.featuredTitle || 'Destaques', ctx.featured, ctx.card, '', 0, after);
-      if (s.type === 'categories') return tiles(s.title, after);
-      if (s.type === 'collection') { const c = collections().find(x => x.id === s.collection); return c ? block('col', s.title || c.name, members(c), ctx.card, `col:${c.id}`, cols++, after) : ''; }
-      if (s.type === 'all') { const items = ctx.sortItems(live()); return items.length ? `<section class="sf-section tp-sec tp-all${after}" aria-labelledby="tp-all"><header class="sf-section-head tp-head"><h2 id="tp-all" tabindex="-1">${esc(s.title || 'Todos os produtos')}</h2></header><div class="sf-grid tp-grid">${ctx.visible(items).map(i => ctx.card(i)).join('')}</div></section>` : ''; }
+      if (s.type === 'banner') return bannerBlock(s, after);
+      if (s.type === 'loyalty') return loyaltyBlock(s, after);
+      if (s.type === 'featured') return layout.featured === false ? '' : block('featured', s.title || layout.home?.featuredTitle || 'Destaques', ctx.featured, ctx.card, '', 0, after, s);
+      if (s.type === 'categories') return tiles(s.title, after, s);
+      if (s.type === 'collection') { const c = collections().find(x => x.id === s.collection); return c ? block('col', s.title || c.name, members(c), ctx.card, `col:${c.id}`, cols++, after, s) : ''; }
+      if (s.type === 'all') { const items = ctx.sortItems(live()), lk = sx(s); return items.length ? `<section class="sf-section tp-sec tp-all${after}" aria-labelledby="tp-all"${blockAttr(s)}${lk.attrs}${lk.style ? ` style="${esc(lk.style)}"` : ''}><header class="sf-section-head tp-head">${headTitle('h2', 'tp-all', s.title || 'Todos os produtos', lk)}</header><div class="sf-grid tp-grid">${ctx.visible(items).map(i => ctx.card(i)).join('')}</div></section>` : ''; }
       return '';
     }).join('');
   }
@@ -231,9 +238,25 @@ export function createPilot(api) {
   }
   // slot "top": acima da vitrine (padrão). Com template, os banners podem ir para outra posição da página ("main").
   function banners(slot = 'top') {
-    if (designed()) { const i = homeSections().findIndex(s => s.type === 'banners'); if (i < 0 || (i === 0) !== (slot === 'top')) return ''; }
-    const html = B.rail(layout(), bannerContext());
-    return html ? `<div class="${slot === 'top' ? 'vt-wrap ' : 'tp-sec '}vt-banners" ${api.query() || api.category() ? 'hidden' : ''}>${html}</div>` : '';
+    let sec = null;
+    if (designed()) { const list = homeSections(), i = list.findIndex(s => s.type === 'banners'); if (i < 0 || (i === 0) !== (slot === 'top')) return ''; sec = list[i]; }
+    // Banners colocados em um bloco próprio (entre as seções) saem do carrossel, mesmo com o bloco oculto.
+    const l = layout(), own = new Set((designed()?.sections || []).filter(s => s.type === 'banner').map(s => s.banner));
+    const html = B.rail(own.size ? { ...l, banners: (l.banners || []).filter(b => !own.has(b.id)) } : l, bannerContext());
+    return html ? `<div class="${slot === 'top' ? 'vt-wrap ' : 'tp-sec '}vt-banners"${blockAttr(sec)} ${api.query() || api.category() ? 'hidden' : ''}>${html}</div>` : '';
+  }
+  // Banner individual entre as seções: o mesmo componente do carrossel, com tamanho próprio (Grande, Médio ou Faixa).
+  function bannerBlock(s, after = '') {
+    const b = (layout().banners || []).find(x => x.id === s.banner), ctx = bannerContext();
+    if (!b || B.problem(B.normalize(b) || b, ctx)) return '';
+    return `<div class="tp-sec tp-banner${after}" data-size="${esc(s.size || 'medio')}"${blockAttr(s)} ${api.query() || api.category() ? 'hidden' : ''}>${B.render(b, ctx)}</div>`;
+  }
+  // Programa de fidelidade: só com a fidelidade ligada na loja. Saldo e produtos resgatáveis vêm do mesmo banner de pontos.
+  function loyaltyBlock(s, after = '') {
+    if (!loyalty()) return '';
+    const pal = B.palettes(theme()?.theme.colors.accent || '#c23b6a').find(p => p.id === 'pontos');
+    const html = B.render({ id: 'loy-' + s.id, model: 'loyalty', title: s.title || 'Seus pontos viram produtos', text: s.text || '', button: s.button || 'Ver meus pontos', target: { type: 'loyalty' }, images: [], ...(pal ? { colors: { bg: pal.bg, fg: pal.fg } } : {}) }, bannerContext());
+    return html ? `<div class="tp-sec tp-banner tp-loyalty${after}" data-size="medio"${blockAttr(s)} ${api.query() || api.category() ? 'hidden' : ''}>${html}</div>` : '';
   }
   function setupRails() {
     s.timers.forEach(clearInterval); s.timers = [];

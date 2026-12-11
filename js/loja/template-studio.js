@@ -1,7 +1,7 @@
 // VECONI Loja Online — estúdio do lojista: templates, personalização, seções, categorias da loja, fotos e guias.
 // Carregado só quando a área abre (js/online-store-ui.js). Tudo fica no rascunho do layout V2 até "Publicar".
 // Aparência nunca muda preço, estoque, pontos ou regras de fidelidade: só como a loja mostra esses dados.
-import '../../functions/src/shared/storefront-theme.js?v=24225-enq';
+import '../../functions/src/shared/storefront-theme.js?v=24230-studio';
 import '../photo-guide.js?v=24225-enq';
 
 const T = window.StorefrontTheme;
@@ -243,7 +243,8 @@ export function createStudio(api) {
       <div class="ts-guide-actions"><button type="button" class="lo-btn lo-btn-quiet" data-ts="copy-banner" data-v="${ui.model}">${icon('copy')}<span>Copiar prompt para IA</span></button><small>Sugestão para qualquer template. ${ui.model === 'art' ? 'Na arte própria, os textos fazem parte da imagem.' : 'A IA não precisa escrever textos: o banner já tem título e botão.'}</small></div></section>`;
   }
 
-  function html(area) { return area === 'design' ? designHtml() : area === 'layout' ? layoutHtml() : bannersHtml(); }
+  // 'header' e 'collections' servem ao editor por blocos (VECONI Studio), que reaproveita os mesmos controles.
+  function html(area) { return area === 'design' ? designHtml() : area === 'layout' ? layoutHtml() : area === 'header' ? (th() ? headerGroup() : '') : area === 'collections' ? collectionsPanel() : bannersHtml(); }
 
   /* ---------- Gerar, trocar e desfazer ---------- */
   const KEYS = ['theme', 'sections', 'collections', 'banners', 'photos'];
@@ -478,5 +479,7 @@ export function createStudio(api) {
       el.addEventListener('click', onClick); el.addEventListener('input', onInput); el.addEventListener('change', onChange); el.addEventListener('toggle', onToggle, true);
     }
   }
-  return { mount, photo, prompts: { productPrompt, bannerPrompt } };
+  // parts: peças do estúdio usadas pelo editor por blocos (js/loja/store-editor.js), sem duplicar lógica.
+  return { mount, photo, prompts: { productPrompt, bannerPrompt },
+    parts: { save, rerender, dialog, editCollection, uniqueId, copy, productPrompt: p => productPrompt({ product: p, store: store(), ratio: th()?.card.ratio || 'quadrado' }), bannerPrompt: m => bannerPrompt({ model: m, store: store() }), guide: () => BANNER_GUIDE } };
 }

@@ -35,7 +35,7 @@ const v2=()=>Number(catalog?.schemaVersion)>=6;
 const vitrine=()=>!!pilot&&catalog?.storefrontPilot?.visual===2;
 function ensurePilot(){
   if(pilot||catalog?.storefrontPilot?.visual!==2||!window.StoreBanners)return Promise.resolve(pilot);
-  pilotLoading||=import('./loja/storefront-pilot.js?v=24228-loja').then(m=>(pilot=m.createPilot({catalog:()=>catalog,visitToken,preview,callable,esc,money,I,root,
+  pilotLoading||=import('./loja/storefront-pilot.js?v=24230-studio').then(m=>(pilot=m.createPilot({catalog:()=>catalog,visitToken,preview,callable,esc,money,I,root,
     render:()=>render(),go:v=>go(v),toast:t=>toast(t),openSheet:(id,el)=>openSheet(id,el),topbar:(t,b)=>topbar(t,b),initials:n=>initials(n),
     setCategory:k=>{catalogLimit=catalogBatch;category=k;if(view!=='catalog')go('catalog');else paintMain();},
     category:()=>category,query:()=>query,clearSearch:()=>{query='';catalogLimit=catalogBatch;},sections:()=>sections(),count:()=>count(),cartLines:()=>cartLines(),
@@ -400,6 +400,7 @@ function render(order=null){
   if(previousDrawer && view==='cart')root.querySelector('.vv-drawer').scrollTop=drawerScroll;
   if(preview && params.get('banner')==='1')root.classList.add('vv-banner-preview');
   attachHero();
+  if(studioBridge)studioBridge.apply();
   if(vitrine())pilot.setupRails();
   renderedOnce=true;
   if(view==='catalog'&&scrollY)scrollTo(0,scrollY);
@@ -668,11 +669,19 @@ async function start(){
     showCatalogError(code,error);
   }
 }
+// VECONI Studio: na prévia do editor por blocos, uma ponte pequena (carregada só aqui) liga cliques na prévia ao editor.
+let studioBridge=null,studioLoading=null;
+function studio(msg){
+  studioLoading||=import('./loja/studio-bridge.js?v=24230-studio').then(m=>{studioBridge=m.createStudioBridge({root,post:x=>{try{window.parent.postMessage(x,location.origin);}catch{}}});}).catch(()=>{studioLoading=null;});
+  studioLoading.then(()=>studioBridge?.apply(msg));
+}
 // Prévia do painel: só aceita mensagens da própria origem, vindas da janela que embute a loja.
 function startPreview(){
   root.innerHTML='<div class="catalog-loading"><span class="catalog-logo"><img src="./assets/veconi-symbol.svg" alt=""></span><p>Montando a prévia…</p></div>';
   addEventListener('message',event=>{
-    if(event.origin!==location.origin||event.source!==window.parent||event.data?.type!=='veconi-store-preview')return;
+    if(event.origin!==location.origin||event.source!==window.parent)return;
+    if(event.data?.type==='veconi-studio-focus'){if(studioBridge)studioBridge.focus(String(event.data.block||''),event.data.scroll===true);else studio({select:String(event.data.block||'')});return;}
+    if(event.data?.type!=='veconi-store-preview')return;
     const data=event.data.catalog;if(!data||!Array.isArray(data.items))return;
     previewTheme=['light','dark'].includes(data.previewTheme)?data.previewTheme:'';syncPublicTheme();
     const y=scrollY_(),sheetY=root.querySelector('.sf-sheet')?.scrollTop||0;
@@ -681,6 +690,7 @@ function startPreview(){
     if(sheet&&!catalog.items.some(i=>String(i.id)===String(sheet.id)))sheet=null;
     render();scrollTo(0,y);const s=root.querySelector('.sf-sheet');if(s)s.scrollTop=sheetY;
     if(catalog.storefrontPilot?.visual===2&&!pilot)ensurePilot().then(p=>p&&catalog&&render());
+    const st=event.data.studio;if(st&&typeof st==='object')studio(st);
   });
   try{window.parent?.postMessage({type:'veconi-store-preview-ready'},location.origin);}catch{}
 }

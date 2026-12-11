@@ -93,7 +93,7 @@ test('vitrine: mesma regra de desenho do cadastro e precedência por contexto', 
   assert.match(imersivo, /padding: var\(--catalog-image-pad, 0 6% 12%\)/);
   assert.match(imersivo, /\[data-cut\] \{ overflow: visible; background: none; min-width: 0; \}/, 'margem em % não zera nos carrosséis');
   assert.match(read('js/loja/template-studio.js'), /pad = t\.template === 'essencial' \? 9 : 7/, 'editor mostra a mesma margem do template');
-  for (const f of ['store-templates', 'store-tpl-essencial', 'store-tpl-imersivo']) assert.match(pilot, new RegExp(`${f}\\.css\\?v=(?:24225-enq|24228-loja)`));
+  for (const f of ['store-templates', 'store-tpl-essencial', 'store-tpl-imersivo']) assert.match(pilot, new RegExp(`${f}\\.css\\?v=(?:24225-enq|24228-loja|24230-studio)`));
   assert.match(pub, /pilot\.photo\(item,\/\\btp-feat\\b\/\.test\(size\)\?'destaque':'loja'\)/);
   assert.match(pilot, /const own = store \? \(ctx === 'destaque' && p\.featured \? p\.featured : p\) : item\.imageFrames\?\.\[ctx\] \|\| p;/);
   assert.match(pilot, /kind === 'featured' \? ' tp-feat' : ''/);
