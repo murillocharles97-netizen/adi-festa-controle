@@ -22,7 +22,8 @@ const plan = String(arg('cenarios', 'rapida:3,lenta:2,instavel:5')).split(',').m
 // --produto-por-cliente: each client's debt uses its own product (isolates product-footprint holds).
 // --com-estoque: every sale uses one stock-controlled product (100 units), checked at the end.
 // --venda-apos: after the receipts, a new credit sale for another client with the same product.
-const STOCK = process.argv.includes('--com-estoque'), STOCK_START = 100;
+const creditOnly = process.argv.includes('--vendas-fase2');
+const STOCK = creditOnly || process.argv.includes('--com-estoque'), STOCK_START = 100;
 const productFor = id => process.argv.includes('--produto-por-cliente') ? 'qa-servico-' + id : STOCK ? 'qa-produto' : 'qa-servico';
 const puppeteer = require(process.env.PUPPETEER_MODULE || 'puppeteer');
 const admin = require(path.resolve(__dirname, '../functions/node_modules/firebase-admin'));
@@ -41,6 +42,15 @@ function serve() {
   const mime = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json'};
   const server = http.createServer((req, res) => {
     const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname), file = path.resolve(appRoot, '.' + (pathname === '/' ? '/index.html' : pathname));
+    if (pathname.startsWith('/qa-firebase/')) {
+      const sdkDir = process.env.VECONI_QA_FIREBASE_SDK;
+      const module = pathname.split('/').at(-1);
+      if (!sdkDir || !/^firebase-[a-z-]+\.js$/.test(module)) return res.writeHead(404).end();
+      res.setHeader('Content-Type','text/javascript; charset=utf-8');
+      const source = path.join(sdkDir,module);
+      if (!fs.existsSync(source)) return res.writeHead(404).end();
+      return res.end(fs.readFileSync(source,'utf8').replaceAll('https://www.gstatic.com/firebasejs/10.13.2/','/qa-firebase/'));
+    }
     if (!file.startsWith(appRoot + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end();
     res.setHeader('Content-Type', (mime[path.extname(file)] || 'application/octet-stream') + '; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
@@ -54,9 +64,16 @@ function serve() {
         .replace('export const db=initializeFirestore(app,{localCache:memoryLocalCache()});', "export const db=initializeFirestore(app,{localCache:memoryLocalCache()});connectFirestoreEmulator(db,'127.0.0.1',8080);")
         .replace("export const functions=getFunctions(app,'southamerica-east1');", "export const functions=getFunctions(app,'southamerica-east1');connectFunctionsEmulator(functions,'127.0.0.1',5001);");
       if (!source.includes('connectFunctionsEmulator(functions')) throw Error('firebase-config.js mudou: emulador não conectado.');
-      return res.end(source);
+      return res.end(creditOnly && process.env.VECONI_QA_FIREBASE_SDK
+        ? source.replaceAll('https://www.gstatic.com/firebasejs/10.13.2/','/qa-firebase/') : source);
     }
-    if (pathname === '/js/firebase/sync.js') return res.end(fs.readFileSync(file, 'utf8').replaceAll('adi-festa-controle', PROJECT));
+    if (pathname === '/js/firebase/sync.js') {
+      const source = fs.readFileSync(file,'utf8').replaceAll('adi-festa-controle', PROJECT);
+      return res.end(creditOnly && process.env.VECONI_QA_FIREBASE_SDK
+        ? source.replaceAll('https://www.gstatic.com/firebasejs/10.13.2/','/qa-firebase/') : source);
+    }
+    if (creditOnly && process.env.VECONI_QA_FIREBASE_SDK && /\.(js|html)$/.test(file))
+      return res.end(fs.readFileSync(file,'utf8').replaceAll('https://www.gstatic.com/firebasejs/10.13.2/','/qa-firebase/'));
     fs.createReadStream(file).pipe(res);
   });
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
@@ -117,7 +134,8 @@ async function main() {
   const counts = Object.fromEntries(plan), total = plan.reduce((n, [, k]) => n + k, 0) + (counts['dois-aparelhos'] || 0);
   const clients = Array.from({length: total + 1}, (_, i) => `qa-r${String(i).padStart(3, '0')}`);
   const uid = await seed(clients), server = await serve(), base = `http://127.0.0.1:${server.address().port}/`;
-  const browser = await puppeteer.launch({executablePath: CHROME, headless: true, args: ['--no-first-run']});
+  const browser = await puppeteer.launch({executablePath: CHROME, headless: true, args: ['--no-first-run',
+    ...(creditOnly ? ['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'] : [])]});
   const results = [], pageErrors = [];
   try {
     async function device() {
@@ -138,6 +156,65 @@ async function main() {
     }
     const a = await device();
     const version = await a.page.evaluate(() => window.AdiFestaBuild?.appVersion);
+    if (creditOnly) {
+      const metrics = ['sale.prepare','sale.local','sale.remote','sale.queue.pass','sale.queue.persist',
+        'sale.queue.commit','sale.queue.verify','sale.server.write','sale.server.receipt','sale.read.sale','sale.read.client',
+        'cache.stage','cache.diff','cache.scope-read','cache.revision-read','cache.enqueue','cache.settle',
+        'cache.rows-written','cache.flush','idb.write'];
+      await a.cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
+      await a.page.evaluate(() => {
+        // The laboratory owner is not the production master.
+        window.DeviceManagement = {...window.DeviceManagement,canAdmin:()=>true};
+        Router.ir('vender');
+      });
+      await a.page.waitForSelector('#app[data-route="vender"]');
+      const sales = [];
+      let clientIndex = 0;
+      for(const [kind, runs] of plan) for(let run=0;run<runs;run++){
+        const latency = kind==='lenta'?450:60, offline = kind==='offline';
+        await a.cdp.send('Network.emulateNetworkConditions',{offline,latency,downloadThroughput:-1,uploadThroughput:-1});
+        await a.page.waitForFunction(value=>navigator.onLine!==value,{},offline);
+        const id=clients[clientIndex++];
+        const timing=await a.page.evaluate(async ({id, space, sale, metrics})=>{
+          VeconiPerformance.start();
+          const start=performance.now(), prepare=VeconiPerformance.begin('sale.prepare');
+          await SyncFirebase.prepareCustomerForSale(id);
+          prepare?.();
+          const prepared=performance.now(), local=VeconiPerformance.begin('sale.local');
+          const original=Vendas.registrar({id:'qa-venda-'+id,operationId:'qa-venda-op-'+id,spaceId:space,
+            clienteId:id,status:'fiado',formaPagamento:'fiado',itens:[{produtoId:'qa-produto',quantidade:1,precoOriginal:sale,precoFinalUnitario:sale}]});
+          await DB.flush();
+          local?.();
+          const durable=performance.now(), remote=VeconiPerformance.begin('sale.remote');
+          const result=await SyncFirebase.confirmCreditSale(original);
+          remote?.();
+          const finished=performance.now(), pending=SyncFirebase.isSalePending(result);
+          VeconiPerformance.stop();
+          const report=JSON.parse(VeconiPerformance.exportReport());
+          return {prepareMs:prepared-start,localMs:durable-prepared,remoteMs:finished-durable,
+            confirmed:!!result.financialAppliedAt,pending,series:Object.fromEntries(Object.entries(report.series)
+              .filter(([key])=>metrics.includes(key.split(':')[0])))};
+        },{id,space:SPACE,sale:SALE,metrics});
+        assert.equal(timing.confirmed,!offline);
+        assert.equal(timing.pending,offline);
+        if(offline){
+          assert.equal((await db.doc(`businesses/${BID}/clients/${id}`).get()).data().saldo,0);
+          await a.cdp.send('Network.emulateNetworkConditions',{offline:false,latency:60,downloadThroughput:-1,uploadThroughput:-1});
+          await a.page.waitForFunction(()=>navigator.onLine);
+        }
+        await a.page.evaluate(()=>SyncFirebase.synchronizeNow());
+        assert.equal((await db.doc(`businesses/${BID}/clients/${id}`).get()).data().saldo,-SALE);
+        sales.push({kind,...timing});
+        console.log(JSON.stringify(sales.at(-1)));
+      }
+      const count=async name=>(await db.collection(`businesses/${BID}/${name}`).get()).size;
+      assert.equal(await count('sales'),sales.length);
+      assert.equal(await count('stockMovements'),sales.length);
+      const product=(await db.doc(`businesses/${BID}/products/qa-produto`).get()).data();
+      assert.equal(product.estoqueAtual,STOCK_START-sales.length);
+      console.log(JSON.stringify({creditOnly:true,label,sales:sales.length,parity:true}));
+      return;
+    }
     let next = 0;
     // Debt created by the real credit sale path (server commit), without throttling.
     async function creditSale(page, id) {

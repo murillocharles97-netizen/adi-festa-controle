@@ -23,7 +23,7 @@ function harness() {
     setInterval(fn, delay) { timers.set(delay, fn); return delay; },
     clearInterval: key => timers.delete(key),
     PerformanceObserver: class {
-      static supportedEntryTypes = ["longtask", "event", "resource"];
+      static supportedEntryTypes = ["longtask", "long-animation-frame", "event", "resource"];
       constructor(callback) { this.callback = callback; }
       observe({ type }) { this.type = type; observers.set(type, this.callback); }
       disconnect() { observers.delete(this.type); }
@@ -50,7 +50,7 @@ test("starts disabled and clears collections and export when the admin scope is 
   lab.setAdmin(true);
   assert.equal(monitor.start(), true);
   assert.equal(monitor.start(), false);
-  assert.equal(lab.observers.size, 3);
+  assert.equal(lab.observers.size, 4);
   const end = monitor.begin("sale.local");
   lab.step(25);
   end();
@@ -78,6 +78,9 @@ test("exports allowlisted numeric summaries with capped samples and no identifie
   monitor.record("nome-privado", 30, "clientes");
   monitor.record("server.call", "telefone-privado", "clientes");
   lab.entries("longtask", [{ duration: 60, name: "script-privado" }]);
+  lab.entries("long-animation-frame", [{ startTime: 10, duration: 88, blockingDuration: 34, renderStart: 74,
+    scripts: [{ sourceURL: "script-privado", duration: 80 }] }]);
+  monitor.record("cache.rows-written", 2);
   lab.entries("event", [{ duration: 24, interactionId: 991 }, { duration: 32, interactionId: 991 }]);
   lab.entries("resource", [{ duration: 42, transferSize: 256, name: "url-privada", initiatorType: "img" }]);
   lab.emit("firebase-sync-status", { status: "waiting", pending: 4, businessId: "empresa-privada", queue: ["envelope-privado"] });
@@ -94,6 +97,9 @@ test("exports allowlisted numeric summaries with capped samples and no identifie
   assert.deepEqual(documentNavigationMs, { responseStart: 12, domContentLoadedEventEnd: 42 });
   assert.deepEqual(series["idb.read:other"], { count: 200, sampled: 120, median: 140.5, p95: 194, max: 200 });
   assert.equal(series["browser.interaction:other"].median, 32);
+  assert.equal(series["cache.rows-written:clientes"].median, 2);
+  assert.equal(series["browser.blocking:clientes"].median, 34);
+  assert.equal(series["browser.render-step:clientes"].median, 24);
   assert.equal(series["resource.image:clientes"].median, 42);
   monitor.start();
   span();

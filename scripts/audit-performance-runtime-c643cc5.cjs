@@ -152,7 +152,7 @@ async function actions(page, route) {
 }
 
 async function persistence(page, volume, run) {
-  return page.evaluate(async ({volume,run}) => {
+  return page.evaluate(async ({volume,run,traceStorage}) => {
     const source=DB.carregar(), large=volume==='large';
     const key='adiFestaDB_v1:perf-idb-'+volume+'-'+run+':owner:owner';
     await DB.businessCache.release();
@@ -161,7 +161,16 @@ async function persistence(page, volume, run) {
     const saveSource = async () => {DB.businessCache.stage(source,key);await DB.flush();return (await DB.businessCache.diagnostic()).lastCommit;};
     const initial = await phase(saveSource);
     source.produtos[0] = {...source.produtos[0],estoqueAtual:19};
+    let storageTrace;
+    if (traceStorage) {
+      window.DeviceManagement = {...window.DeviceManagement,canAdmin:()=>true};
+      VeconiPerformance.start();
+    }
     const oneChange = await phase(saveSource);
+    if (traceStorage) {
+      VeconiPerformance.stop();
+      storageTrace = JSON.parse(VeconiPerformance.exportReport()).series;
+    }
     await DB.businessCache.release();
     const reopen = await phase(async()=>{
       const data=await DB.businessCache.open(key,[],()=>({}));
@@ -194,9 +203,9 @@ async function persistence(page, volume, run) {
       const found=await imageCache.match('/qa-local-foto/'+(count-1));
       return (await found.blob()).size;
     });
-    return { initial,oneChange,reopen,image,cacheWrite,cacheRead,sourceBytes:new Blob([JSON.stringify(source)]).size,
+    return { initial,oneChange,reopen,image,cacheWrite,cacheRead,storageTrace,sourceBytes:new Blob([JSON.stringify(source)]).size,
       storageBytes:estimation.usage,diagnostic:await DB.businessCache.diagnostic() };
-  },{volume,run});
+  },{volume,run,traceStorage:process.env.PERF_STORAGE_TRACE==="1"});
 }
 
 async function main() {

@@ -1341,8 +1341,11 @@
     root.removeAttribute("aria-busy");
     root.dataset.route = route;
     window.SyncFirebase?.setScreen?.(route);
-    root.innerHTML = deniedRoute ? window.TeamAccess.deniedMarkup() : views[route]() +
+    const markup = deniedRoute ? window.TeamAccess.deniedMarkup() : views[route]() +
       (route === 'configuracoes' ? window.Consignments.entry() : route === 'inicio' ? '<section class="panel consignment-entry" data-consignment-daily hidden></section>' : '');
+    const applied = route === "clientes" && !deniedRoute ? window.VeconiPerformance?.begin("clients.dom") : null;
+    root.innerHTML = markup;
+    applied?.();
     root.dataset.spaceViewScope = window.SpaceContext?.viewScope?.() || "";
     window.SpaceContext?.bind?.(root);
     window.MobileNavigation?.update?.(route);

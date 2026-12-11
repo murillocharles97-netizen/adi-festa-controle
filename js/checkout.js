@@ -998,6 +998,7 @@ window.Checkout = (() => {
   const completedSaleViews = new WeakMap();
   function finishSavedSale(sale,{usingExchangeCredit=false,tracking}={}) {
     if(tracking==='review')return holdOriginalSale(undefined,sale);
+    const uiReady = window.VeconiPerformance?.begin("sale.ui");
     activeConflict=null;
     cart=[];
     selectedCampaignIds.clear();
@@ -1022,6 +1023,7 @@ window.Checkout = (() => {
     });
     try{Recibos.mostrar(sale,sale.clienteId?clients().getById(sale.clienteId):null,{ nextSale:true });}
     catch{toast('Venda concluída. O recibo não pôde ser aberto, mas a venda foi salva.',true);}
+    finally{uiReady?.();}
   }
   function prepareNextSale(sale) {
     const button = control("finish-sale");
@@ -2016,6 +2018,7 @@ window.Checkout = (() => {
             if (usingExchangeCredit) {
               sale = await window.ExchangeCreditCheckout.finish(saleDraft);
             } else {
+            const prepare = status === "fiado" ? window.VeconiPerformance?.begin("sale.prepare") : null;
             if (status === "fiado")
               await window.SyncFirebase?.prepareCustomerForSale?.(clienteId);
             if(saleDraft.installmentTerms){
@@ -2029,9 +2032,12 @@ window.Checkout = (() => {
                  JSON.stringify(saleDraft.installmentTerms)!==JSON.stringify(window.InstallmentCredit.read()))
                 throw Error('A venda mudou durante a conferência. Revise o carrinho.');
             }
+            prepare?.();
             traceSale("[SALE] local write started", { operationId: attempt.operationId });
             const localDurability = window.VeconiPerformance?.begin("sale.local");
+            const staged = window.VeconiPerformance?.begin("sale.repo");
             sale = Repositories.saleRepository().create(saleDraft);
+            staged?.();
             await DB.flush?.();
             localDurability?.();
             if (status === "fiado" && navigator.onLine !== false) {

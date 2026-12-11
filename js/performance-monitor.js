@@ -3,11 +3,17 @@
   const routes = new Set("inicio vender clientes renovacoes crm cobrancas fiados produtos equipe campanhas financeiro catalogo pedidos historico relatorios configuracoes consignados planos cupons dispositivos performance".split(" "));
   const metrics = new Set([
     "touch.shell", "route.shell", "route.useful", "view.render", "dashboard.aggregate",
+    "clients.stats", "clients.filter", "clients.cards", "clients.bind", "clients.dom",
     "clients.search", "products.search", "customer.detail", "customer.actions", "cart.open", "cart.render",
     "idb.read", "idb.write", "cache.flush", "sale.local", "sale.remote", "payment.local", "payment.remote",
+    "cache.stage", "cache.diff", "cache.scope-read", "cache.revision-read", "cache.enqueue", "cache.settle",
+    "cache.rows-written", "cache.rows-removed", "idb.lookup",
+    "sale.prepare", "sale.repo", "sale.queue.stage", "sale.queue.age", "sale.queue.pass", "sale.queue.persist",
+    "sale.queue.commit", "sale.queue.verify", "sale.server.write", "sale.server.receipt", "sale.read.sale",
+    "sale.read.client", "sale.ui",
     "server.call", "firestore.read", "firestore.listen", "firestore.write", "firestore.documents",
-    "firestore.listeners", "sync.queue", "sync.pull", "sync.apply", "sync.hydrate", "sync.emit",
-    "browser.interaction", "browser.longtask", "browser.longframe", "browser.heap",
+    "firestore.listeners", "sync.queue", "sync.pull", "sync.apply", "sync.hydrate", "sync.emit", "sync.diagnostic", "sync.notify",
+    "browser.interaction", "browser.longtask", "browser.longframe", "browser.blocking", "browser.render-step", "browser.heap",
     "resource.image", "resource.script", "resource.link", "resource.transfer",
   ]);
   const queueKeys = ["pending", "processing", "errors", "manualReviewPending", "preservedOccurrences"];
@@ -121,7 +127,12 @@
       }
     }, { durationThreshold: 16 });
     observe(owner, "longtask", entry => record("browser.longtask", entry.duration));
-    observe(owner, "long-animation-frame", entry => record("browser.longframe", entry.duration));
+    observe(owner, "long-animation-frame", entry => {
+      record("browser.longframe", entry.duration);
+      record("browser.blocking", entry.blockingDuration);
+      if (entry.renderStart > 0)
+        record("browser.render-step", entry.startTime + entry.duration - entry.renderStart);
+    });
     observe(owner, "resource", entry => {
       const kind = { img: "image", script: "script", css: "link", link: "link" }[entry.initiatorType];
       if (kind) record("resource." + kind, entry.duration);

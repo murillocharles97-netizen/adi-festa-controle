@@ -30,8 +30,13 @@ export function listenerOpened(collection){
 export function listenerClosed(collection){
   state.activeListeners=Math.max(0,state.activeListeners-1);window.VeconiPerformance?.record('firestore.listeners',state.activeListeners,state.screen);remember({type:'listener_close',collection,documents:0,durationMs:0,source:'realtime'});
 }
+const averageLatency=()=>state.queries?Math.round(state.totalLatencyMs/state.queries):0;
+export function usageCounters(){
+  const {activeListeners,peakListeners,reads,writes,queries}=state;
+  return {activeListeners,peakListeners,reads,writes,queries,averageLatencyMs:averageLatency()};
+}
 export function usageSnapshot(){
-  return structuredClone({...state,averageLatencyMs:state.queries?Math.round(state.totalLatencyMs/state.queries):0,enabled:enabled()});
+  return structuredClone({...state,averageLatencyMs:averageLatency(),enabled:enabled()});
 }
 export function resetUsageMetrics(){
   Object.assign(state,{startedAt:new Date().toISOString(),reads:0,writes:0,queries:0,errors:0,activeListeners:0,peakListeners:0,totalLatencyMs:0,operations:[],byScreen:{}});

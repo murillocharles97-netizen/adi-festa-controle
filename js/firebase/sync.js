@@ -16,7 +16,7 @@ import {
   normalizeFirestoreData,
   sanitizeForFirestore,
 } from "./firestore-utils.js";
-import { setUsageScreen, usageSnapshot } from "./usage-monitor.js";
+import { setUsageScreen, usageCounters, usageSnapshot } from "./usage-monitor.js";
 import '../integrity.js?v=233';
 import '../sync-findings.js?v=24211-fiado';
 import '../export-center.js?v=24210-estab';
@@ -2320,13 +2320,12 @@ async function indexedDbInventory() {
   }
   return inventory;
 }
-const diagnostic = () => {
-  const q = queueCounts(),
-    saleIntegrity = saleIntegrityDiagnostics(),
+const diagnostic = (q = queueCounts()) => {
+  const saleIntegrity = saleIntegrityDiagnostics(),
     paymentIntegrity = paymentIntegrityDiagnostics(),
     local = localSummary(),
     profile = state.userProfile || {},
-    usage = usageSnapshot();
+    usage = usageCounters();
   return {
     projectId: PROJECT_ID,
     operationalProtocol: state.operationalProtocol || {status:'not_verified'},
@@ -2407,14 +2406,17 @@ const diagnostic = () => {
   };
 };
 const emit = (patch) => {
-  const end = window.VeconiPerformance?.begin("sync.emit");
+  const monitor = window.VeconiPerformance;
+  const end = monitor?.begin("sync.emit");
   Object.assign(state, patch);
+  const detailsReady = monitor?.begin("sync.diagnostic");
   const counts = queueCounts(),
     snapshot = {
       ...state,
       ...queueStateFields(counts),
-      details: diagnostic(),
+      details: diagnostic(counts),
     };
+  detailsReady?.();
   if(state.status==='success'&&state.remoteReadRefresh?.pending&&!counts.errors&&!state.syncFailure){
     snapshot.status=state.status='waiting';
     snapshot.message=state.message='Há dados da loja aguardando atualização de leitura. Nenhuma venda será reenviada por essa atualização.';
@@ -2425,8 +2427,10 @@ const emit = (patch) => {
   }
   snapshot.orphanOperations = snapshot.details.orphanOperations ||
     (state.dataAudit ? 0 : "Não verificado");
+  const notified = monitor?.begin("sync.notify");
   subscribers.forEach((callback) => callback(snapshot));
   dispatchEvent(new CustomEvent("firebase-sync-status", { detail: snapshot }));
+  notified?.();
   end?.();
 };
 function retireResolvedQueueFailure() {
@@ -3022,8 +3026,10 @@ function createSaleOperation(before, after, sale) {
       throw Error("Esta operação já existe na fila. Revise a sincronização antes de repetir.");
     saveQueue(readQueueStrict().filter((item) => String(item.operationId) !== String(sale.operationId)));
   }
+  const prepared = credit ? window.VeconiPerformance?.begin("sale.queue.stage") : null;
   const queued = queueWrites(writes, sale.operationId, "sale",
     { status: "local_preparing", schedule: false, source: "sale-write-ahead" });
+  prepared?.();
   if (queued !== writes.length)
     throw Error("A fila da venda não foi criada por completo. Nenhuma venda foi salva.");
   // Queue, sale, balance and stock are staged in the same turn, then committed
@@ -3456,6 +3462,10 @@ async function commitQueueItem(item, { checkingPreviousAttempt = false } = {}) {
     }
     assertSession();
     let result;
+    const measuredCommit = window.VeconiPerformance?.active() &&
+      item.payload?.writes?.some(write => write.entityType === "sales" && write.operation === "create" &&
+        (write.data?.status === "fiado" || write.data?.formaPagamento === "fiado"))
+      ? window.VeconiPerformance.begin("sale.server.write") : null;
     try { result = await window.FirebaseCallable('commitOperationalSync', {
       businessId: activeBusinessId(),
       syncProtocolVersion:1,clientRelease:Number(window.AdiFestaBuild?.release)||202,
@@ -3472,7 +3482,7 @@ async function commitQueueItem(item, { checkingPreviousAttempt = false } = {}) {
         request:'authenticated_commit',path:`businesses/${activeBusinessId()}`,
         message:'O servidor não confirmou esta operação. O envelope local original foi preservado.'};
       throw error;
-    }
+    } finally { measuredCommit?.(); }
     assertSession();
     if(state.operationalProtocol?.queueRecoveryVersion===1){
       if(result.data?.operationId!==item.operationId||typeof result.data.replayed!=='boolean')
@@ -4284,10 +4294,12 @@ async function verifySaleQueueCommit(item) {
   const credit = saleWrite.data?.status === "fiado" || saleWrite.data?.formaPagamento === "fiado";
   if (!credit) return;
   if (window.FirebaseCallable) {
+    const acknowledged = window.VeconiPerformance?.begin("sale.server.receipt");
     const result=await window.FirebaseCallable('getOperationalSyncReceipt',{
       businessId,workspaceGeneration:item.workspaceGeneration??DB.getWorkspaceGeneration?.()??0,
       operationId,saleId,spaceId:remote.spaceId,
     });
+    acknowledged?.();
     if(result.data?.confirmed!==true)throw Object.assign(Error('Confirmação financeira pendente; operação preservada.'),{code:'sale-financial-ack-missing'});
     return;
   }
@@ -4598,6 +4610,12 @@ async function processSyncQueue(options = {}) {
       // Resolve earlier uncertain commits first so an offline retry cannot supersede a newer favorite.
       if (position < 0 || favoriteWriteHasPredecessor(live[position],live)||hasUnconfirmedPredecessor(live[position],live)) continue;
       const beforeAttempt = live[position];
+      const monitor = window.VeconiPerformance;
+      const measuredSale = monitor?.active() && beforeAttempt.payload?.writes?.some(write =>
+        write.entityType === "sales" && write.operation === "create" &&
+        (write.data?.status === "fiado" || write.data?.formaPagamento === "fiado"));
+      if (measuredSale) monitor.record("sale.queue.age", Date.now() - Date.parse(beforeAttempt.createdAtLocal));
+      const dispatchReady = measuredSale ? monitor.begin("sale.queue.persist") : null;
       live[position] = {
         ...beforeAttempt,
         status: "syncing",
@@ -4605,6 +4623,7 @@ async function processSyncQueue(options = {}) {
       };
       saveQueue(live);
       await DB.flush?.();
+      dispatchReady?.();
       assertSession();
       if (typeof operationStateHint === "function") operationStateHint(queued.operationId);
       emit({
@@ -4616,9 +4635,13 @@ async function processSyncQueue(options = {}) {
         live[position].payload?.writes?.some(write => write.entityType === "payments" && write.operation === "create")
         ? window.VeconiPerformance.begin("payment.remote") : null;
       try {
+        const committed = measuredSale ? monitor.begin("sale.queue.commit") : null;
         const outcome = await commitQueueItem(live[position],{checkingPreviousAttempt});
+        committed?.();
         assertSession();
+        const verified = measuredSale ? monitor.begin("sale.queue.verify") : null;
         await verifySaleQueueCommit(live[position]);
+        verified?.();
         assertSession();
         if(checkingPreviousAttempt){
           const latest=readQueue().find(row=>row.queueId===queued.queueId);
@@ -5085,14 +5108,20 @@ async function confirmCreditSale(sale) {
   if ((sale?.status !== "fiado" && sale?.formaPagamento !== "fiado") || !navigator.onLine) return sale;
   if (!currentUser || readOnlyMode)
     throw Error("A sincronização financeira não está pronta para confirmar a venda.");
+  const pass = globalThis.window?.VeconiPerformance?.begin("sale.queue.pass");
   await processSyncQueue({ force: true });
+  pass?.();
+  const saleRead = globalThis.window?.VeconiPerformance?.begin("sale.read.sale");
   const snapshot = await readOperationalDocument('sales',String(sale.id),{operationId:sale.operationId});
+  saleRead?.();
   const confirmed = snapshot.exists() ? cleanCloudItem({ id: snapshot.id, ...snapshot.data() }) : null;
   if (!confirmed?.financialAppliedAt ||
     String(confirmed.operationId || "") !== String(sale.operationId || ""))
     throw Error("Venda preservada neste aparelho, mas ainda sem confirmação financeira na nuvem. Não repita com outra operação; revise a sincronização.");
   applyCloudCollection("sales", [confirmed], { authoritative: true });
+  const clientRead = globalThis.window?.VeconiPerformance?.begin("sale.read.client");
   const clientSnapshot = await readOperationalDocument('clients',String(sale.clienteId));
+  clientRead?.();
   if (clientSnapshot.exists())
     applyCloudCollection("clients", [{ id: sale.clienteId, ...clientSnapshot.data() }], { authoritative: true });
   return { ...sale, ...confirmed, status: "fiado", formaPagamento: "fiado" };

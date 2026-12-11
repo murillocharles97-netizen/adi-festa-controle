@@ -160,6 +160,7 @@
     }
   }
   async function commit(current) {
+    const monitor = window.VeconiPerformance, diffComplete = monitor?.begin('cache.diff');
     const baseline = new Map(), changed = [], removed = [];
     const data = current.data, sameData = current.committedData === data;
     let records = 0;
@@ -189,6 +190,7 @@
     }
     for (const [key, previous] of current.baseline)
       if (!baseline.has(key)) for (const id of previous.rows.keys()) removed.push(id);
+    diffComplete?.();
     if (!changed.length && !removed.length && !current.metaDirty) {
       current.baseline = baseline;
       current.committedData = data;
@@ -196,21 +198,34 @@
     }
     const revision = current.revision + 1, meta = {key: current.metaKey, scope: current.scope, kind: 'meta',
       revision, updatedAt: new Date().toISOString(), migration: clone(current.migration), records};
+    let settled;
     await DB.localRecords.transaction('readwrite', (store, done, fail) => {
+      const scopeReady = monitor?.begin('cache.scope-read');
       const epoch = store.get(`workspace-generation:${current.businessId}`);
       epoch.onsuccess = () => {
+        scopeReady?.();
         if ((epoch.result?.workspaceGeneration ?? 0) !== current.workspaceGeneration || epoch.result?.cleanupPending === true)
           return fail(failure('workspace-generation-mismatch', 'O ambiente da empresa foi restaurado. Operação antiga bloqueada.'));
+        const revisionReady = monitor?.begin('cache.revision-read');
         const request = store.get(current.metaKey);
         request.onsuccess = () => {
+          revisionReady?.();
           if (Number(request.result?.revision || 0) !== current.revision)
             return fail(failure('local-cache-conflict', CONFLICT_MESSAGE));
+          const submitted = monitor?.begin('cache.enqueue');
           changed.forEach(row => store.put(row));
           removed.forEach(key => store.delete(key));
           store.put(meta); done(true);
+          submitted?.();
+          settled = monitor?.begin('cache.settle');
         };
       };
     });
+    settled?.();
+    if (monitor?.active()) {
+      monitor.record('cache.rows-written', changed.length);
+      monitor.record('cache.rows-removed', removed.length);
+    }
     current.baseline = baseline;
     current.committedData = data;
     current.recordCount = records;
@@ -471,7 +486,7 @@
     return clone(sources);
   }
   DB.businessCache = {open, flush, keyValue, diagnostic, inventory, recoverySources,
-    stage(data, key) { const current = requireSession(); if (key && key !== current.key) throw failure('local-cache-scope-changed', 'A empresa mudou durante a gravação. Tente novamente.'); current.data = clone(data); schedule(current); },
+    stage(data, key) { const current = requireSession(); if (key && key !== current.key) throw failure('local-cache-scope-changed', 'A empresa mudou durante a gravação. Tente novamente.'); const complete = window.VeconiPerformance?.begin('cache.stage'); current.data = clone(data); schedule(current); complete?.(); },
     release() { ++lifecycleEpoch; if (session) session.suspended = true; return serial(closeCurrent); },
     async retire() {
       const current=session;

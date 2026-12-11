@@ -33,10 +33,14 @@
     });
   }
   const read = key => transaction('readonly', (store, done) => {
-    const request = store.get(key); request.onsuccess = () => done(request.result || null);
+    const ready = window.VeconiPerformance?.begin('idb.lookup');
+    const request = store.get(key);
+    request.onsuccess = () => { ready?.(); done(request.result || null); };
   });
   const list = scope => transaction('readonly', (store, done) => {
-    const request = store.index('scope').getAll(scope); request.onsuccess = () => done(request.result);
+    const ready = window.VeconiPerformance?.begin('idb.lookup');
+    const request = store.index('scope').getAll(scope);
+    request.onsuccess = () => { ready?.(); done(request.result); };
   });
   DB.localRecords = Object.freeze({ transaction, read, list });
 })();
