@@ -17,6 +17,8 @@ const OPERATIONAL_COLLECTIONS=new Set([
   'paymentCheckoutLocks','paymentReceivables','productImportOperations','productImportIdentifiers',
   // Acesso dos clientes à loja: senha, links, sessões e tentativas pertencem aos cadastros da geração que o reset apaga.
   // Apagar encerra todas as sessões; na nova geração o lojista gera links novos.
+  // Controle de Caixa: sessões, travas, configuração e trilha pertencem à geração apagada.
+  'cashSettings','cashRegisterStates','cashSessions','cashSessionEvents',
   'storeCustomerAccounts','storeCustomerPhones','storeCustomerLinks','storeCustomerSessions','storeCustomerThrottle','storeCustomerResetRequests',
 ]);
 const RESET_STATES=new Set(['REQUESTED','LOCKED','DELETING','VERIFYING','COMPLETED','FAILED']);

@@ -87,6 +87,9 @@ exports.manageCustomerAccounts=onCall({region:REGION,memory:'512MiB',timeoutSeco
 });
 const saleCancellations=require('./services/sale-cancellation-service').saleCancellationService(db,{allowNewCancellations:true,projectFinancial:(businessId,saleId,sale)=>financialIncomeService(db).projectSale(businessId,saleId,sale)});
 exports.previewSaleCancellation=onCall(RECOVERY_OPTIONS,request=>saleCancellations.preview(request));
+// Controle de Caixa: camada de sessão sobre vendas, recebimentos e Financeiro existentes.
+const cashRegister=require('./services/cash-register-service').cashRegisterService(db,{bucket:()=>getStorage().bucket()});
+exports.cashRegisterCommand=onCall({region:REGION,memory:'256MiB',timeoutSeconds:60,maxInstances:5},request=>cashRegister.command(request));
 exports.confirmSaleCancellation=onCall(RECOVERY_OPTIONS,request=>saleCancellations.confirm(request));
 const manageConsignment = require('./services/consignment-service').consignmentService(db);
 exports.manageConsignment = onCall(RECOVERY_OPTIONS, manageConsignment);
