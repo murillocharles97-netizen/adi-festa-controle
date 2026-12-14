@@ -5,7 +5,7 @@ function runtime(){
   const nodes=new Map(),calls={create:0,accept:0,reload:0},events=[];let resolve;
   const c={INVITE_TOKEN:'synthetic-invitation-token-not-a-production-secret',pendingInviteToken:'synthetic-invitation-token-not-a-production-secret',inviteRegistrationInFlight:false,
     loadInvitePreview:async()=>({email:'seller@example.test',name:'QA Seller',businessName:'QA',role:'seller'}),screen(){},brandMarkup:()=>'',esc:x=>String(x),
-    document:{querySelector:selector=>{if(!nodes.has(selector))nodes.set(selector,{});return nodes.get(selector);}},
+    navigator:{onLine:true},document:{querySelector:selector=>{if(!nodes.has(selector))nodes.set(selector,{});return nodes.get(selector);}},
     FormData:class{constructor(){return new Map([['password','synthetic-test-only'],['confirm','synthetic-test-only']]);}},
     auth:{currentUser:null},createUserWithEmailAndPassword:()=>{calls.create++;return new Promise(r=>resolve=r);},setButtonLoading(){},login(){},friendly:x=>x,
     location:{href:'https://example.test/?teamInvite=synthetic-token#/inicio',reload(){calls.reload++;}},history:{replaceState(...args){events.push(args);}},URL,
