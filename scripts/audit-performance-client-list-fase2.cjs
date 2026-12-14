@@ -13,6 +13,7 @@ const theme = profile.endsWith('-dark') ? 'dark' : 'light';
 const width = Number(process.env.PERF_CLIENTS_WIDTH || (mobile ? 390 : 1440));
 const volume = process.env.PERF_CLIENTS_VOLUME || 'large';
 const scoped = process.env.PERF_CLIENTS_SCOPED !== '0';
+const closedFiado = process.env.PERF_CLIENTS_CLOSED === '1';
 const profileCpu = process.env.PERF_CLIENTS_CPU_PROFILE === '1';
 const output = process.env.PERF_CLIENTS_OUTPUT || 'fase2-clientes.json';
 const fixturePath = '/tests/performance-fase2-clientes.html';
@@ -32,7 +33,7 @@ function makeServer(kind) {
 }
 
 async function prepare(page) {
-  return page.evaluate(async scoped => {
+  return page.evaluate(async ({ scoped, closedFiado }) => {
     const lab = window.__clientLab = { times: [], withSecondSpace: scoped };
     const monitor = window.VeconiPerformance;
     window.VeconiPerformance = {
@@ -43,21 +44,31 @@ async function prepare(page) {
       }
     };
     if (!scoped) return;
+    const data = structuredClone(DB.carregar());
+    // Synthetic activation of the existing closed-history code path. The
+    // benchmark origin is isolated, and never uses production credentials.
+    const mainSpace = closedFiado ? 'business_adi-festa' : 'fixture-space';
+    if (closedFiado) {
+      const businessId = 'adi-festa', context = BusinessContext.get();
+      window.BusinessContext.get = () => ({ ...context, businessId,
+        business: { name: 'QA', fiadoLegacyClosed: { version: 1, state: 'complete' } } });
+      await DB.useBusiness(businessId);
+    }
     window.SpaceContext = window.__clientesRealSpace;
     const space = (id, name) => ({ id, name, type: 'business', businessId: DB.getBusinessId(),
       capabilities: { finance: true, sales: true, products: true, inventory: true, goals: true } });
-    SpaceContext.setSpaces([space('fixture-space', 'Espaço A'), space('fixture-second', 'Espaço B')]);
-    SpaceContext.selectActive('fixture-space');
+    SpaceContext.setSpaces([space(mainSpace, 'Espaço A'), space('fixture-second', 'Espaço B')]);
+    SpaceContext.selectActive(mainSpace);
     if (!SpaceContext.scopesCustomers()) throw Error('A fixture não ativou o escopo de Clientes.');
-    const data = structuredClone(DB.carregar());
     const today = new Date().toISOString();
     data.clientes.forEach((client, index) => {
-      client.spaceId = index === 1 ? 'fixture-second' : 'fixture-space';
+      client.spaceId = index === 1 ? 'fixture-second' : mainSpace;
+      if (closedFiado) client.fiadoOpeningBalance = { version: 1, hash: 'qa-open-' + client.id };
       client.customerSpaceIds = [client.spaceId];
       if (index > 2 && index % 5 === 0) {
         client.saldo = -50;
         data.vendas.push({ id: 'bench-credit-sale-' + index, clienteId: client.id, data: today,
-          valorFinal: 50, formaPagamento: 'fiado', status: 'fiado', spaceId: 'fixture-space' });
+          valorFinal: 50, formaPagamento: 'fiado', status: 'fiado', spaceId: mainSpace });
       }
     });
     data.vendas = data.vendas.map(sale => sale.clienteId === 'bench-c0'
@@ -65,7 +76,7 @@ async function prepare(page) {
     data.cobrancas = [{ id: 'bench-charge-1', clienteId: 'bench-c1', data: today, spaceId: 'fixture-space' }];
     DB.salvar(data);
     await DB.flush();
-  }, scoped);
+  }, { scoped, closedFiado });
 }
 
 async function visit(page) {
@@ -102,7 +113,7 @@ async function visit(page) {
 }
 
 async function checkInteractions(page) {
-  return page.evaluate(async ({ mobile, scoped, volume }) => {
+  return page.evaluate(async ({ mobile, scoped, volume, closedFiado }) => {
     const waitFor = async (step, check) => {
       const end = performance.now() + 8000;
       while (!check()) {
@@ -143,14 +154,14 @@ async function checkInteractions(page) {
       type('Cliente QA 00000');
       await waitFor('search in second scope', () => list().textContent.includes('Cliente QA 00000'));
       isolation = !list().textContent.includes(fromSync);
-      SpaceContext.selectActive('fixture-space');
+      SpaceContext.selectActive(closedFiado ? 'business_adi-festa' : 'fixture-space');
       type('');
       await waitFor('return to first scope', () => mobile ? +document.querySelector('[data-mobile-filter="todos"] b').textContent > 1 :
         !list().textContent.includes('Cliente QA 00000'));
       totals = document.querySelector('.mobile-client-kpis')?.textContent.replace(/\s+/g, ' ').trim() || null;
     }
     return { found, edit, synced: true, isolation, totals };
-  }, { mobile, scoped, volume });
+  }, { mobile, scoped, volume, closedFiado });
 }
 
 const summarize = values => {
@@ -194,7 +205,7 @@ async function main() {
         const interactions = round === 0 && process.env.PERF_CLIENTS_VERIFY !== '0' ? await checkInteractions(page) : null;
         assert.deepEqual(errors, []);
         rows.push({ kind, round, first, revisit, interactions });
-        save(output, { ref, mobile, theme, width, scoped, volume, rows });
+        save(output, { ref, mobile, theme, width, scoped, closedFiado, volume, rows });
         console.log(JSON.stringify({ kind, round, first: first.paintMs, revisit: revisit.paintMs, timings: first.timings, cpu: first.cpu }));
       } finally { await context.close(); }
       if (cases.length === 2 && rows.length % 2 === 0) {
@@ -210,7 +221,7 @@ async function main() {
           'LayoutDurationMs', 'ScriptDurationMs', 'TaskDurationMs', 'RecalcStyleDurationMs'].map(key =>
           [key, summarize(runs.map(row => row[phase][key]).filter(Number.isFinite))]))]))];
     });
-    save(output, { ref, rounds, mobile, theme, width, scoped, volume, rows, summary: Object.fromEntries(summary) });
+    save(output, { ref, rounds, mobile, theme, width, scoped, closedFiado, volume, rows, summary: Object.fromEntries(summary) });
     console.log(JSON.stringify(Object.fromEntries(summary)));
   } finally {
     await browser.close();
