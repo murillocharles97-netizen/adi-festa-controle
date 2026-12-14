@@ -194,7 +194,7 @@
   function loadUI() {
     if (window.CashRegisterUI) return Promise.resolve(window.CashRegisterUI);
     if (!uiPromise) uiPromise = Promise.all([
-      loadAsset('script', { src: './js/cash-register-ui.js?v=1' }),
+      loadAsset('script', { src: './js/cash-register-ui.js?v=24231-caixa' }),
     ]).then(() => window.CashRegisterUI).catch(error => { uiPromise = null; throw error; });
     return uiPromise;
   }
