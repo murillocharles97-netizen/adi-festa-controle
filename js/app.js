@@ -1544,6 +1544,7 @@
     if (cloudRenderPending) setTimeout(scheduleCloudRender, 80);
   });
   let stableSearchTimer = null, clientSearchTimer = null;
+  const localSearchDelay = 75;
   document.addEventListener(
     "input",
     (event) => {
@@ -1561,16 +1562,16 @@
         };
         const cloudSearchAvailable = () => navigator.onLine && window.SyncFirebase?.queryClientsPage;
         // Retain the cloud debounce, even if the connection returns during the local delay.
-        const cloudDelay = 300, localDelay = 75;
+        const cloudDelay = 300;
         clientSearchTimer = cloudSearchAvailable() ? setTimeout(search, cloudDelay) : setTimeout(() => {
-          if (cloudSearchAvailable()) clientSearchTimer = setTimeout(search, cloudDelay - localDelay);
+          if (cloudSearchAvailable()) clientSearchTimer = setTimeout(search, cloudDelay - localSearchDelay);
           else search();
-        }, localDelay);
+        }, localSearchDelay);
       } else {
         clearTimeout(stableSearchTimer);
         stableSearchTimer = setTimeout(() => {
           if (input.isConnected && input.value === value && Router.atual() === "produtos") window.ProdutosMobile?.search(value);
-        }, 300);
+        }, localSearchDelay);
       }
     },
     true,

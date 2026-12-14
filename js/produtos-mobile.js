@@ -21,8 +21,17 @@
     filtersOpen: false,
   };
   let dataCache = null,
-    observer = null;
+    observer = null,
+    variationMatches = new Map();
+  const moreProductsMarkup = `<div class="mobile-product-sentinel" id="mobile-product-sentinel"><i></i>Carregando mais produtos…</div>`;
   const icon = (name) => `<i data-lucide="${name}"></i>`;
+  function paintIcons(root) {
+    const icons = root?.querySelectorAll("[data-lucide]:not(svg)");
+    if (!icons?.length || !window.lucide?.createIcons) return;
+    icons.forEach(node => node.setAttribute("data-product-lucide", node.getAttribute("data-lucide")));
+    window.lucide.createIcons({ nameAttr: "data-product-lucide" });
+    root.querySelectorAll("[data-product-lucide]").forEach(node => node.removeAttribute("data-product-lucide"));
+  }
   const esc = (value) =>
     String(value ?? "").replace(
       /[&<>'"]/g,
@@ -55,19 +64,23 @@
   function products() {
     if (dataCache) return dataCache;
     const source = DB.carregar(), rows = window.ProductActions?.displayProducts?.(source.produtos) || source.produtos;
-    const view = window.SpaceContext?.contextualData?.(source) || source;
-    return dataCache = {...view, produtos:window.SpaceContext?.productsForView?.(rows) || rows};
+    // Only the sales ranking needs the contextual history. The other views
+    // use the same authorized catalog and do not project sales.
+    const salesView = state.sort === "vendidos" ? window.SpaceContext?.contextualData?.(source) || source : null;
+    return dataCache = { produtos: window.SpaceContext?.productsForView?.(rows) || rows,
+      variacoesProdutos: source.variacoesProdutos, vendas: salesView?.vendas };
   }
   const status = (product) => getProductStockStatus(product);
-  const statusInfo = (product) =>
+  const statusInfo = (product, type = status(product)) =>
     ({
       disponivel: { label: "Em estoque", icon: "circle-check" },
       baixo: { label: "Baixo estoque", icon: "circle-alert" },
       esgotado: { label: "Esgotado", icon: "circle-x" },
       "sem-controle": { label: "Sem controle", icon: "infinity" },
-    })[status(product)];
+    })[type];
+  // The quantity does not need the minimum threshold used to label low stock.
   const productStock = (product) =>
-    status(product) === "sem-controle"
+    !(window.productControlsStock?.(product) ?? (status(product) !== "sem-controle"))
       ? 0
       : Number(
           window.ProductVariations?.isVariable(product)
@@ -114,16 +127,12 @@
     const db = products(),
       sold = state.sort === "vendidos" ? soldMap(db) : null,
       query = norm(state.query),
-      barcode = window.normalizeBarcode?.(state.query) || "",
-      variantMatches = new Map(
-        (query ? window.ProductVariations?.search(state.query, db) || [] : []).map(
-          (item) => [item.product.id, item],
-        ),
-      );
+      barcode = window.normalizeBarcode?.(state.query) || "";
+    variationMatches = new Map((query ? window.ProductVariations?.search(state.query, db) || [] : [])
+      .map(item => [item.product.id, item.match]));
     let list = (db.produtos || [])
       .filter((product) => product.ativo !== false)
       .filter((product) => {
-        delete product._variationMatch;
         const direct =
             !query ||
             (barcode && product.barcode === barcode) ||
@@ -137,10 +146,8 @@
                 product.observacoes,
                 ...(product.variationSearchTokens || []),
               ].join(" "),
-            ).includes(query),
-          match = variantMatches.get(product.id);
-        if (match) product._variationMatch = match.match;
-        return direct || Boolean(match);
+            ).includes(query);
+        return direct || variationMatches.has(product.id);
       })
       .filter(
         (product) =>
@@ -159,6 +166,8 @@
           (state.filter === "simples" && !window.ProductVariations?.isVariable(product)) ||
           (state.filter === "variacoes" && window.ProductVariations?.isVariable(product)),
       );
+    const dates = state.sort === "alteracao"
+      ? new Map(list.map(product => [product, new Date(product.atualizadoEm || 0).getTime()])) : null;
     list.sort((a, b) =>
       state.sort === "favoritos"
         ? Number(Boolean(b.favorito)) - Number(Boolean(a.favorito)) ||
@@ -174,8 +183,7 @@
                 : state.sort === "maiorPreco"
                   ? productPrice(b) - productPrice(a)
                   : state.sort === "alteracao"
-                    ? new Date(b.atualizadoEm || 0) -
-                      new Date(a.atualizadoEm || 0)
+                    ? dates.get(b) - dates.get(a)
                     : state.sort === "vendidos"
                       ? (sold.get(b.id) || 0) - (sold.get(a.id) || 0)
                       : String(a.nome).localeCompare(String(b.nome), "pt-BR"),
@@ -198,8 +206,7 @@
   function chip(key, label, count, iconName = "") {
     return `<button class="product-filter-chip ${state.filter === key ? "active" : ""}" type="button" data-product-filter="${key}">${iconName ? icon(iconName) : ""}<span>${label}</span><b>${count}</b></button>`;
   }
-  function stock(product) {
-    const type = status(product);
+  function stock(product, type) {
     const service = product.itemKind === "service";
     const recurring = product.productType === "recurring" && type === "sem-controle";
     const text = service ? "Serviço" : recurring ? window.getProductRenewalPeriod?.(product) || "30 dias"
@@ -217,23 +224,24 @@
             0,
           ),
         ) % 6,
+      price = priceLabel(product),
+      variantMatch = variationMatches.get(product.id),
       variable = window.ProductVariations?.isVariable(product),
       controlsStock = window.productControlsStock?.(product) ?? (!product.semControleEstoque && product.controlaEstoque !== false),
       ariaStatus = product.itemKind === "service"
         ? "Serviço sem estoque físico"
         : product.productType === "recurring" && !controlsStock
         ? `Venda com renovação, ${window.getProductRenewalPeriod?.(product) || "30 dias"}`
-        : statusInfo(product).label;
+        : statusInfo(product, type).label;
     const category = esc(product.categoria) || "Sem categoria";
     const favorite = Produtos.mobileFavoriteValue?.(product) ?? Boolean(product.favorito);
     const detail = variable ? `${category} · ${Number(product.activeVariationCount || 0)} opções`
       : category + (state.view === "list" && product.codigo ? ` · ${esc(product.codigo)}` : "");
-    return `<div class="mobile-product-swipe ${type} ${variable ? "variable" : ""} ${state.view === "grid" ? "grid-mode" : ""}" data-product-shell="${product.id}" data-controls-stock="${controlsStock}" style="--delay:${Math.min(index, 14) * 22}ms;--product-color:${color}">${controlsStock ? `<div class="product-swipe-action entry">${icon("package-plus")}<span>Adicionar entrada</span></div>` : ""}<div class="product-swipe-action edit">${icon("pencil")}<span>Editar produto</span></div><article class="mobile-product-card mobile-catalog-card" data-product-card="${product.id}" tabindex="0" aria-label="${esc(product.nome)}, ${priceLabel(product)}, ${esc(ariaStatus)}"><div class="mobile-product-avatar mobile-card-media color-${color}">${window.ProductImages?.markup(product,{className:"mobile-product-card-photo"}) || esc(initials(product.nome))}<button class="favorite-dot show mobile-card-favorite ${favorite ? "active" : ""}" type="button" data-product-favorite="${product.id}" aria-label="${favorite ? "Remover dos favoritos" : "Adicionar aos favoritos"}" aria-pressed="${favorite}">${icon("star")}</button></div><div class="mobile-product-copy mobile-card-copy"><h3 class="mobile-card-name" title="${esc(product.nome)}">${esc(product.nome)}</h3><p>${detail}</p>${product._variationMatch ? `<small class="variation-search-match">${esc(product._variationMatch)}</small>` : ""}<strong class="mobile-card-price">${priceLabel(product)}</strong></div>${stock(product)}</article></div>`;
+    return `<div class="mobile-product-swipe ${type} ${variable ? "variable" : ""} ${state.view === "grid" ? "grid-mode" : ""}" data-product-shell="${product.id}" data-controls-stock="${controlsStock}" style="--delay:${Math.min(index, 14) * 22}ms;--product-color:${color}">${controlsStock ? `<div class="product-swipe-action entry">${icon("package-plus")}<span>Adicionar entrada</span></div>` : ""}<div class="product-swipe-action edit">${icon("pencil")}<span>Editar produto</span></div><article class="mobile-product-card mobile-catalog-card" data-product-card="${product.id}" tabindex="0" aria-label="${esc(product.nome)}, ${price}, ${esc(ariaStatus)}"><div class="mobile-product-avatar mobile-card-media color-${color}">${window.ProductImages?.markup(product,{className:"mobile-product-card-photo"}) || esc(initials(product.nome))}<button class="favorite-dot show mobile-card-favorite ${favorite ? "active" : ""}" type="button" data-product-favorite="${product.id}" aria-label="${favorite ? "Remover dos favoritos" : "Adicionar aos favoritos"}" aria-pressed="${favorite}">${icon("star")}</button></div><div class="mobile-product-copy mobile-card-copy"><h3 class="mobile-card-name" title="${esc(product.nome)}">${esc(product.nome)}</h3><p>${detail}</p>${variantMatch ? `<small class="variation-search-match">${esc(variantMatch)}</small>` : ""}<strong class="mobile-card-price">${price}</strong></div>${stock(product, type)}</article></div>`;
   }
   function empty(list) {
     if (list.length) return "";
-    const total = counts().all;
-    if (!total)
+    if (!(products().produtos || []).some(product => product.ativo !== false))
       return `<div class="mobile-product-empty">${icon("package-open")}<h3>Nenhum produto cadastrado</h3><button data-product-new>Novo produto</button></div>`;
     if (state.filter === "favoritos")
       return `<div class="mobile-product-empty">${icon("star")}<h3>Nenhum produto favorito</h3><p>Toque na estrela de um produto para adicioná-lo aos favoritos.</p><button data-clear-product-filters>Limpar filtros</button></div>`;
@@ -280,7 +288,7 @@
     const c = counts(),
       list = filtered(),
       shown = list.slice(0, state.limit);
-    return `<section class="products-mobile-page">${window.SpaceContext?.renderBar?.("products")||""}<div class="mobile-product-search"><label>${icon("search")}<input id="mobile-product-search" value="${esc(state.query)}" placeholder="Buscar produto" aria-label="Buscar produto ou serviço por nome, código de barras ou categoria" autocomplete="off"></label><button id="mobile-product-open-filters" aria-label="Filtrar itens">${icon("list-filter")}<span>Filtros</span></button>${actions()}</div><div class="product-filter-scroll">${chip("todos", "Todos", c.all)}${chip("favoritos", "Favoritos", c.favorites, "star")}${chip("disponivel", "Disponíveis", c.available, "package-check")}</div><div class="mobile-product-sort-view"><label><span>Ordenar por</span><select id="mobile-product-sort" aria-label="Ordenar produtos"><option value="favoritos">Favoritos primeiro</option><option value="nomeAsc">Nome A–Z</option><option value="nomeDesc">Nome Z–A</option><option value="menorEstoque">Menor estoque</option><option value="maiorEstoque">Maior estoque</option><option value="menorPreco">Menor preço</option><option value="maiorPreco">Maior preço</option><option value="alteracao">Última alteração</option><option value="vendidos">Mais vendidos</option></select></label><div class="product-view-toggle"><button class="${state.view === "list" ? "active" : ""}" data-product-view="list">${icon("list")} Lista</button><button class="${state.view === "grid" ? "active" : ""}" data-product-view="grid">${icon("grid-2x2")} Grade</button></div></div><div class="mobile-products ${state.view}" id="mobile-products">${shown.map(card).join("")}${empty(list)}</div>${shown.length < list.length ? `<div class="mobile-product-sentinel" id="mobile-product-sentinel"><i></i>Carregando mais produtos…</div>` : ""}${filtersSheet(c)}${menuSheet()}<div class="mobile-product-legacy" aria-hidden="true"><button id="new-product"></button><input id="search"><div id="entity-list"></div></div></section>`;
+    return `<section class="products-mobile-page">${window.SpaceContext?.renderBar?.("products")||""}<div class="mobile-product-search"><label>${icon("search")}<input id="mobile-product-search" value="${esc(state.query)}" placeholder="Buscar produto" aria-label="Buscar produto ou serviço por nome, código de barras ou categoria" autocomplete="off"></label><button id="mobile-product-open-filters" aria-label="Filtrar itens">${icon("list-filter")}<span>Filtros</span></button>${actions()}</div><div class="product-filter-scroll">${chip("todos", "Todos", c.all)}${chip("favoritos", "Favoritos", c.favorites, "star")}${chip("disponivel", "Disponíveis", c.available, "package-check")}</div><div class="mobile-product-sort-view"><label><span>Ordenar por</span><select id="mobile-product-sort" aria-label="Ordenar produtos"><option value="favoritos">Favoritos primeiro</option><option value="nomeAsc">Nome A–Z</option><option value="nomeDesc">Nome Z–A</option><option value="menorEstoque">Menor estoque</option><option value="maiorEstoque">Maior estoque</option><option value="menorPreco">Menor preço</option><option value="maiorPreco">Maior preço</option><option value="alteracao">Última alteração</option><option value="vendidos">Mais vendidos</option></select></label><div class="product-view-toggle"><button class="${state.view === "list" ? "active" : ""}" data-product-view="list">${icon("list")} Lista</button><button class="${state.view === "grid" ? "active" : ""}" data-product-view="grid">${icon("grid-2x2")} Grade</button></div></div><div class="mobile-products ${state.view}" id="mobile-products">${shown.map(card).join("")}${empty(list)}</div>${shown.length < list.length ? moreProductsMarkup : ""}${filtersSheet(c)}${menuSheet()}<div class="mobile-product-legacy" aria-hidden="true"><button id="new-product"></button><input id="search"><div id="entity-list"></div></div></section>`;
   }
   function refresh(reset = false) {
     dataCache = null;
@@ -292,8 +300,7 @@
     const page = $(".products-mobile-page", app);
     if (page) page.dataset.productsBound = "true";
     bind();
-    scrollTo({ top: scroll });
-    window.lucide?.createIcons();
+    if (scroll) scrollTo({ top: scroll });
   }
   function modal(title, body, onSave, label = "Salvar") {
     const root = $("#modal");
@@ -851,10 +858,10 @@
       observer?.disconnect();
       $("#mobile-product-sentinel")?.remove();
     } else if (!$("#mobile-product-sentinel")) {
-      grid.insertAdjacentHTML("afterend",'<div class="mobile-product-sentinel" id="mobile-product-sentinel"><i></i>Carregando mais produtos…</div>');
+      grid.insertAdjacentHTML("afterend",moreProductsMarkup);
       bindProductSentinel();
     }
-    if (added) window.lucide?.createIcons();
+    if (added) paintIcons(grid);
   }
   window.addEventListener("mobile-product-favorites-updated",updateFavoriteCards);
   function bindProductSentinel() {
@@ -862,7 +869,7 @@
     const sentinel = $("#mobile-product-sentinel");
     if (!sentinel) return;
     observer = new IntersectionObserver(entries=>{
-      if(entries[0].isIntersecting){
+      if (sentinel.isConnected && entries[0].isIntersecting) {
         state.limit += 50;
         refresh();
       }
@@ -995,7 +1002,7 @@
     const close = $(".product-action-sheet [data-product-sheet-close]", page);
     close.onclick = closeSheet;
     close.focus({preventScroll:true});
-    window.lucide?.createIcons();
+    paintIcons($(".product-action-sheet", page));
   }
   function bindMenuSheet() {
     const sheet = $(".product-action-sheet");
@@ -1100,10 +1107,11 @@
     bindMenuSheet();
     $$("[data-product-shell]").forEach(bindSwipe);
     bindProductSentinel();
-    window.lucide?.createIcons();
+    paintIcons(search.closest(".products-mobile-page"));
   }
   function updateFab() {
-    window.BarcodePrimaryFab?.update?.();
+    window.BarcodePrimaryFab?.update?.({hydrateIcons: false});
+    paintIcons($("#mobile-client-fab"));
   }
   const bindProducts = bind,
     openModal = modal,
@@ -1160,6 +1168,8 @@
     saveState();
   }
   function search(query) {
+    const root = $("#mobile-products");
+    if (!root) return;
     const end = window.VeconiPerformance?.begin("products.search");
     state.query = query;
     state.limit = 50;
@@ -1167,12 +1177,16 @@
     observer?.disconnect();
     $("#mobile-product-sentinel")?.remove();
     const list = filtered(),
-      shown = list.slice(0, state.limit),
-      root = $("#mobile-products");
-    if (!root) return;
+      shown = list.slice(0, state.limit);
     root.innerHTML = shown.map(card).join("") + empty(list);
     $$("[data-product-shell]", root).forEach(bindSwipe);
-    window.lucide?.createIcons();
+    $("[data-clear-product-filters]", root)?.addEventListener("click", clearFilters);
+    $("[data-product-new]", root)?.addEventListener("click", () => productForm());
+    if (shown.length < list.length) {
+      root.insertAdjacentHTML("afterend", moreProductsMarkup);
+      bindProductSentinel();
+    }
+    paintIcons(root);
     end?.();
   }
   window.ProdutosMobile = {

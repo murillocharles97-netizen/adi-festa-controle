@@ -50,12 +50,31 @@ window.Clientes=(()=>{
     const opening = client?.fiadoOpeningBalance, adi = 'business_adi-festa';
     if (!legacyFiadoClosed() || opening?.version !== 1 || typeof opening.hash !== 'string' || client.customerDirectoryOnly) return null;
     if (client.fiadoHistoryActivation?.spaceRegularization?.version === 1 || window.InstallmentCredit?.has?.(client.id)) return null;
-    const foreign = (baseView().vendas || []).some(s => (s.clienteId || s.clientId) === client.id && s.fiadoOpeningHash === opening.hash &&
-      s.formaPagamento === 'fiado' && !s.deletedAt && s.active !== false && (s.spaceId || s.financialSpaceId || adi) !== adi);
+    const foreign = hasForeignOpeningSale(client.id, opening.hash, adi);
     const space = activeSpace();
     if (foreign || scopedScreen() && space && space !== adi) return null;
     const saldo = Math.round((Number(client.saldo) || 0) * 100) / 100;
     return {saldo, futureCents: 0, status: saldo < 0 ? 'debt' : saldo > 0 ? 'credit' : 'zero', debt: Math.max(0, -saldo), credit: Math.max(0, saldo)};
+  }
+  // Index only the Fiado sales that can affect the opening decision, within
+  // the authorized view for this render. Individual actions still read afresh.
+  function hasForeignOpeningSale(clientId, hash, adi) {
+    const isForeign = sale => typeof sale.fiadoOpeningHash === 'string' &&
+      sale.formaPagamento === 'fiado' && !sale.deletedAt && sale.active !== false &&
+      (sale.spaceId || sale.financialSpaceId || adi) !== adi;
+    if (!presentation) return (baseView().vendas || []).some(sale =>
+      (sale.clienteId || sale.clientId) === clientId && sale.fiadoOpeningHash === hash && isForeign(sale));
+    if (!presentation.foreignOpenings) {
+      const byClient = new Map();
+      for (const sale of baseView().vendas || []) {
+        if (!isForeign(sale)) continue;
+        const id = sale.clienteId || sale.clientId;
+        if (!byClient.has(id)) byClient.set(id, new Set());
+        byClient.get(id).add(sale.fiadoOpeningHash);
+      }
+      presentation.foreignOpenings = byClient;
+    }
+    return presentation.foreignOpenings.get(clientId)?.has(hash) ?? false;
   }
   // Fase 4: balance by Space published by the server (customerSpaceAccounts), for DISPLAY.
   // For the owner, who sees every Space, the sum must match the registered balance; while it

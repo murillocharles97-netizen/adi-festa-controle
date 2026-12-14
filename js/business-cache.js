@@ -96,6 +96,22 @@
       if (!Object.hasOwn(right, key) || !sameSnapshot(left[key], right[key], depth + 1)) return false;
     return true;
   }
+  // Copy changed collections together. Reuse only detached arrays whose
+  // current contents match the preceding snapshot, including order.
+  function stageSnapshot(data, previous) {
+    if (!data || !previous || Object.getPrototypeOf(data) !== Object.prototype) return clone(data);
+    const parts = Object.entries(data), reused = new Map(), changed = [];
+    for (const [field, value] of parts) {
+      const saved = Object.hasOwn(previous, field) ? previous[field] : undefined;
+      if (Array.isArray(value) && value !== saved && sameSnapshot(value, saved))
+        reused.set(field, saved);
+      else changed.push([field, value]);
+    }
+    if (!reused.size) return clone(data);
+    const copy = clone(Object.fromEntries(changed));
+    return Object.fromEntries(parts.map(([field]) => [field, reused.has(field) ? reused.get(field) : copy[field]]));
+  }
+
   // The map key already covers scope, area, field, ID and occurrence. Compare
   // the rest of the row identity and its value without serializing the object.
   const rowStamp = row => row.kind === 'item' ? row.position : row.kind + ':' + row.json;
@@ -486,7 +502,14 @@
     return clone(sources);
   }
   DB.businessCache = {open, flush, keyValue, diagnostic, inventory, recoverySources,
-    stage(data, key) { const current = requireSession(); if (key && key !== current.key) throw failure('local-cache-scope-changed', 'A empresa mudou durante a gravação. Tente novamente.'); const complete = window.VeconiPerformance?.begin('cache.stage'); current.data = clone(data); schedule(current); complete?.(); },
+    stage(data, key) {
+      const current = requireSession();
+      if (key && key !== current.key) throw failure('local-cache-scope-changed', 'A empresa mudou durante a gravação. Tente novamente.');
+      const complete = window.VeconiPerformance?.begin('cache.stage');
+      current.data = stageSnapshot(data, current.data);
+      schedule(current);
+      complete?.();
+    },
     release() { ++lifecycleEpoch; if (session) session.suspended = true; return serial(closeCurrent); },
     async retire() {
       const current=session;

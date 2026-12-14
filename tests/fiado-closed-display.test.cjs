@@ -47,3 +47,18 @@ test('companies without the closure keep the previous proof behaviour',()=>{
   assert.equal(f.w.Clientes.financialStatus(f.client).status,'unverified');
  }finally{f.close();}
 });
+
+test('the list index compares the original opening hash and refreshes for the next render',()=>{
+ const f=fixture({foreignSale:true});try{
+  const sale=f.h.rows().vendas.find(row=>row.id==='new-card');
+  const status=()=>f.w.Clientes.withListView(()=>f.w.Clientes.financialStatus(f.client).status);
+  assert.equal(status(),'unverified');
+  sale.fiadoOpeningHash='old-hash';
+  assert.equal(status(),'debt');
+  sale.fiadoOpeningHash='h1';sale.deletedAt='2026-11-30T10:00:00Z';
+  assert.equal(status(),'debt');
+  delete sale.deletedAt;
+  assert.equal(status(),'unverified');
+  assert.equal(f.calls(),0);
+ }finally{f.close();}
+});

@@ -1,8 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const vm = require("node:vm");
 
 const auth = fs.readFileSync("js/firebase/auth.js", "utf8");
+const index = fs.readFileSync("index.html", "utf8");
 const app = fs.readFileSync("js/app.js", "utf8");
 const storage = fs.readFileSync("js/storage.js", "utf8");
 const sync = fs.readFileSync("js/firebase/sync.js", "utf8");
@@ -34,6 +36,50 @@ test("falha de montagem oferece retry e logout sem perder a sessão", () => {
   assert.match(app, /data-retry-app-mount/);
   assert.match(app, /data-logout-app-mount/);
   assert.match(app, /FirebaseAuthActions\?\.signOut/);
+});
+
+test("falha no módulo de autenticação encerra a splash sem liberar o app", () => {
+  const code = index.match(/id="firebase-auth-entry"[^>]*><\/script>\s*<script>([\s\S]*?)<\/script>/)[1];
+  const events = new Map(), status = {}, buttons = [];
+  let spinnerRemoved = false, reloads = 0, timeout;
+  const loading = {
+    isConnected: true,
+    querySelector(selector) {
+      if (selector === "[data-auth-startup-retry]") return buttons[0];
+      if (selector === ".auth-loading-spinner") return { remove: () => { spinnerRemoved = true; } };
+      return status;
+    },
+    classList: { remove() {} },
+    append: button => buttons.push(button),
+  };
+  vm.runInNewContext(code, {
+    document: {
+      getElementById: () => ({ addEventListener: (name, handler) => events.set(name, handler) }),
+      querySelector: () => loading,
+      createElement: () => ({ dataset: {} }),
+    },
+    navigator: { onLine: false },
+    location: { reload: () => { reloads++; } },
+    setTimeout: callback => { timeout = callback; },
+    clearTimeout() {},
+  });
+  assert.equal(buttons.length, 0);
+  events.get("error")();
+  timeout();
+  assert.equal(spinnerRemoved, true);
+  assert.match(status.textContent, /Sem conexão para validar o acesso/);
+  assert.equal(buttons.length, 1);
+  buttons[0].onclick();
+  assert.equal(reloads, 1);
+  loading.isConnected = false;
+  buttons.pop();
+  timeout();
+  assert.equal(buttons.length, 0);
+});
+
+test("reabertura offline exige conexão antes das verificações de acesso", () => {
+  assert.match(auth, /async function bootstrapCore\(user,token,mode\)\{\s*if\(navigator\.onLine===false\)throw[^\n]*bootstrap\/offline/);
+  assert.match(auth, /if\(code==='bootstrap\/offline'\)\{\s*return bootstrapErrorScreen\(user,'network_error'/);
 });
 
 test("leituras locais não migram nem gravam toda a base repetidamente", () => {
