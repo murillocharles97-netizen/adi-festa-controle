@@ -75,8 +75,19 @@ test('session hotfix keeps app/SW version and both Sync singleton imports aligne
     else if (appVersion === '242.30' && url !== buildUrl) assert.equal(pin, '24229-perf');
     // V242.31 (Controle de Caixa) muda vendas, Fiado e Financeiro e mantém os módulos de Sync e Auth da V242.29.
     else if (appVersion === '242.31' && url !== buildUrl) assert.equal(pin, '24229-perf');
+    // V242.32 updates the Auth entry and keeps the same Sync singleton.
+    else if (appVersion === '242.32' && [entryUrls[1], syncUrl].includes(url)) assert.equal(pin, '24229-perf');
     else assert.match(pin || '', new RegExp(`^${releaseTag}(?:-[\\w-]+)?$`), `${url} must use the current release tag`);
     assert.ok(precache.includes(url), `${url} must be precached under the exact versioned URL`);
+  }
+  if (appVersion === '242.32') {
+    const optimized = ['activity-center.js', 'app.js', 'business-cache.js', 'clientes.js',
+      'desktop-dashboard.js', 'produtos-mobile.js'];
+    for (const file of optimized) {
+      const url = htmlScript(file);
+      assert.equal(url, `./js/${file}?v=24232-perf`);
+      assert.ok(precache.includes(url), `${url} must be precached under the exact versioned URL`);
+    }
   }
 });
 function runtime() {
