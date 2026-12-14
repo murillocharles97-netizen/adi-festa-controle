@@ -78,7 +78,8 @@ window.Modais=(()=>{
     if(sale?.installmentPlan)return 'Crediário / Parcelado';
     const method=String(sale?.formaPagamento||'').toLowerCase();
     if(sale?.source==='exchange_credit_checkout')return Number(sale.cashReceivedCents)>0?`Crédito de troca + ${paymentLabels[method]||'complemento'}`:'Crédito de troca';
-    return sale?.status==='fiado'?'Fiado':paymentLabels[method]||'Pago';
+    const card=method==='cartao'&&['credit','debit'].includes(sale?.cashRegister?.cardKind)?(sale.cashRegister.cardKind==='credit'?' · crédito':' · débito'):'';
+    return sale?.status==='fiado'?'Fiado':(paymentLabels[method]||'Pago')+card;
   }
   function terminalPaymentMarkup(sale){
     if(sale?.source==='exchange_credit_checkout')return`<div class="sale-terminal-payment-meta"><span>Crédito utilizado: ${dinheiro(Number(sale.exchangeCreditUsedCents||0)/100)}</span><small>Complemento recebido: ${dinheiro(Number(sale.cashReceivedCents||0)/100)}</small><small>Crédito separado do Fiado.</small></div>`;

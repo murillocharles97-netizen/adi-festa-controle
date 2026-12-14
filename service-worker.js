@@ -214,6 +214,8 @@ ARQUIVOS.push('./css/product-images.css?v=242261-pdv');
 ARQUIVOS.push('./js/crm-ui.js?v=24227-perf');
 ARQUIVOS.push('./js/local-records.js?v=24229-perf');
 ARQUIVOS.push('./js/performance-monitor.js?v=24229-perf');
+// Controle de Caixa (branch de desenvolvimento; versão e cache ficam para a release).
+ARQUIVOS.push('./functions/src/shared/cash-register.js?v=1','./js/cash-register.js?v=1','./js/cash-register-ui.js?v=1','./css/cash-register.css?v=1');
 // V242.30 (VECONI Studio fase 1): editor da página por blocos. Editor, ponte da prévia e estilos só carregam sob demanda.
 ARQUIVOS.push('./js/catalogo-publico.js?v=24230-studio','./js/online-store-ui.js?v=24230-studio','./js/loja/storefront-pilot.js?v=24230-studio','./functions/src/shared/storefront-theme.js?v=24230-studio','./css/store-templates.css?v=24230-studio','./js/loja/template-studio.js?v=24230-studio','./js/loja/store-editor.js?v=24230-studio','./css/store-editor.css?v=24230-studio','./js/loja/studio-bridge.js?v=24230-studio');
 // V242.28 (Loja Online): pedidos, avisos de pedido novo, clientes e acessos, jornada de compra e templates.

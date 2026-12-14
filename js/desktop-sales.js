@@ -207,7 +207,7 @@
         0,
       );
     return `<section class="desktop-sales" data-desktop-sales>
-      <header class="desktop-sales-title"><h2>Nova venda</h2><p>Adicione produtos ao carrinho para iniciar uma venda.</p>${window.Checkout.batchEntry()}</header>
+      <header class="desktop-sales-title"><h2>Nova venda</h2><p>Adicione produtos ao carrinho para iniciar uma venda.</p>${window.Checkout.batchEntry()}${window.CashRegister?.entryMarkup?.()||''}</header>
       <div class="prior-sale-entry" data-prior-entry>${window.PriorSales?.actionMarkup?.()||''}</div>
       <div class="desktop-sales-toolbar">
         <label class="desktop-sales-search">${icon("search")}<input id="product-search" placeholder="Buscar produto, código de barras ou categoria..." autocomplete="off"><button type="button" id="clear-product-search" aria-label="Limpar busca">${icon("x")}</button></label>
@@ -244,6 +244,7 @@
           <section class="desktop-checkout-fields" id="desktop-checkout-fields" hidden>
             <button class="desktop-back-to-cart" id="desktop-back-to-cart" type="button">${icon("arrow-left")} Voltar ao carrinho</button>
             <div class="field"><label>Forma de pagamento</label><select id="sale-payment-method"><option value="pix">Pix</option><option value="dinheiro">Dinheiro</option><option value="cartao">Cartão</option><option value="cartao_presencial" hidden disabled>Maquininha integrada</option><option value="fiado">Fiado</option><option value="crediario">Parcelado</option></select></div>
+            ${window.CashRegister?.tenderSlot?.() || ""}
             <select id="sale-status" hidden aria-hidden="true" tabindex="-1"><option value="pago">Pago agora</option><option value="fiado">Fiado</option></select>
             ${window.InstallmentCredit?.fields?.() || ""}
             <div id="debt-preview"></div>

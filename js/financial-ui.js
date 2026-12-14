@@ -419,6 +419,7 @@ window.FinanceiroUI = (() => {
         <button type="button" data-financial-new="expense"><span>${icon("minus")}</span><b>Nova despesa</b></button>
         <button type="button" data-financial-register-payment><span>${icon("receipt-text")}</span><b>Pagar conta</b></button>
         <button type="button" data-financial-transfer><span>${icon("arrow-left-right")}</span><b>Transferir</b></button>
+        ${window.CashRegister ? `<button type="button" data-cash-open-panel data-cash-view="finance"><span>${icon("calculator")}</span><b>Caixas</b></button>` : ""}
       </div></section>
       ${attentionMarkup(data)}
       <section class="financial-section"><header><h2>Próximas contas</h2><button type="button" data-financial-view="accounts">Ver todas</button></header>${payablesMarkup((data.payables || []).slice(0, 3))}</section>

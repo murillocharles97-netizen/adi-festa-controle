@@ -282,6 +282,8 @@ window.Vendas = (() => {
         sellerUid: actor.actorUid || null,
         sellerNameSnapshot: actor.actorNameSnapshot || null,
         terminalId: d.terminalId || null,
+        // Controle de Caixa (opcional): sessão, maquininha, troco. valorRecebido/troco já são exibidos no recibo.
+        ...(d.cashRegister && window.CashRegister ? window.CashRegister.saleFields(d.cashRegister, cents(valorFinal)) : {}),
         onlineOrderId: d.onlineOrderId || null,
         source: d.onlineOrderId ? 'online_store' : (d.source || null),
         clienteNome: cliente?.nome || "Venda avulsa",
