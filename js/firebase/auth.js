@@ -488,6 +488,7 @@ async function logout(force=false){
 }
 
 async function bootstrapCore(user,token,mode){
+  if(navigator.onLine===false)throw Object.assign(Error('Conexão necessária para validar o acesso.'),{code:'bootstrap/offline'});
   setBootstrapState('loading_profile',{mode});
   bootstrapLog('profile loading');
   screen(`<section class="auth-card auth-loading">${brandMarkup()}<p>Validando seu ambiente…</p><button class="btn btn-light" id="bootstrap-loading-logout" type="button">Sair da conta</button></section>`);
@@ -568,6 +569,9 @@ function handleBootstrapError(user,error){
   console.error('[Bootstrap] failed',{step:bootstrapState,code:code||'unknown',message:error?.message,stack:isDevelopment()?error?.stack:undefined});
   if(code==='resource-exhausted'){
     return bootstrapErrorScreen(user,'temporary_unavailable','O serviço de nuvem atingiu temporariamente o limite de uso. Seus dados locais continuam preservados.',{details:{code:'QUOTA_EXCEEDED'}});
+  }
+  if(code==='bootstrap/offline'){
+    return bootstrapErrorScreen(user,'network_error','Conecte-se à internet e tente novamente para validar o acesso à sua empresa. Seus dados locais continuam preservados.',{details:{code:'BOOTSTRAP_OFFLINE'}});
   }
   if(['bootstrap/timeout','unavailable','deadline-exceeded','network-request-failed'].includes(code)){
     return bootstrapErrorScreen(user,'network_error',code==='bootstrap/timeout'?'A validação ultrapassou o limite de 15 segundos. Sua sessão continua autenticada; verifique a conexão e tente novamente.':'Não foi possível conectar ao Firebase agora. Sua sessão continua autenticada; tente novamente em alguns instantes.',{details:{code:code==='bootstrap/timeout'?'BOOTSTRAP_TIMEOUT':'SYNC_UNAVAILABLE'}});
