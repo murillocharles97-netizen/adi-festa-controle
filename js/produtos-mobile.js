@@ -23,6 +23,7 @@
   let dataCache = null,
     observer = null,
     variationMatches = new Map();
+  const moreProductsMarkup = `<div class="mobile-product-sentinel" id="mobile-product-sentinel"><i></i>Carregando mais produtos…</div>`;
   const icon = (name) => `<i data-lucide="${name}"></i>`;
   function paintIcons(root) {
     const icons = root?.querySelectorAll("[data-lucide]:not(svg)");
@@ -65,9 +66,9 @@
     const source = DB.carregar(), rows = window.ProductActions?.displayProducts?.(source.produtos) || source.produtos;
     // Only the sales ranking needs the contextual history. The other views
     // use the same authorized catalog and do not project sales.
-    const sales = state.sort === "vendidos" ? window.SpaceContext?.contextualData?.(source)?.vendas ?? source.vendas : null;
+    const salesView = state.sort === "vendidos" ? window.SpaceContext?.contextualData?.(source) || source : null;
     return dataCache = { produtos: window.SpaceContext?.productsForView?.(rows) || rows,
-      variacoesProdutos: source.variacoesProdutos, vendas: sales };
+      variacoesProdutos: source.variacoesProdutos, vendas: salesView?.vendas };
   }
   const status = (product) => getProductStockStatus(product);
   const statusInfo = (product, type = status(product)) =>
@@ -287,7 +288,7 @@
     const c = counts(),
       list = filtered(),
       shown = list.slice(0, state.limit);
-    return `<section class="products-mobile-page">${window.SpaceContext?.renderBar?.("products")||""}<div class="mobile-product-search"><label>${icon("search")}<input id="mobile-product-search" value="${esc(state.query)}" placeholder="Buscar produto" aria-label="Buscar produto ou serviço por nome, código de barras ou categoria" autocomplete="off"></label><button id="mobile-product-open-filters" aria-label="Filtrar itens">${icon("list-filter")}<span>Filtros</span></button>${actions()}</div><div class="product-filter-scroll">${chip("todos", "Todos", c.all)}${chip("favoritos", "Favoritos", c.favorites, "star")}${chip("disponivel", "Disponíveis", c.available, "package-check")}</div><div class="mobile-product-sort-view"><label><span>Ordenar por</span><select id="mobile-product-sort" aria-label="Ordenar produtos"><option value="favoritos">Favoritos primeiro</option><option value="nomeAsc">Nome A–Z</option><option value="nomeDesc">Nome Z–A</option><option value="menorEstoque">Menor estoque</option><option value="maiorEstoque">Maior estoque</option><option value="menorPreco">Menor preço</option><option value="maiorPreco">Maior preço</option><option value="alteracao">Última alteração</option><option value="vendidos">Mais vendidos</option></select></label><div class="product-view-toggle"><button class="${state.view === "list" ? "active" : ""}" data-product-view="list">${icon("list")} Lista</button><button class="${state.view === "grid" ? "active" : ""}" data-product-view="grid">${icon("grid-2x2")} Grade</button></div></div><div class="mobile-products ${state.view}" id="mobile-products">${shown.map(card).join("")}${empty(list)}</div>${shown.length < list.length ? `<div class="mobile-product-sentinel" id="mobile-product-sentinel"><i></i>Carregando mais produtos…</div>` : ""}${filtersSheet(c)}${menuSheet()}<div class="mobile-product-legacy" aria-hidden="true"><button id="new-product"></button><input id="search"><div id="entity-list"></div></div></section>`;
+    return `<section class="products-mobile-page">${window.SpaceContext?.renderBar?.("products")||""}<div class="mobile-product-search"><label>${icon("search")}<input id="mobile-product-search" value="${esc(state.query)}" placeholder="Buscar produto" aria-label="Buscar produto ou serviço por nome, código de barras ou categoria" autocomplete="off"></label><button id="mobile-product-open-filters" aria-label="Filtrar itens">${icon("list-filter")}<span>Filtros</span></button>${actions()}</div><div class="product-filter-scroll">${chip("todos", "Todos", c.all)}${chip("favoritos", "Favoritos", c.favorites, "star")}${chip("disponivel", "Disponíveis", c.available, "package-check")}</div><div class="mobile-product-sort-view"><label><span>Ordenar por</span><select id="mobile-product-sort" aria-label="Ordenar produtos"><option value="favoritos">Favoritos primeiro</option><option value="nomeAsc">Nome A–Z</option><option value="nomeDesc">Nome Z–A</option><option value="menorEstoque">Menor estoque</option><option value="maiorEstoque">Maior estoque</option><option value="menorPreco">Menor preço</option><option value="maiorPreco">Maior preço</option><option value="alteracao">Última alteração</option><option value="vendidos">Mais vendidos</option></select></label><div class="product-view-toggle"><button class="${state.view === "list" ? "active" : ""}" data-product-view="list">${icon("list")} Lista</button><button class="${state.view === "grid" ? "active" : ""}" data-product-view="grid">${icon("grid-2x2")} Grade</button></div></div><div class="mobile-products ${state.view}" id="mobile-products">${shown.map(card).join("")}${empty(list)}</div>${shown.length < list.length ? moreProductsMarkup : ""}${filtersSheet(c)}${menuSheet()}<div class="mobile-product-legacy" aria-hidden="true"><button id="new-product"></button><input id="search"><div id="entity-list"></div></div></section>`;
   }
   function refresh(reset = false) {
     dataCache = null;
@@ -857,7 +858,7 @@
       observer?.disconnect();
       $("#mobile-product-sentinel")?.remove();
     } else if (!$("#mobile-product-sentinel")) {
-      grid.insertAdjacentHTML("afterend",'<div class="mobile-product-sentinel" id="mobile-product-sentinel"><i></i>Carregando mais produtos…</div>');
+      grid.insertAdjacentHTML("afterend",moreProductsMarkup);
       bindProductSentinel();
     }
     if (added) paintIcons(grid);
@@ -868,7 +869,7 @@
     const sentinel = $("#mobile-product-sentinel");
     if (!sentinel) return;
     observer = new IntersectionObserver(entries=>{
-      if(entries[0].isIntersecting){
+      if (sentinel.isConnected && entries[0].isIntersecting) {
         state.limit += 50;
         refresh();
       }
@@ -1179,6 +1180,12 @@
       shown = list.slice(0, state.limit);
     root.innerHTML = shown.map(card).join("") + empty(list);
     $$("[data-product-shell]", root).forEach(bindSwipe);
+    $("[data-clear-product-filters]", root)?.addEventListener("click", clearFilters);
+    $("[data-product-new]", root)?.addEventListener("click", () => productForm());
+    if (shown.length < list.length) {
+      root.insertAdjacentHTML("afterend", moreProductsMarkup);
+      bindProductSentinel();
+    }
     paintIcons(root);
     end?.();
   }

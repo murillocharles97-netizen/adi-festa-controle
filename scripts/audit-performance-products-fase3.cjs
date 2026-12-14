@@ -16,6 +16,7 @@ const fixturePath = '/tests/performance-fase3-produtos.html';
 const modulePath = '/js/produtos-mobile.js';
 const base = execFileSync('git', ['show', ref + ':' + modulePath.slice(1)], {encoding:'utf8'});
 const inputTiming = process.env.PERF_PRODUCTS_INPUT === '1';
+const checkScroll = process.env.PERF_PRODUCTS_SCROLL === '1';
 const baseApp = inputTiming ? execFileSync('git', ['show', ref + ':js/app.js'], {encoding:'utf8'}) : null;
 const fixture = routeFixture.replace('    window.__fixtureReady =', '    window.__labRealSpace = window.SpaceContext;\n    window.__fixtureReady =');
 assert.ok(Number.isInteger(rounds) && rounds > 0 && cases.every(kind => ['base', 'candidate'].includes(kind)));
@@ -32,7 +33,7 @@ const percentiles = values => {
 };
 
 async function prepare(page) {
-  return page.evaluate(async () => {
+  return page.evaluate(async checkScroll => {
     window.SpaceContext = window.__labRealSpace;
     const space = (id, name) => ({ id, name, type: 'business', businessId: DB.getBusinessId(),
       capabilities: { finance: true, sales: true, products: true, inventory: true, goals: true } });
@@ -113,12 +114,12 @@ async function prepare(page) {
     };
     // Exercise the actual list renderer without viewport intersection adding batches
     // at nondeterministic times during the measurements.
-    window.IntersectionObserver = class { observe() {} disconnect() {} unobserve() {} };
-  });
+    if (!checkScroll) window.IntersectionObserver = class { observe() {} disconnect() {} unobserve() {} };
+  }, checkScroll);
 }
 
 async function verify(page) {
-  return page.evaluate(async () => {
+  return page.evaluate(async checkScroll => {
     const root = () => document.querySelector('#mobile-products');
     const search = text => {
       const input = document.querySelector('#mobile-product-search');
@@ -159,8 +160,17 @@ async function verify(page) {
     if (!document.querySelector('.product-action-sheet [data-product-details="bench-p0"]')) throw Error('Menu via teclado não abriu');
     document.querySelector('.product-action-sheet [data-product-sheet-close]').click();
     const reopen = search('Produto QA 00000');
+    if (checkScroll) {
+      search('sem coincidencia qa');
+      if (document.querySelector('#mobile-product-sentinel')) throw Error('Estado vazio manteve a rolagem incremental');
+      search('');
+      const sentinel = document.querySelector('#mobile-product-sentinel');
+      if (!sentinel) throw Error('A limpeza da busca perdeu a rolagem incremental');
+      sentinel.scrollIntoView({block:'end'});
+      await waitFor('rolagem após limpar a busca', () => root().querySelectorAll('[data-product-card]').length > 50);
+    }
     return { variant, scoped, other, edited, reopen };
-  });
+  }, checkScroll);
 }
 
 async function main() {
