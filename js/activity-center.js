@@ -42,7 +42,8 @@
     cloudLoading = false,
     cloudBusinessId = "",
     stopCloudSubscription = null;
-  const historyScopeKey=()=>window.TeamAccess?.operationalReadScopeKey?.()||JSON.stringify([window.BusinessContext?.get?.().businessId||'',window.FirebaseSession?.user?.uid||'']);
+  const historyScopeKey = (context) => window.TeamAccess?.operationalReadScopeKey?.() ||
+    JSON.stringify([(context || window.BusinessContext?.get?.())?.businessId || "", window.FirebaseSession?.user?.uid || ""]);
   // Presentation-only confirmation. Never hydrate DB or enqueue a commercial write.
   // Deleted sales are intentionally absent from DB.vendas, so absence is NOT cancellation.
   const cancelledSaleStatuses = new Set([
@@ -54,17 +55,17 @@
     [sale.status, sale.applicationStatus].some((value) =>
       cancelledSaleStatuses.has(String(value || "").toLowerCase())),
   );
-  const saleStatusScopeKey = () => JSON.stringify([
-    historyScopeKey(), window.FirebaseSession?.user?.uid || "",
-    window.BusinessContext?.get?.().businessId || "",
-    window.SpaceContext?.homeId?.() || "", window.DB?.getWorkspaceGeneration?.() ?? 0,
-    window.BusinessContext?.get?.().access?.features?.basicSales,
+  const saleStatusScopeKey = (context = window.BusinessContext?.get?.() || {}, selectedSpace = window.SpaceContext?.homeId?.()) => JSON.stringify([
+    historyScopeKey(context), window.FirebaseSession?.user?.uid || "",
+    context.businessId || "",
+    selectedSpace || "", window.DB?.getWorkspaceGeneration?.() ?? 0,
+    context.access?.features?.basicSales,
     window.SpaceContext?.salesSpaces?.().map((space) => space.id).sort(),
   ]);
   let saleStatusReads = null;
   function clearSaleStatuses() { saleStatusReads = null; }
-  function currentSaleStatuses() {
-    const key = saleStatusScopeKey();
+  function currentSaleStatuses(context, selectedSpace) {
+    const key = saleStatusScopeKey(context, selectedSpace);
     if (!saleStatusReads || saleStatusReads.key !== key)
       saleStatusReads = { key, records: new Map(), jobs: [], active: 0 };
     return saleStatusReads;
@@ -74,9 +75,8 @@
   const saleStatusRevision = (event) => JSON.stringify([
     event.sourceUpdatedAt || "", event.updatedAt || "", event.status || "",
   ]);
-  function presentSaleStatus(item, event) {
-    if (item.type !== "sale") return item;
-    const record = currentSaleStatuses().records.get(String(item.resourceId));
+  function presentSaleStatus(item, event, records) {
+    const record = records.get(String(item.resourceId));
     if (saleCancelled(event) || record?.cancelled === true) {
       item.status = "Cancelada";
       item.statusTone = "danger";
@@ -466,7 +466,7 @@
       data: item.data || item.createdAt,
     });
   }
-  function canonicalEvent(db, event) {
+  function canonicalEvent(db, event, paymentsById) {
     const summary = event.summary || {},
       base = {
         id: event.entityId || event.sourceDocumentId,
@@ -488,14 +488,20 @@
       };
     let item = null;
     if (event.type === "sale") item = saleEvent(base);
-    if (event.type === "payment")
+    if (event.type === "payment") {
+      const payment = paymentsById.get(base.id);
       item = paymentEvent({
         ...base,
-        ...(db.pagamentos||[]).filter(p=>p.id===base.id).map(p=>({status:p.status,applicationStatus:p.applicationStatus,financialAppliedAt:p.financialAppliedAt}))[0],
+        ...(payment && payment.id === base.id && {
+          status: payment.status,
+          applicationStatus: payment.applicationStatus,
+          financialAppliedAt: payment.financialAppliedAt,
+        }),
         observacao: summary.paymentMethod
           ? `Recebido via ${summary.paymentMethod}`
           : "Saldo atualizado",
       });
+    }
     if (event.type === "balance")
       item = movementEvent(db, {
         ...base,
@@ -550,7 +556,7 @@
       item.status = "Cancelada";
       item.statusTone = "danger";
     }
-    return presentSaleStatus(item, event);
+    return item;
   }
   function pendingLocalEvents(db, cloudIds) {
     const pending = new Map(
@@ -641,13 +647,29 @@
     }
   });
   function events(cloudOverride = cloudEvents) {
-    const db = (window.DB?.readForView?.()||window.DB?.carregar?.()) || {},
-      batches=new Map((db.vendas||[]).filter(sale=>batchId(sale.saleBatchId)).map(sale=>[sale.id,sale.saleBatchId])),
-      canonical = (cloudOverride || [])
+    const db = (window.DB?.readForView?.() || window.DB?.carregar?.()) || {},
+      cloud = cloudOverride || [],
+      context = window.BusinessContext?.get?.() || {},
+      selectedSpace = window.SpaceContext?.homeId?.() || "",
+      paymentIds = new Set(cloud.filter(item => item.type === "payment").map(item => item.entityId || item.sourceDocumentId)),
+      paymentsById = new Map();
+    // Keep the first local occurrence and index only payments in this feed.
+    if (paymentIds.size) {
+      for (const payment of db.pagamentos || []) {
+        if (!paymentIds.delete(payment.id)) continue;
+        paymentsById.set(payment.id, payment);
+        if (!paymentIds.size) break;
+      }
+    }
+    let saleStatusRecords;
+    const batches = new Map((db.vendas || []).filter(sale => batchId(sale.saleBatchId)).map(sale => [sale.id, sale.saleBatchId])),
+      canonical = cloud
         .map((item) => {
-          const event=canonicalEvent(db,item);
-          if(event?.type==='sale'&&!event.saleBatchId)event.saleBatchId=batches.get(event.resourceId)||'';
-          return event;
+          const event = canonicalEvent(db, item, paymentsById);
+          if (event?.type !== "sale") return event;
+          if (!event.saleBatchId) event.saleBatchId = batches.get(event.resourceId) || "";
+          saleStatusRecords ??= currentSaleStatuses(context, selectedSpace).records;
+          return presentSaleStatus(event, item, saleStatusRecords);
         })
         .filter(Boolean),
       cloudIds = new Set(canonical.map((item) => item.id)),
@@ -655,16 +677,18 @@
       canViewAll = window.TeamAccess?.has?.("sales.viewAll") ?? true,
       operational = window.TeamAccess?.canReadOperationalSales?.() === true,
       actorUid = window.FirebaseSession?.user?.uid || "",
+      restrictSpaces = context.role && context.role !== "owner" && context.spaceAccess !== "all",
+      allowedSpaceIds = context.allowedSpaceIds || [],
       seenIds = new Set(),
       seenOperations = new Set();
     return merged
       .filter(item => item.type!=='sale' || (window.PerformanceAccess ? window.PerformanceAccess.recordAllowed({...item.raw,data:item.date}) : !window.TeamAccess?.requiresDailyDashboard?.()))
       .filter((item) => canViewAll || operational&&item.type==='sale' || String(item.actorUid || item.raw?.actorUid || "") === actorUid)
       .filter((item) => {
-        const c=window.BusinessContext?.get?.()||{},raw=item.raw||{},spaceId=raw.spaceId||raw.financialSpaceId||'',selected=window.SpaceContext?.homeId?.();
-        if(raw.businessId&&c.businessId&&raw.businessId!==c.businessId)return false;
-        if(c.role&&c.role!=='owner'&&c.spaceAccess!=='all'&&!(c.allowedSpaceIds||[]).includes(spaceId))return false;
-        return !selected||selected==='all_spaces'||spaceId===selected;
+        const raw = item.raw || {}, spaceId = raw.spaceId || raw.financialSpaceId || "";
+        if (raw.businessId && context.businessId && raw.businessId !== context.businessId) return false;
+        if (restrictSpaces && !allowedSpaceIds.includes(spaceId)) return false;
+        return !selectedSpace || selectedSpace === "all_spaces" || spaceId === selectedSpace;
       })
       .filter((item) => {
         const operationKey = item.operationId
