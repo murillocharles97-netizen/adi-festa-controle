@@ -211,4 +211,3 @@ for (const [payments, cloudPayments, cloudSales, iterations] of [
 
 verify();
 console.log('Histórico validado nas duas versões com dados fictícios.');
-
