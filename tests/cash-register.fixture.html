@@ -75,22 +75,28 @@
     ];
     const server = {
       overview: d => ({ businessId: bid, spaceId: d.spaceId, spaceName: d.spaceId === space ? 'Loja Centro' : 'Quiosque', config: d.spaceId === space ? config : { ...config, mode: 'off' }, caps, registers: registers(), openSessions: qaState === 'opening' ? [] : [{ id: session.id, registerId: 'caixa-1', openedAt: session.openedAt, openedByName: session.openedByName, status: 'open' }] }),
-      summary: () => ({ session, summary, movements, attachments: [], config, caps, blind: false }),
-      report: () => ({ session: closed, live: null, businessName: 'Loja Demo', config, caps, blind: false, unattributed: [],
+      summary: () => qaState === 'closing-blind' ? { session, summary: { ...summary, expectedCashCents: null, cashSalesCents: null, cashReceiptsCents: null, openingCents: null, revenueCents: null, paidSalesCents: null, fiadoCents: null, receiptsCents: null, lines: summary.lines.map(l => ({ ...l, expectedCents: null, salesCents: null, receiptsCents: null })), blind: true }, movements, attachments: [], config, caps: { ...caps, viewExpected: false, approve: false, financial: false, history: false }, blind: true } : ({ session, summary, movements, attachments: [], config, caps, blind: false }),
+      report: () => ({ session: qaState === 'report-ok' ? { ...closed, reviewStatus: 'approved', reviewedByName: 'Gil Gerente', reviews: [{ decision: 'approve', note: 'Divergência aceita', byName: 'Gil Gerente', at: iso(18, 30) }] } : closed, live: null, businessName: 'Loja Demo', config, caps, blind: false, unattributed: [], movementFlags: [],
+        regularizations: qaState === 'report-ok' ? [{ id: 'adj-demo', component: 'closing', direction: 'out', amountCents: R(5), reason: 'Quebra de caixa aprovada', actorName: 'Gil Gerente', createdAt: iso(18, 35), financialPosting: { status: 'pending', kind: 'adjustment', direction: 'out', account: { id: 'gaveta', homeSpaceId: space, name: 'Gaveta' } } }] : [],
         late: [{ kind: 'sale', id: 'v10', cents: R(15), label: 'Dinheiro (gaveta)', at: iso(18, 40) }],
         movements: [...movements, { id: 'wd-demo', type: 'closing_withdrawal', movementType: 'sangria', amountCents: R(15.5), reason: 'Retirada no fechamento', actorName: 'Ana Operadora', createdAt: iso(18, 10), financialPosting: { status: 'pending', kind: 'transfer' } }],
         attachments: [{ id: 'at-demo', lineKey: 'card:maq-azul:credit', name: 'extrato-maquininha-azul.jpg', actorName: 'Ana Operadora' }] }),
       history: () => ({ sessions: historyRows, caps }),
       pending_postings: () => ({ events: [movements[2]] }),
+      divergences: () => ({ rows: [
+        { spaceId: space, spaceName: 'Loja Centro', operatorUid: 'u-ana', operatorName: 'Ana Operadora', sessions: 3, open: 0, shortCents: R(5), overCents: 0, otherNetCents: 0, openingDiffCents: -R(10), divergentSessions: 1, pendingReview: 1, approved: 0 },
+        { spaceId: 'espaco-quiosque', spaceName: 'Quiosque', operatorUid: 'u-vera', operatorName: 'Vera Vendedora', sessions: 2, open: 0, shortCents: 0, overCents: R(2), otherNetCents: -R(3), openingDiffCents: 0, divergentSessions: 1, pendingReview: 0, approved: 1 },
+        { spaceId: space, spaceName: 'Loja Centro', operatorUid: 'u-bruno', operatorName: 'Bruno Operador', sessions: 2, open: 0, shortCents: 0, overCents: 0, otherNetCents: 0, openingDiffCents: 0, divergentSessions: 0, pendingReview: 0, approved: 0 },
+      ], truncated: false }),
     };
     window.FirebaseCallable = async (name, data) => { await new Promise(r => setTimeout(r, 10)); if (!server[data.kind]) throw Object.assign(Error('Indisponível na demonstração.'), { details: { reason: 'qa' } }); return { data: structuredClone(server[data.kind](data)) }; };
     window.FirebaseSession = { user: { uid }, businessId: bid, business: { name: 'Loja Demo' }, profile: { name: 'Ana Operadora' } };
-    window.DB = { getBusinessId: () => bid, carregar: () => ({ vendas: qaState === 'live' ? [{ ...sale('v-offline', 22, 'pix'), syncState: 'pending' }] : [], pagamentos: [] }) };
+    window.DB = { getBusinessId: () => bid, carregar: () => qaState === 'finance' ? { vendas: [...sales, sale('v10', 40, 'cartao_presencial')], pagamentos: payments, clientes: [{ id: 'c1', nome: 'Cliente Demo', saldo: -90 }, { id: 'c2', nome: 'Cliente Demo 2', saldo: -35.5 }, { id: 'c3', nome: 'Cliente Demo 3', saldo: 12 }] } : ({ vendas: qaState === 'live' ? [{ ...sale('v-offline', 22, 'pix'), syncState: 'pending' }] : [], pagamentos: [] }) };
     window.SyncFirebase = { isSalePending: s => s.syncState === 'pending' };
     window.SpaceContext = { salesId: () => space, list: () => [{ id: space, name: 'Loja Centro', capabilities: { sales: true } }, { id: 'espaco-quiosque', name: 'Quiosque', capabilities: { sales: true } }] };
     window.Utils = { toast() {} };
     window.FinancialEngine = { normalizeFinancialAccountType: t => t };
-    window.FinancialSpaceService = { listSpaces: async () => [], listFinancialAccounts: async () => [{ id: 'gaveta', accountHomeSpaceId: space, name: 'Gaveta', type: 'cash_wallet' }, { id: 'banco', accountHomeSpaceId: space, name: 'Banco Demo', type: 'bank_account' }] };
+    window.FinancialSpaceService = { listSpaces: async () => [{ id: space, automation: { defaultIncomeFinancialAccountId: 'banco' } }], listFinancialAccounts: async () => [{ id: 'gaveta', accountHomeSpaceId: space, name: 'Gaveta', type: 'cash_wallet', currentBalanceCents: R(150) }, { id: 'banco', accountHomeSpaceId: space, name: 'Banco Demo', type: 'bank_account', currentBalanceCents: R(2480.4) }] };
   </script>
   <script src="./js/cash-register.js"></script>
   <script>
@@ -113,8 +119,8 @@
     async function run() {
       if (qaState.startsWith('pdv')) return pdv(qaState === 'pdv-card' ? 'cartao' : 'dinheiro');
       const UI = await CashRegister.loadUI();
-      if (qaState === 'report') { await UI.open({ spaceId: space, view: 'history' }); await UI.openReport(session.id); }
-      else await UI.open({ spaceId: space, view: { opening: 'panel', live: 'panel', movement: 'panel', closing: 'closing', history: 'history', finance: 'finance', config: 'config' }[qaState] || 'panel' });
+      if (qaState === 'report' || qaState === 'report-ok') { await UI.open({ spaceId: space, view: 'history' }); await UI.openReport(session.id); }
+      else await UI.open({ spaceId: space, view: { opening: 'panel', live: 'panel', movement: 'panel', closing: 'closing', 'closing-blind': 'closing', history: 'history', finance: 'finance', config: 'config' }[qaState] || 'panel' });
       await new Promise(r => setTimeout(r, 60));
       if (qaState === 'opening') set('[name=openTotal]', '140,00');
       if (qaState === 'movement') { document.querySelector('[data-cash-move="sangria"]').click(); set('[name=amount]', '100,00'); set('[name=reason]', 'Excesso de dinheiro na gaveta'); }
@@ -123,6 +129,7 @@
         set('[name=leave]', '150,00'); set('[name=justification]', 'Faltaram R$ 5,00: troco entregue errado');
         if (params.get('scroll') === 'end') document.querySelector('.cash-body').scrollTop = 99999;
       }
+      if (qaState === 'closing-blind') { set('[name=closeTotal]', '165,50'); set('[name=leave]', '150,00'); }
       document.body.dataset.qaReady = '1';
     }
     run().then(() => { document.body.dataset.qaReady = '1'; }).catch(error => { document.body.dataset.qaError = error.message; });

@@ -79,6 +79,11 @@ async function main(){
    batch.update(db.doc(`financialSpaces/${posting.to.homeSpaceId}/financialAccounts/${posting.to.id}`),{currentBalanceCents:FieldValue.increment(amountCents)});
    await batch.commit();
   }
+  async function financeAdjustment(posting,amountCents,space){
+   const {FieldValue}=require('firebase-admin/firestore');
+   await db.doc(`financialSpaces/${space}/entries/${posting.financialId}`).set({id:posting.financialId,direction:posting.direction,entryType:posting.direction==='in'?'manual_income':'expense',amountCents,status:'paid',financialAccountId:posting.account.id,paymentMethod:'cash'});
+   await db.doc(`financialSpaces/${posting.account.homeSpaceId}/financialAccounts/${posting.account.id}`).update({currentBalanceCents:FieldValue.increment(posting.direction==='in'?amountCents:-amountCents)});
+  }
   async function financeExpense(posting,amountCents,space){
    const {FieldValue}=require('firebase-admin/firestore');
    await db.doc(`financialSpaces/${space}/entries/${posting.financialId}`).set({id:posting.financialId,direction:'out',entryType:'expense',amountCents,status:'paid',financialAccountId:posting.cashAccount.id,paymentMethod:'cash'});
@@ -213,7 +218,12 @@ async function main(){
    // 16. Relatório reflete o fechamento registrado; operações tardias à parte.
    await sell('v10-tardia-'+suffix,15,'dinheiro',()=>{}, {cashRegister:{version:1,sessionId:hoje.id,registerId:'caixa-1'}});
    await root.collection('sales').doc(offline.id).update({status:'cancelado',cancelledAt:now().toISOString()});
+   const antigo={businessId:bid,spaceId:A,status:'pago',formaPagamento:'dinheiro',valorFinal:7,valorTotal:7,data:new Date(Date.parse(hoje.openedAt)+60000).toISOString(),operationId:'op-antigo-'+suffix,workspaceGeneration:0};
+   await root.collection('sales').doc('v11-antigo-'+suffix).set(antigo);
+   assert.equal((await income.projectSale(bid,'v11-antigo-'+suffix,antigo)).created,true,'versão antiga não é bloqueada no Financeiro');
    const report=await cmd(U.ger,'report',{sessionId:hoje.id});
+   assert.ok(report.unattributed.some(x=>x.id==='v11-antigo-'+suffix),'venda sem sessão listada à parte');
+   assert.ok(!report.session.closure.summary.saleIds.includes('v11-antigo-'+suffix));
    assert.equal(report.session.closure.summary.expectedCashCents,R(170.5));
    assert.equal(report.session.closure.summaryHash,closed.closure.summaryHash);
    assert.deepEqual(report.late.map(x=>x.kind).sort(),['sale','sale_cancelled_after_close']);
@@ -227,7 +237,26 @@ async function main(){
    assert.equal(after.session.corrections.length,1);assert.equal(after.session.reviews.length,1);
    const text=Model.reportText({registerName:'Caixa 1',businessName:after.businessName,spaceName:after.session.spaceName,openedByName:after.session.openedByName,closedByName:after.session.closedByName,openedAt:after.session.openedAt,closedAt:after.session.closedAt,summary:after.session.closure.summary,conference:after.session.closure.conference,cashCountedCents:after.session.closure.cashCountedCents,leaveCents:after.session.closure.leaveCents,withdrawCents:after.session.closure.withdrawCents,justification:after.session.closure.justification,reviewStatus:after.session.reviewStatus,reviewedByName:after.session.reviewedByName,lateOperations:after.late.length});
    fs.writeFileSync(path.resolve(__dirname,'../../docs/controle-de-caixa-v1-relatorio-exemplo.txt'),text.replace(/\n/g,'\r\n')+'\r\n');
-   step(16,'Relatório: instantâneo do fechamento (hash igual), venda tardia e cancelamento após fechar listados à parte sem recálculo; anotação do operador e aprovação do gerente na trilha; valores informados preservados');
+   step(16,'Relatório: instantâneo do fechamento (hash igual), venda tardia, cancelamento após fechar e venda de aparelho antigo (sem sessão) listados à parte sem recálculo; anotação do operador e aprovação do gerente na trilha; valores informados preservados');
+
+   // 16b. Regularização autorizada da divergência aprovada: opcional, uma vez, na conta escolhida, sem apagar a divergência.
+   const gavetaAntes=await accountBalance(A,'gaveta');
+   assert.equal(await reason(cmd(U.op,'regularize',{sessionId:hoje.id,component:'closing',account:gaveta(A),reason:'Quebra'})),'cash-permission');
+   assert.equal(await reason(cmd(U.ger,'regularize',{sessionId:hoje.id,component:'closing',account:gaveta(A),reason:'x'})),'cash-reason-required');
+   const adj=(await cmd(U.ger,'regularize',{sessionId:hoje.id,component:'closing',account:gaveta(A),reason:'Quebra de caixa aprovada'})).regularization;
+   assert.equal(adj.amountCents,R(5));assert.equal(adj.direction,'out');assert.ok(adj.financialPosting.financialId.startsWith('cashadj_'));
+   assert.equal((await cmd(U.ger,'regularize',{sessionId:hoje.id,component:'closing',account:gaveta(A),reason:'Quebra de caixa aprovada'})).replayed,true,'reenvio idempotente');
+   assert.equal(await reason(cmd(U.ger,'regularize',{sessionId:hoje.id,component:'closing',account:banco(A),reason:'Quebra de caixa aprovada'})),'cash-operation-reused','uma regularização por diferença');
+   assert.equal(await reason(cmd(U.ger,'posting_confirm',{eventId:adj.id})),'cash-posting-missing','confirmação exige o lançamento real');
+   assert.equal(await accountBalance(A,'gaveta'),gavetaAntes,'nada muda no saldo antes do lançamento');
+   await financeAdjustment(adj.financialPosting,R(5),A);
+   assert.equal((await cmd(U.ger,'posting_confirm',{eventId:adj.id})).posting.status,'posted');
+   assert.equal(await accountBalance(A,'gaveta'),gavetaAntes-R(5));
+   const afterAdj=await cmd(U.ger,'report',{sessionId:hoje.id});
+   assert.equal(afterAdj.session.closure.conference.lines.find(l=>l.key==='cash').differenceCents,-R(5),'a divergência continua registrada');
+   assert.equal(afterAdj.session.closure.cashCountedCents,R(165.5));assert.equal(afterAdj.session.closure.withdrawCents,R(15.5),'retirada = contado − fica, não o esperado');
+   assert.equal(afterAdj.regularizations.length,1);assert.equal(afterAdj.session.opening.differenceCents,-R(10),'diferença da abertura continua sem lançamento até decisão própria');
+   step('16b','Regularização autorizada: gerente lança "Quebra de caixa" de R$ 5,00 na carteira, uma vez; operador não pode; confirmação exige o lançamento real; divergência, contado e retirada (R$ 15,50 = 165,50 − 150,00) preservados; diferença da abertura segue sem lançamento');
 
    // 17. Abertura do dia seguinte confere o valor deixado.
    tick(720);
@@ -237,14 +266,15 @@ async function main(){
 
    // --- Integração com o Financeiro: nada duplicado ---------------------------------
    const entries=await financeEntries(A),byPrefix=p=>entries.filter(e=>e.id.startsWith(p));
-   const cashEntries=entries.filter(e=>!/^(sale_|credit_payment_|reversal_|cashmv_)/.test(e.id));
+   const cashEntries=entries.filter(e=>!/^(sale_|credit_payment_|reversal_|cashmv_|cashadj_)/.test(e.id));
+   assert.equal(byPrefix('cashadj_').length,1,'regularização: um único lançamento autorizado');
    assert.deepEqual(cashEntries,[],'o Caixa não escreve no Financeiro por conta própria');
    assert.equal(byPrefix('cashmv_').length,5,'sangria (2), despesa (1), retirada (2)');
-   assert.equal(await accountBalance(A,'gaveta'),R(200-100-12-15.5));
+   assert.equal(await accountBalance(A,'gaveta'),R(200-100-12-15.5-5));
    const transfers=entries.filter(e=>e.entryType?.startsWith('transfer_'));
    assert.ok(transfers.every(e=>e.cashFlowEffect===false&&e.expenseRecognized===false));
    const saleIncome=byPrefix('sale_').length;
-   scenarios.push(`Financeiro: ${saleIncome} receitas automáticas de venda e ${byPrefix('credit_payment_').length} de recebimento (fonte: vendas/recebimentos), 5 lançamentos cashmv_ (transferências e despesa), nenhum lançamento criado pelo Caixa por conta própria; projeções ignoradas pelo Financeiro existente: ${skips.join('; ')||'nenhuma'}; carteira "Gaveta" = R$ 200,00 − 100,00 − 12,00 − 15,50`);
+   scenarios.push(`Financeiro: ${saleIncome} receitas automáticas de venda e ${byPrefix('credit_payment_').length} de recebimento (fonte: vendas/recebimentos), 5 lançamentos cashmv_ (transferências e despesa), 1 regularização autorizada (cashadj_), nenhum lançamento criado pelo Caixa por conta própria; projeções ignoradas pelo Financeiro existente: ${skips.join('; ')||'nenhuma'}; carteira "Gaveta" = R$ 200,00 − 100,00 − 12,00 − 15,50 − 5,00`);
 
    // --- Permissões, isolamento, cego, provisório e histórico -----------------------
    assert.equal(await reason(cmd(U.b,'summary',{sessionId:hoje.id})),'cash-permission');
@@ -258,13 +288,31 @@ async function main(){
    const blind=await cmd(U.b,'summary',{sessionId:sb.id});
    assert.equal(blind.blind,true);assert.equal(blind.summary.expectedCashCents,null);assert.equal(blind.summary.revenueCents,null);
    assert.equal((await cmd(U.ger,'summary',{sessionId:sb.id})).summary.expectedCashCents,R(50));
-   const prov=(await cmd(U.b,'close',{sessionId:sb.id,operationId:'b-fecha-quiosque',cashCountedCents:R(50),leaveCents:R(50),pendingLocal:{sales:2,receipts:0}})).session;
+   // Sangria acima do esperado às cegas: aceita e marcada só para o responsável (recusar revelaria o esperado).
+   const altaB=await cmd(U.b,'movement',{sessionId:sb.id,operationId:'b-sangria-alta',movementType:'sangria',amountCents:R(80),reason:'Sangria para o cofre',counterparty:{kind:'same_wallet'}});
+   assert.equal('reviewFlag' in altaB.movement,false,'nada indica ao operador que superou o esperado');
+   // Contagem divergente sem justificativa: o cego não recusa (a recusa diria se bate); fica pendente do responsável.
+   const prov=(await cmd(U.b,'close',{sessionId:sb.id,operationId:'b-fecha-quiosque',cashCountedCents:R(30),leaveCents:R(30),pendingLocal:{sales:2,receipts:0}})).session;
    assert.equal(prov.closure.provisional,true);assert.equal(prov.reviewStatus,'pending');assert.equal(prov.closure.summary.expectedCashCents,null,'cego também na resposta do fechamento');
-   step('18','Espaço B em fechamento cego: vendedora não vê esperado nem faturamento; gerente vê; fechamento com 2 vendas pendentes no aparelho fica provisório e pendente de revisão');
+   assert.ok(prov.closure.conference.lines.every(l=>l.status==='em_revisao'&&l.differenceCents===undefined),'sem situação nem diferença por linha');
+   assert.equal(prov.closure.conference.netDivergenceCents,undefined);assert.equal(prov.closure.justificationMissing,undefined);
+   const repB=await cmd(U.b,'report',{sessionId:sb.id});
+   assert.equal(repB.session.closure.conference.netDivergenceCents,undefined);assert.equal(repB.movementFlags.length,0);assert.equal(repB.regularizations.length,0);
+   const repG=await cmd(U.ger,'report',{sessionId:sb.id});
+   assert.equal(repG.session.closure.justificationMissing,true);assert.equal(repG.session.closure.flaggedMovements,1);assert.equal(repG.movementFlags.length,1);
+   assert.equal(repG.session.closure.conference.lines.find(l=>l.key==='cash').differenceCents,R(60),'gerente vê: esperado −30, contado 30');
+   assert.equal(await reason(cmd(U.ger,'regularize',{sessionId:sb.id,component:'closing',account:gaveta(B),reason:'Sobra'})),'cash-regularize-unapproved');
+   step('18','Espaço B em fechamento cego: vendedora não vê esperado nem faturamento; sangria acima do esperado é aceita sem aviso e marcada para o gerente; contagem divergente sem justificativa fecha sem revelar situação, diferença ou saldo líquido; com 2 vendas pendentes no aparelho fica provisório e pendente; regularização recusada antes da aprovação');
+   const div=await cmd(U.ger,'divergences',{from:'2026-12-01'});
+   const rowA=div.rows.find(x=>x.spaceId===A&&x.shortCents),rowB=div.rows.find(x=>x.spaceId===B);
+   assert.equal(rowA.shortCents,R(5));assert.equal(rowA.openingDiffCents,-R(10));assert.equal(rowB.overCents,R(60));assert.equal(rowB.pendingReview,1);
+   assert.equal((await cmd(U.ger,'divergences',{from:'2026-12-01',spaceId:B})).rows.every(x=>x.spaceId===B),true);
+   assert.equal(await reason(cmd(U.b,'divergences',{})),'cash-permission');
+   step('18b','Divergências por operador e Espaço: falta de R$ 5,00 e abertura −R$ 10,00 no Espaço A; sobra de R$ 60,00 pendente no Espaço B; filtro por Espaço; vendedora sem relatórios não consulta');
    const histG=await cmd(U.ger,'history',{spaceId:A,from:'2026-12-01',to:'2026-12-31',limit:10});
    assert.equal(histG.sessions.length,3);assert.ok(histG.sessions.every(x=>x.spaceId===A));
    const divergent=await cmd(U.ger,'history',{onlyDivergent:true,limit:10});
-   assert.equal(divergent.sessions.length,1);assert.equal(divergent.sessions[0].id,hoje.id);
+   assert.deepEqual(divergent.sessions.map(x=>x.id).sort(),[hoje.id,sb.id].sort());
    const histB=await cmd(U.b,'history',{limit:10});
    assert.deepEqual(histB.sessions.map(x=>x.id),[sb.id],'sem relatório: só as próprias sessões');assert.equal(histB.sessions[0].revenueCents,null);
    step('19','Histórico: gerente filtra por Espaço, período e divergência; vendedora sem relatórios vê só as próprias sessões, sem valores');

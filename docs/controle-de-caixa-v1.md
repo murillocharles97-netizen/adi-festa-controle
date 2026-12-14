@@ -82,6 +82,8 @@ Alterados (aditivos): `functions/src/index.js` (export da callable), `functions/
 
 **Recomendação:** fase 2, atrás de uma opção por Espaço, com simulação em Emulator e relatório de impacto antes de qualquer ativação.
 
+Proposta detalhada, riscos, compatibilidade e rollback: `docs/controle-de-caixa-fase2-proposta.md`.
+
 ## 7. Permissões
 
 V1, derivadas das chaves existentes (o dono tem todas):

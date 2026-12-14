@@ -1,5 +1,5 @@
 {
-  "cases": 74,
+  "cases": 82,
   "failures": [],
   "results": [
     {
@@ -275,12 +275,22 @@
     {
       "file": "390-light-finance.png",
       "problems": [],
-      "controls": 6
+      "controls": 11
     },
     {
       "file": "390-light-config.png",
       "problems": [],
       "controls": 21
+    },
+    {
+      "file": "390-light-closing-blind.png",
+      "problems": [],
+      "controls": 24
+    },
+    {
+      "file": "390-light-report-ok.png",
+      "problems": [],
+      "controls": 16
     },
     {
       "file": "desktop-light-pdv-off.png",
@@ -313,6 +323,16 @@
       "controls": 0
     },
     {
+      "file": "desktop-light-closing-blind.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-light-report-ok.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
       "file": "390-dark-pdv-off.png",
       "problems": [],
       "controls": 8
@@ -335,12 +355,22 @@
     {
       "file": "390-dark-finance.png",
       "problems": [],
-      "controls": 6
+      "controls": 11
     },
     {
       "file": "390-dark-config.png",
       "problems": [],
       "controls": 21
+    },
+    {
+      "file": "390-dark-closing-blind.png",
+      "problems": [],
+      "controls": 24
+    },
+    {
+      "file": "390-dark-report-ok.png",
+      "problems": [],
+      "controls": 16
     },
     {
       "file": "desktop-dark-pdv-off.png",
@@ -369,6 +399,16 @@
     },
     {
       "file": "desktop-dark-config.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-closing-blind.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-report-ok.png",
       "problems": [],
       "controls": 0
     }

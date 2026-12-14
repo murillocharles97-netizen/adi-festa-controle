@@ -68,6 +68,10 @@ function cashRegisterService(db,{now=()=>new Date(),bucket=null}={}){
  }
  const publicConfig=config=>({mode:config.mode,revision:config.revision,blindClose:config.blindClose,justificationAboveCents:config.justificationAboveCents,approvalAboveCents:config.approvalAboveCents,registers:config.registers,terminals:config.terminals,pixDestinations:config.pixDestinations});
  const blindFor=(c,config)=>config.blindClose&&!c.caps.viewExpected;
+ // Resposta do fechamento para quem fecha às cegas: só o que a pessoa informou. Situação, diferença e
+ // saldo líquido permitiriam deduzir o esperado (esperado = contado − diferença).
+ const blindClosure=closure=>closure&&({...closure,summary:redact(closure.summary),justificationMissing:undefined,
+  conference:{lines:(closure.conference?.lines||[]).map(l=>({key:l.key,label:l.label,declaredCents:l.declaredCents,status:'em_revisao'}))}});
 
  async function readSessionDocs(tx,bid,sessionId){
   const read=q=>tx?tx.get(q):q.get();
@@ -212,14 +216,20 @@ function cashRegisterService(db,{now=()=>new Date(),bucket=null}={}){
     const reason=text(d.reason,200);if(reason.length<3)fail('Informe o motivo da movimentação.','cash-reason-required','invalid-argument');
     const payloadHash=hash({type,amountCents,reason,counterparty:d.counterparty||null,saleId:d.saleId||null});
     const eventId=`mv_${hash([c.bid,session.id,operationId]).slice(0,40)}`,{ref,existing}=await idempotent(tx,c.bid,eventId,payloadHash);
-    if(existing)return{movement:{...existing,createdAt:iso(existing.createdAt)},replayed:true};
+    if(existing){const {reviewFlag:_flag,...shown}=existing;return{movement:{...shown,createdAt:iso(existing.createdAt)},replayed:true};}
     if(session.status!=='open')fail('Esta sessão já foi fechada. Registre a movimentação no caixa aberto.','cash-session-closed');
     const space=(await tx.get(db.doc(`financialSpaces/${session.spaceId}`))).data();
     if(!c.owner&&c.member.spaceAccess!=='all'&&!c.member.allowedSpaceIds?.includes(session.spaceId))denied('Espaço não autorizado.');
     const config=configOf(await tx.get(col(c.bid,'cashSettings').doc(session.spaceId)));
+    // No fechamento cego, recusar a saída revelaria o esperado por tentativa e erro. A saída é aceita,
+    // marcada para revisão (sem avisar quem opera) e o fechamento fica pendente do responsável.
+    let reviewFlag=null;
     if(Model.MOVEMENTS[type].direction==='out'){
      const summary=summaryFor(session,await readSessionDocs(tx,c.bid,session.id),config);
-     if(amountCents>summary.expectedCashCents)fail(`O valor supera o dinheiro esperado na gaveta${blindFor(c,config)?'':` (${Model.formatMoney(summary.expectedCashCents)})`}. Sincronize as vendas pendentes ou confira a contagem.`,'cash-insufficient');
+     if(amountCents>summary.expectedCashCents){
+      if(!blindFor(c,config))fail(`O valor supera o dinheiro esperado na gaveta (${Model.formatMoney(summary.expectedCashCents)}). Sincronize as vendas pendentes ou confira a contagem.`,'cash-insufficient');
+      reviewFlag='exceeds-expected';
+     }
     }
     // O lançamento no Financeiro usa a infraestrutura existente, uma única vez, com identificador determinístico.
     let posting={status:'not_applicable'};
@@ -233,10 +243,11 @@ function cashRegisterService(db,{now=()=>new Date(),bucket=null}={}){
     }
     const at=now(),movement={type:'movement',movementType:type,sessionId:session.id,businessId:c.bid,spaceId:session.spaceId,registerId:session.registerId,operationId,payloadHash,amountCents,reason,
      counterparty:cp.kind==='account'?'account':cp.kind==='same_wallet'?'same_wallet':'none',saleId:d.saleId?validId(d.saleId,'Venda'):null,financialPosting:posting,status:'applied',
-     actorUid:c.uid,actorName:c.name,createdAt:at,workspaceGeneration:gen(c.business)};
+     actorUid:c.uid,actorName:c.name,createdAt:at,workspaceGeneration:gen(c.business),...(reviewFlag?{reviewFlag}:{})};
     tx.create(ref,movement);
     tx.update(sessionRef,{version:FieldValue.increment(1),lastMovementAt:at});
-    return{movement:{id:eventId,...movement,createdAt:at.toISOString()}};
+    const {reviewFlag:_flag,...shown}=movement;
+    return{movement:{id:eventId,...shown,createdAt:at.toISOString()}};
    });
   },
 
@@ -245,7 +256,7 @@ function cashRegisterService(db,{now=()=>new Date(),bucket=null}={}){
     const d=request.data||{},c=await context(tx,request,null,{write:true});
     needs(c,'financial','Somente quem acessa o Financeiro confirma lançamentos.');
     const ref=col(c.bid,'cashSessionEvents').doc(validId(d.eventId,'Movimento')),snap=await tx.get(ref),event=snap.data();
-    if(!event||event.businessId!==c.bid||gen(event)!==gen(c.business)||!['movement','closing_withdrawal'].includes(event.type))fail('Movimento não encontrado.','cash-movement','not-found');
+    if(!event||event.businessId!==c.bid||gen(event)!==gen(c.business)||!['movement','closing_withdrawal','regularization'].includes(event.type))fail('Movimento não encontrado.','cash-movement','not-found');
     if(!c.owner&&c.member.spaceAccess!=='all'&&!c.member.allowedSpaceIds?.includes(event.spaceId))denied('Espaço não autorizado.');
     const posting=event.financialPosting||{};
     if(posting.status==='posted')return{posting,replayed:true};
@@ -253,6 +264,9 @@ function cashRegisterService(db,{now=()=>new Date(),bucket=null}={}){
     if(posting.kind==='transfer'){
      const t=(await tx.get(db.doc(`financialTransfers/${posting.financialId}`))).data();
      if(!t||t.amountCents!==event.amountCents||t.fromFinancialAccountId!==posting.from.id||t.toFinancialAccountId!==posting.to.id)fail('A transferência ainda não está no Financeiro ou não confere.','cash-posting-missing');
+    }else if(posting.kind==='adjustment'){
+     const e=(await tx.get(db.doc(`financialSpaces/${event.spaceId}/entries/${posting.financialId}`))).data();
+     if(!e||e.amountCents!==event.amountCents||e.direction!==posting.direction||e.status!=='paid'||e.financialAccountId!==posting.account.id)fail('A regularização ainda não está no Financeiro ou não confere.','cash-posting-missing');
     }else{
      const e=(await tx.get(db.doc(`financialSpaces/${event.spaceId}/entries/${posting.financialId}`))).data();
      if(!e||e.amountCents!==event.amountCents||e.direction!=='out'||e.status!=='paid'||e.financialAccountId!==posting.cashAccount.id)fail('A despesa ainda não está no Financeiro ou não confere.','cash-posting-missing');
@@ -282,12 +296,16 @@ function cashRegisterService(db,{now=()=>new Date(),bucket=null}={}){
     const declaredLines={...(d.declared?.lines||{}),cash:{declaredCents:cashCountedCents,note:text(d.declared?.lines?.cash?.note)}};
     const conf=modelCall(()=>Model.conference(summary,{lines:declaredLines},config));
     const justification=text(d.justification,500);
-    if(conf.requiresJustification&&justification.length<3)fail('Há divergências na conferência. Informe a justificativa.','cash-justification-required','failed-precondition',{lines:blindFor(c,config)?conf.lines.map(l=>({key:l.key,status:l.status})):conf.lines});
+    // Fechamento cego: recusar por falta de justificativa diria a quem conta se o valor bate com o esperado.
+    // O fechamento é gravado e fica pendente; o responsável vê a divergência e pede a explicação.
+    const blindClose=blindFor(c,config),justificationMissing=conf.requiresJustification&&justification.length<3;
+    if(justificationMissing&&!blindClose)fail('Há divergências na conferência. Informe a justificativa.','cash-justification-required','failed-precondition',{lines:conf.lines});
+    const flaggedMovements=docs.events.filter(e=>e.type==='movement'&&e.reviewFlag).length;
     const split=modelCall(()=>Model.closingSplit(cashCountedCents,intCents(d.leaveCents,'valor que fica')));
     const pendingLocal={sales:Math.max(0,Math.trunc(Number(d.pendingLocal?.sales||0))),receipts:Math.max(0,Math.trunc(Number(d.pendingLocal?.receipts||0)))};
     const provisional=pendingLocal.sales+pendingLocal.receipts>0||summary.pendingReceiptsCount>0;
     const openingPending=session.opening?.review==='pending';
-    const reviewStatus=conf.requiresApproval||provisional||openingPending||summary.issues.some(i=>/tender|negative/.test(i.type))?'pending':'not_required';
+    const reviewStatus=conf.requiresApproval||provisional||openingPending||justificationMissing||flaggedMovements>0||summary.issues.some(i=>/tender|negative/.test(i.type))?'pending':'not_required';
     const at=now(),withdrawalEventId=split.withdrawCents?`wd_${hash([c.bid,session.id,operationId]).slice(0,40)}`:null;
     let withdrawal=null;
     if(split.withdrawCents){
@@ -302,13 +320,13 @@ function cashRegisterService(db,{now=()=>new Date(),bucket=null}={}){
      tx.create(col(c.bid,'cashSessionEvents').doc(withdrawalEventId),withdrawal);
     }
     const closure={operationId,closedAt:at,closedByUid:c.uid,closedByName:c.name,summary,conference:conf,cashCountedCents,denominations,leaveCents:split.leaveCents,withdrawCents:split.withdrawCents,
-     withdrawalEventId,withdrawalPosting:withdrawal?.financialPosting||null,justification,pendingLocal,provisional,blind:config.blindClose,configRevision:config.revision,summaryHash:hash(summary)};
+     withdrawalEventId,withdrawalPosting:withdrawal?.financialPosting||null,justification,justificationMissing,flaggedMovements,pendingLocal,provisional,blind:config.blindClose,configRevision:config.revision,summaryHash:hash(summary)};
     tx.update(sessionRef,{status:'closed',closedAt:at,closedByUid:c.uid,closedByName:c.name,closure,reviewStatus,version:FieldValue.increment(1),closedAtIso:at.toISOString()});
     tx.set(stateRef,{openSessionId:null,lastClosedSessionId:session.id,lastLeftCents:split.leaveCents,lastClosedAt:at,lastClosedByName:c.name,version:Number(state.version||0)+1},{merge:true});
     tx.create(col(c.bid,'cashSessionEvents').doc(`close_${hash([c.bid,session.id,operationId]).slice(0,40)}`),{type:'close',sessionId:session.id,businessId:c.bid,spaceId:session.spaceId,operationId,reviewStatus,provisional,netDivergenceCents:conf.netDivergenceCents,actorUid:c.uid,actorName:c.name,createdAt:at,workspaceGeneration:gen(c.business)});
     const view=sessionView({...session,status:'closed',closedAt:at,closedByUid:c.uid,closedByName:c.name,closure,reviewStatus});
-    if(blindFor(c,config))view.closure={...view.closure,summary:redact(summary),conference:{...conf,lines:conf.lines.map(l=>({key:l.key,label:l.label,declaredCents:l.declaredCents,status:l.status}))}};
-    return{session:view,blind:blindFor(c,config)};
+    if(blindClose)view.closure=blindClosure(view.closure);
+    return{session:view,blind:blindClose};
    });
   },
 
@@ -361,11 +379,13 @@ function cashRegisterService(db,{now=()=>new Date(),bucket=null}={}){
     unattributed=q.docs.map(x=>({id:x.id,...x.data()})).filter(s=>!s.cashRegister?.sessionId&&!Model.isCancelledSale(s)&&s.recordingMode!=='prior_sale'&&!s.onlineOrderId).map(s=>({id:s.id,cents:Model.saleCents(s),label:Model.instrumentLabel(Model.saleInstrument(s).key,config),at:s.data}));
    }catch(error){unattributed=null;}
    const view=sessionView(session),hide=blindFor(c,config);
-   if(hide&&view.closure)view.closure={...view.closure,summary:redact(view.closure.summary),conference:{...view.closure.conference,lines:view.closure.conference.lines.map(l=>({key:l.key,label:l.label,declaredCents:l.declaredCents,status:l.status}))}};
+   if(hide&&view.closure)view.closure=blindClosure(view.closure);
    const live=session.status==='open'?summaryFor(session,docs,config):null;
    return{session:view,live:live&&(hide?redact(live):live),late,unattributed,businessName:text(c.business.name||c.business.nome||c.business.businessName,80),
     movements:docs.events.filter(e=>['movement','closing_withdrawal'].includes(e.type)).map(e=>({id:e.id,type:e.type,movementType:e.movementType||'sangria',amountCents:e.amountCents,reason:e.reason,actorName:e.actorName,createdAt:iso(e.createdAt),financialPosting:e.financialPosting||null})),
     attachments:docs.events.filter(e=>e.type==='attachment').map(e=>({id:e.id,lineKey:e.lineKey,name:e.name,mimeType:e.mimeType,size:e.size,actorName:e.actorName,createdAt:iso(e.createdAt)})),
+    regularizations:c.caps.approve?docs.events.filter(e=>e.type==='regularization').map(e=>({id:e.id,component:e.component,direction:e.direction,amountCents:e.amountCents,reason:e.reason,actorName:e.actorName,createdAt:iso(e.createdAt),financialPosting:e.financialPosting||null})):[],
+    movementFlags:c.caps.viewExpected?docs.events.filter(e=>e.reviewFlag).map(e=>({id:e.id,flag:e.reviewFlag})):[],
     config:publicConfig(config),caps:c.caps,blind:hide};
   },
 
@@ -391,9 +411,59 @@ function cashRegisterService(db,{now=()=>new Date(),bucket=null}={}){
    const c=await db.runTransaction(tx=>context(tx,request,null));
    needs(c,'financial','Somente quem acessa o Financeiro vê lançamentos pendentes.');
    const snap=await col(c.bid,'cashSessionEvents').where('financialPosting.status','==','pending').limit(100).get();
-   const events=snap.docs.map(x=>({id:x.id,...x.data()})).filter(e=>e.businessId===c.bid&&gen(e)===gen(c.business)&&['movement','closing_withdrawal'].includes(e.type)&&(c.owner||c.member.spaceAccess==='all'||c.member.allowedSpaceIds?.includes(e.spaceId)))
-    .slice(0,50).map(e=>({id:e.id,type:e.type,movementType:e.movementType||null,sessionId:e.sessionId,spaceId:e.spaceId,registerId:e.registerId,amountCents:e.amountCents,reason:e.reason,actorName:e.actorName,createdAt:iso(e.createdAt),financialPosting:e.financialPosting}));
+   const events=snap.docs.map(x=>({id:x.id,...x.data()})).filter(e=>e.businessId===c.bid&&gen(e)===gen(c.business)&&['movement','closing_withdrawal','regularization'].includes(e.type)&&(c.owner||c.member.spaceAccess==='all'||c.member.allowedSpaceIds?.includes(e.spaceId)))
+    .slice(0,50).map(e=>({id:e.id,type:e.type,movementType:e.movementType||null,component:e.component||null,direction:e.direction||null,sessionId:e.sessionId,spaceId:e.spaceId,registerId:e.registerId,amountCents:e.amountCents,reason:e.reason,actorName:e.actorName,createdAt:iso(e.createdAt),financialPosting:e.financialPosting}));
    return{events};
+  },
+
+  // Regularização financeira de uma divergência JÁ aprovada: decisão explícita do responsável pelo Financeiro.
+  // A divergência continua registrada no fechamento; aqui só se prepara UM lançamento (despesa "Quebra de caixa"
+  // ou receita "Sobra de caixa") na conta escolhida, com identificador determinístico, lançado pelo serviço
+  // existente do Financeiro e conferido por posting_confirm. Valor e sentido vêm do instantâneo, nunca do aparelho.
+  async regularize(request){
+   return db.runTransaction(async tx=>{
+    const d=request.data||{},c=await context(tx,request,null,{write:true});
+    needs(c,'approve','Somente o responsável pelo Financeiro registra regularizações.');
+    const {session}=await loadSession(tx,c,d.sessionId),component=['closing','opening'].includes(d.component)?d.component:fail('Informe se a regularização é da abertura ou do fechamento.','cash-regularize','invalid-argument');
+    if(session.status!=='closed')fail('Regularize depois do fechamento.','cash-regularize');
+    if(session.reviewStatus==='pending')fail('Aprove a divergência antes de regularizar.','cash-regularize-unapproved');
+    const differenceCents=component==='opening'?Number(session.opening?.differenceCents||0):Number((session.closure?.conference?.lines||[]).find(l=>l.key==='cash')?.differenceCents||0);
+    if(!Number.isSafeInteger(differenceCents)||!differenceCents)fail('Não há diferença de dinheiro para regularizar.','cash-regularize-none');
+    const reason=text(d.reason,200);if(reason.length<3)fail('Explique a regularização.','cash-reason-required','invalid-argument');
+    const space=(await tx.get(db.doc(`financialSpaces/${session.spaceId}`))).data();
+    const account=await accountExists(tx,{...space,id:session.spaceId},modelCall(()=>({id:validId(d.account?.id,'Conta'),homeSpaceId:validId(d.account?.homeSpaceId,'Espaço da conta'),name:text(d.account?.name,80)||'Conta'})));
+    const eventId=`adj_${component}_${hash([c.bid,session.id]).slice(0,40)}`,direction=differenceCents<0?'out':'in',amountCents=Math.abs(differenceCents);
+    const {ref,existing}=await idempotent(tx,c.bid,eventId,hash({component,amountCents,direction,account:{id:account.id,homeSpaceId:account.homeSpaceId}}));
+    if(existing)return{regularization:{...existing,createdAt:iso(existing.createdAt)},replayed:true};
+    const at=now(),event={type:'regularization',component,sessionId:session.id,businessId:c.bid,spaceId:session.spaceId,registerId:session.registerId,amountCents,direction,differenceCents,reason,
+     payloadHash:hash({component,amountCents,direction,account:{id:account.id,homeSpaceId:account.homeSpaceId}}),
+     financialPosting:{status:'pending',kind:'adjustment',direction,financialId:`cashadj_${eventId}`,account},actorUid:c.uid,actorName:c.name,createdAt:at,workspaceGeneration:gen(c.business)};
+    tx.create(ref,event);
+    return{regularization:{id:eventId,...event,createdAt:at.toISOString()}};
+   });
+  },
+
+  // Divergências por operador e Espaço no período (somente leitura, a partir dos instantâneos de fechamento).
+  // Intervalo e ordenação no mesmo campo (openedAtIso): índice automático, nenhum índice novo.
+  async divergences(request){
+   const c=await db.runTransaction(tx=>context(tx,request,null)),d=request.data||{};
+   needs(c,'history','Sem permissão para relatórios de caixa.');
+   const from=text(d.from,30)||'0000',to=(text(d.to,30)||'9999')+'\uf8ff';
+   const snap=await col(c.bid,'cashSessions').where('openedAtIso','>=',from).where('openedAtIso','<=',to).orderBy('openedAtIso','desc').limit(500).get();
+   const rows=new Map();
+   for(const s of snap.docs.map(x=>({id:x.id,...x.data()}))){
+    if(gen(s)!==gen(c.business)||!(c.owner||c.member.spaceAccess==='all'||c.member.allowedSpaceIds?.includes(s.spaceId)))continue;
+    if(d.spaceId&&s.spaceId!==d.spaceId)continue;
+    const uid=s.closedByUid||s.openedByUid,key=`${s.spaceId}|${uid}`;
+    if(!rows.has(key))rows.set(key,{spaceId:s.spaceId,spaceName:s.spaceName,operatorUid:uid,operatorName:s.closedByName||s.openedByName,sessions:0,open:0,shortCents:0,overCents:0,otherNetCents:0,openingDiffCents:0,divergentSessions:0,pendingReview:0,approved:0});
+    const r=rows.get(key),lines=s.closure?.conference?.lines||[],cash=Number(lines.find(l=>l.key==='cash')?.differenceCents||0),other=lines.filter(l=>l.key!=='cash').reduce((sum,l)=>sum+Number(l.differenceCents||0),0);
+    r.sessions+=1;if(s.status==='open')r.open+=1;
+    if(cash<0)r.shortCents+=-cash;else r.overCents+=cash;
+    r.otherNetCents+=other;r.openingDiffCents+=Number(s.opening?.differenceCents||0);
+    if(s.closure?.conference?.divergenceCount>0||s.opening?.differenceCents)r.divergentSessions+=1;
+    if(s.reviewStatus==='pending')r.pendingReview+=1;if(s.reviewStatus==='approved')r.approved+=1;
+   }
+   return{rows:[...rows.values()].sort((a,b)=>(b.shortCents+b.overCents)-(a.shortCents+a.overCents)||a.spaceName.localeCompare(b.spaceName)),truncated:snap.size>=500};
   },
 
   async attach(request){

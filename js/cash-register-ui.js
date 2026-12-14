@@ -16,7 +16,7 @@
   const toCents = value => { try { return Model.parseMoney(value); } catch { return NaN; } };
   const ui = { spaceId: '', view: 'panel', info: null, data: null, report: null, ops: new Map(), busy: false, history: null, filters: {} };
   const MOVE_ICON = { suprimento: 'arrow-down-to-line', sangria: 'arrow-up-from-line', despesa: 'receipt', devolucao: 'undo-2' };
-  const STATUS = { ok: ['Conferido', 'is-ok'], sobra: ['Sobra', 'is-warn'], falta: ['Falta', 'is-bad'], nao_conferido: ['Não conferido', 'is-warn'], sem_movimento: ['Sem movimento', 'is-muted'] };
+  const STATUS = { ok: ['Conferido', 'is-ok'], sobra: ['Sobra', 'is-warn'], falta: ['Falta', 'is-bad'], nao_conferido: ['Não conferido', 'is-warn'], sem_movimento: ['Sem movimento', 'is-muted'], em_revisao: ['Enviado ao responsável', 'is-muted'] };
   // Um identificador por intenção: reenviar a mesma ação nunca duplica (o servidor devolve o original).
   const opFor = key => { if (!ui.ops.has(key)) ui.ops.set(key, `cash-${uuid()}`); return ui.ops.get(key); };
   const doneOp = key => ui.ops.delete(key);
@@ -205,6 +205,7 @@
     await svc.listSpaces({ cacheOnly: false });
     const label = Model.MOVEMENTS[movement.movementType]?.label || 'Retirada do caixa', at = movement.createdAt || new Date().toISOString();
     if (p.kind === 'transfer') await svc.createTransfer(spaceId, spaceId, { transferId: p.financialId, fromFinancialAccountId: p.from.id, fromFinancialAccountHomeSpaceId: p.from.homeSpaceId, toFinancialAccountId: p.to.id, toFinancialAccountHomeSpaceId: p.to.homeSpaceId, amountCents: movement.amountCents, occurredAt: at, description: `${label} do caixa · ${movement.reason}`.slice(0, 160) });
+    else if (p.kind === 'adjustment') await svc.createEntry(spaceId, { id: p.financialId, operationId: p.financialId, direction: p.direction, entryType: p.direction === 'in' ? 'manual_income' : 'expense', amountCents: movement.amountCents, description: `${p.direction === 'in' ? 'Sobra de caixa' : 'Quebra de caixa'} · ${movement.reason}`.slice(0, 160), status: 'paid', paidNow: true, paidAt: at, paymentMethod: 'cash', financialAccountId: p.account.id, financialAccountHomeSpaceId: p.account.homeSpaceId, categoryId: 'default_business_other', categoryName: 'Outros', categoryIcon: 'shapes', sourceType: p.direction === 'in' ? 'income' : 'expense', sourceId: movement.id, notes: 'Regularização autorizada no Controle de Caixa' });
     else await svc.createEntry(spaceId, { id: p.financialId, operationId: p.financialId, direction: 'out', entryType: 'expense', amountCents: movement.amountCents, description: `Despesa do caixa · ${movement.reason}`.slice(0, 160), status: 'paid', paidNow: true, paidAt: at, paymentMethod: 'cash', financialAccountId: p.cashAccount.id, financialAccountHomeSpaceId: p.cashAccount.homeSpaceId, categoryId: 'default_business_other', categoryName: 'Outros', categoryIcon: 'shapes', sourceType: 'expense', sourceId: movement.id, notes: 'Lançado pelo Controle de Caixa' });
     await CR.call('posting_confirm', { eventId: movement.id });
     toast('Lançado no Financeiro uma única vez.');
@@ -227,7 +228,7 @@
       <section class="cash-card"><header class="cash-card-head"><h3>3. Fiado e recebimentos</h3></header><div class="cash-kv"><span>Fiado vendido (a receber, não conferido na gaveta)</span><b>${blind ? '—' : money(s.fiadoCents)}</b></div><div class="cash-kv"><span>Recebimentos de dívidas anteriores</span><b>${blind ? `${s.receiptsCount} recebimento(s)` : money(s.receiptsCents)}</b></div>${s.pendingReceiptsCount ? `<div class="cash-alert is-warn">${icon('clock')}<span>${s.pendingReceiptsCount} recebimento(s) ainda sem confirmação do servidor.</span></div>` : ''}</section>
       <section class="cash-card"><header class="cash-card-head"><h3>4. Próximo turno</h3></header><label class="field">Fica na gaveta para a próxima abertura<input name="leave" inputmode="decimal" required placeholder="R$ 0,00" autocomplete="off"></label><p class="cash-muted" data-cash-withdraw></p>
         <fieldset class="cash-fieldset" data-cash-withdraw-dest hidden><legend>Destino da retirada</legend><label><input type="radio" name="withdraw" value="same_wallet" checked> Cofre ou gerência (continua na carteira física)</label>${destinationAccounts().map(a => `<label><input type="radio" name="withdraw" value="${esc(a.homeSpaceId)}:${esc(a.id)}"> Depósito em ${esc(a.name)}</label>`).join('')}</fieldset></section>
-      <section class="cash-card" data-cash-justify-box hidden><label class="field">Justificativa das divergências<textarea name="justification" maxlength="500" placeholder="Explique as diferenças encontradas"></textarea></label></section>
+      <section class="cash-card" data-cash-justify-box ${blind ? '' : 'hidden'}><label class="field">${blind ? 'Observações da contagem (opcional)' : 'Justificativa das divergências'}<textarea name="justification" maxlength="500" placeholder="${blind ? 'Se notou algo diferente na contagem, explique aqui' : 'Explique as diferenças encontradas'}"></textarea></label></section>
       <div class="cash-summary-bar" data-cash-close-summary aria-live="polite"></div>
       <div class="cash-footer-actions"><button type="button" class="btn btn-light" data-cash-tab="panel">Voltar</button><button type="submit" class="btn btn-primary">${icon('lock')} Confirmar fechamento</button></div></form>`);
     const form = root().querySelector('[data-cash-close-form]');
@@ -320,7 +321,8 @@
       <section class="cash-metrics">${card('Saldo inicial', sum.openingCents)}${card('Faturamento', sum.revenueCents, `${sum.salesCount ?? 0} venda(s)`)}${card('Fiado (a receber)', sum.fiadoCents)}${card('Recebimentos de fiado', sum.receiptsCents)}${card('Suprimentos', sum.movements?.suprimento)}${card('Sangrias', sum.movements?.sangria)}${card('Despesas', sum.movements?.despesa)}${card('Cancelamentos', sum.cancelledCents, `${(sum.cancellations || []).length} venda(s)`)}${card('Dinheiro esperado', sum.expectedCashCents, '', 'is-primary')}${c ? card('Dinheiro contado', c.cashCountedCents) : ''}${c ? card('Fica para a próxima abertura', c.leaveCents) : ''}${c ? card('Retirado no fechamento', c.withdrawCents) : ''}</section>
       ${c ? `<section class="cash-card"><header class="cash-card-head"><h3>Conferência por forma de pagamento</h3></header><div class="cash-table cash-table-conf" role="table"><div role="row" class="is-head"><span role="columnheader">Forma</span><span role="columnheader">Sistema</span><span role="columnheader">Informado</span><span role="columnheader">Diferença</span><span role="columnheader">Situação</span></div>${conf.map(l => { const [label, tone] = STATUS[l.status] || [l.status, '']; return `<div role="row"><span role="cell">${esc(l.label)}${l.note ? `<small>${esc(l.note)}</small>` : ''}</span><span role="cell">${l.expectedCents === undefined || l.expectedCents === null ? '—' : money(l.expectedCents)}</span><span role="cell">${l.declaredCents === null ? '—' : money(l.declaredCents)}</span><span role="cell">${l.differenceCents ? money(l.differenceCents) : '—'}</span><span role="cell"><span class="cash-badge ${tone}">${label}</span></span></div>`; }).join('')}</div>${c.justification ? `<p><b>Justificativa:</b> ${esc(c.justification)}</p>` : ''}</section>` : ''}
       ${s.opening?.differenceCents ? `<p class="cash-muted">Abertura: contado ${money(s.opening.countedCents)} frente a ${money(s.opening.previousLeftCents)} deixados (diferença ${money(s.opening.differenceCents)})${s.opening.justification ? ` — ${esc(s.opening.justification)}` : ''}.</p>` : ''}
-      <section class="cash-card"><header class="cash-card-head"><h3>Movimentações</h3></header><ul class="cash-list">${(r.movements || []).map(m => `<li><span><b>${m.type === 'closing_withdrawal' ? 'Retirada no fechamento' : esc(Model.MOVEMENTS[m.movementType]?.label)}</b> · ${esc(m.reason)}<small>${esc(m.actorName)} · ${when(m.createdAt)}${postingLabel(m.financialPosting)}</small></span><b>${money(m.amountCents)}</b>${m.financialPosting?.status === 'pending' && caps.financial ? `<button type="button" class="btn btn-sm btn-light" data-cash-post-report="${esc(m.id)}">Lançar no Financeiro</button>` : ''}</li>`).join('') || '<li class="cash-muted">Sem movimentações.</li>'}</ul></section>
+      <section class="cash-card"><header class="cash-card-head"><h3>Movimentações</h3></header><ul class="cash-list">${(r.movements || []).map(m => `<li><span><b>${m.type === 'closing_withdrawal' ? 'Retirada no fechamento' : esc(Model.MOVEMENTS[m.movementType]?.label)}</b>${m.type === 'closing_withdrawal' && m.reason === 'Retirada no fechamento' ? '' : ` · ${esc(m.reason)}`}<small>${esc(m.actorName)} · ${when(m.createdAt)}${postingLabel(m.financialPosting)}${(r.movementFlags || []).some(x => x.id === m.id) ? ' · <b>acima do esperado no momento do registro</b>' : ''}</small></span><b>${money(m.amountCents)}</b>${m.financialPosting?.status === 'pending' && caps.financial ? `<button type="button" class="btn btn-sm btn-light" data-cash-post-report="${esc(m.id)}">Lançar no Financeiro</button>` : ''}</li>`).join('') || '<li class="cash-muted">Sem movimentações.</li>'}</ul></section>
+      ${regularizationSection(r)}
       ${(sum.cancellations || []).length ? `<section class="cash-card"><header class="cash-card-head"><h3>Cancelamentos e estornos</h3></header><ul class="cash-list">${sum.cancellations.map(x => `<li><span>${esc(x.label)}<small>Venda ${esc(String(x.id).slice(0, 8))}</small></span><b>${money(x.cents)}</b></li>`).join('')}</ul></section>` : ''}
       ${(r.late || []).length ? `<section class="cash-card is-warn"><header class="cash-card-head"><h3>Chegaram depois do fechamento</h3><small>Não alteram o fechamento registrado. Revise com o responsável.</small></header><ul class="cash-list">${r.late.map(x => `<li><span>${esc({ sale: 'Venda', payment: 'Recebimento', sale_cancelled_after_close: 'Venda cancelada após o fechamento', payment_reversed_after_close: 'Recebimento desfeito após o fechamento' }[x.kind] || x.kind)} · ${esc(x.label || '')}<small>${when(x.at)}</small></span><b>${money(x.cents)}</b></li>`).join('')}</ul></section>` : ''}
       ${(r.unattributed || []).length ? `<section class="cash-card is-warn"><header class="cash-card-head"><h3>Vendas do Espaço sem sessão de caixa no período</h3><small>Aparelho desatualizado, outro caixa ou venda sem caixa aberto.</small></header><ul class="cash-list">${r.unattributed.slice(0, 30).map(x => `<li><span>${esc(x.label)}<small>${when(x.at)}</small></span><b>${money(x.cents)}</b></li>`).join('')}</ul></section>` : ''}
@@ -331,6 +333,38 @@
     bindAttachments(root(), s.id);
   }
   function reportText() { return Model.reportText(reportPayload(ui.report)); }
+  // Regularização: opcional, só depois da aprovação, uma por diferença (abertura e fechamento). A divergência continua registrada.
+  function regularizationSection(r) {
+    const s = r.session, c = s.closure, caps = r.caps || {};
+    if (!c || !caps.approve) return '';
+    const cash = (c.conference?.lines || []).find(l => l.key === 'cash')?.differenceCents || 0, opening = s.opening?.differenceCents || 0, done = r.regularizations || [];
+    if (!cash && !opening) return '';
+    const item = (component, diff) => {
+      if (!diff) return '';
+      const reg = done.find(x => x.component === component);
+      const action = reg ? (reg.financialPosting?.status === 'pending' && caps.financial ? `<button type="button" class="btn btn-sm btn-light" data-cash-post-adj="${esc(reg.id)}">Lançar no Financeiro</button>` : '') : s.reviewStatus === 'pending' ? '<span class="cash-badge is-warn">Aprove antes</span>' : `<button type="button" class="btn btn-sm btn-light" data-cash-regularize="${component}">Regularizar</button>`;
+      return `<li><span><b>${component === 'opening' ? 'Diferença da abertura' : 'Diferença do dinheiro no fechamento'}</b><small>${diff < 0 ? 'Falta' : 'Sobra'} de ${money(Math.abs(diff))}${reg ? ` · ${reg.direction === 'out' ? 'Quebra de caixa' : 'Sobra de caixa'} em "${esc(reg.financialPosting?.account?.name || 'conta')}" por ${esc(reg.actorName)}${postingLabel(reg.financialPosting)}` : ' · sem regularização'}</small></span>${action}</li>`;
+    };
+    return `<section class="cash-card cash-no-print"><header class="cash-card-head"><h3>Regularização financeira</h3><small>Opcional, depois da aprovação. A divergência continua registrada; a regularização cria um único lançamento ("Quebra de caixa" ou "Sobra de caixa") na conta escolhida.</small></header><ul class="cash-list">${item('opening', opening)}${item('closing', cash)}</ul></section>`;
+  }
+  async function regularize(component) {
+    const s = ui.report.session, diff = component === 'opening' ? s.opening.differenceCents : s.closure.conference.lines.find(l => l.key === 'cash').differenceCents;
+    let accounts = []; try { accounts = await accountChoices(s.spaceId); } catch { accounts = []; }
+    const cash = s.cashAccount, same = a => cash && a.id === cash.id && a.homeSpaceId === cash.homeSpaceId, list = cash && !accounts.some(same) ? [cash, ...accounts] : [...accounts].sort((a, b) => Number(same(b)) - Number(same(a)));
+    if (!list.length) return toast('Nenhuma conta do Financeiro disponível para este Espaço.', true);
+    const el = sheet(`<header class="cash-sheet-head"><h3>Regularizar ${diff < 0 ? 'falta' : 'sobra'} de ${money(Math.abs(diff))}</h3><button class="icon-btn" data-cash-sheet-close aria-label="Fechar">${icon('x')}</button></header><form class="cash-form"><p class="cash-muted">Será lançada uma ${diff < 0 ? 'despesa "Quebra de caixa"' : 'receita "Sobra de caixa"'} de ${money(Math.abs(diff))}, uma única vez, com seu nome. Vendas, fechamento e divergência não mudam.</p><label class="field">Conta<select name="account" required>${list.map(a => `<option value="${esc(a.homeSpaceId)}:${esc(a.id)}" ${same(a) ? 'selected' : ''}>${esc(a.name)}${same(a) ? ' (carteira do caixa)' : ''}</option>`).join('')}</select></label><label class="field">Motivo<textarea name="reason" required minlength="3" maxlength="200"></textarea></label><button class="btn btn-primary cash-wide" type="submit">Registrar regularização</button></form>`);
+    const form = el.querySelector('form');
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const account = list.find(a => `${a.homeSpaceId}:${a.id}` === form.elements.account.value), button = form.querySelector('[type=submit]'); button.disabled = true;
+      try {
+        const result = await call('regularize', { sessionId: s.id, component, account: { id: account.id, homeSpaceId: account.homeSpaceId, name: account.name }, reason: form.elements.reason.value });
+        el.remove();
+        if (ui.report.caps?.financial) await postToFinance({ ...result.regularization, spaceId: s.spaceId }).catch(error => toast(`Regularização registrada. Lançamento pendente: ${error.message}`, true));
+        openReport(s.id);
+      } catch (error) { toast(error.message, true); button.disabled = false; }
+    };
+  }
   function review(decision) {
     const el = sheet(`<header class="cash-sheet-head"><h3>${decision === 'approve' ? 'Aprovar divergências' : 'Anotar correção'}</h3><button class="icon-btn" data-cash-sheet-close aria-label="Fechar">${icon('x')}</button></header><form class="cash-form"><p class="cash-muted">Os valores informados no fechamento continuam preservados. ${decision === 'approve' ? 'A aprovação fica registrada com seu nome e horário.' : 'A anotação entra na trilha de auditoria; nada é recalculado.'}</p><label class="field">Observação<textarea name="note" required minlength="3" maxlength="500"></textarea></label><button class="btn btn-primary cash-wide" type="submit">Registrar</button></form>`);
     const form = el.querySelector('form'), key = `review:${ui.report.session.id}:${decision}`;
@@ -358,26 +392,69 @@
       window.lucide?.createIcons?.();
     } catch (error) { box.className = 'cash-empty'; box.textContent = error.message; }
   }
+  const PERIODS = [['today', 'Hoje'], ['7d', '7 dias'], ['month', 'Este mês']];
+  function periodStart(period = 'today') {
+    const d = new Date(); d.setHours(0, 0, 0, 0);
+    if (period === '7d') d.setDate(d.getDate() - 6);
+    else if (period === 'month') d.setDate(1);
+    return d;
+  }
+  // Vendas e recebimentos já sincronizados neste aparelho, classificados pelo mesmo modelo do caixa e com a
+  // mesma regra do Financeiro: Fiado e cartão na maquininha integrada são "a receber", não entrada.
+  function localTotals(f) {
+    const d = window.DB?.carregar?.() || {}, start = periodStart(f.period).getTime();
+    const keep = x => (!f.spaceId || x.spaceId === f.spaceId) && Date.parse(x.data || x.createdAt || 0) >= start;
+    const s = Model.summarize({ sales: (d.vendas || []).filter(keep), payments: (d.pagamentos || []).filter(keep).map(p => ({ ...p, applicationStatus: p.applicationStatus || p.status || 'applied' })), config: ui.info?.config || {} });
+    const integrated = l => l.key.startsWith('card:integrated');
+    const terminalCents = s.lines.filter(integrated).reduce((t, l) => t + l.salesCents, 0);
+    const receivedCents = s.lines.filter(l => l.key !== 'fiado' && !integrated(l)).reduce((t, l) => t + l.salesCents + l.receiptsCents, 0);
+    const fiadoOpenCents = (d.clientes || []).filter(c => c.ativo !== false).reduce((t, c) => t + Math.round(Math.abs(Math.min(0, Number(c.saldo || 0))) * 100), 0);
+    return { s, terminalCents, receivedCents, receivableCents: s.fiadoCents + terminalCents, fiadoOpenCents };
+  }
+  // Visão integrada: lê as fontes que já existem (vendas, recebimentos, contas do Financeiro e sessões de caixa).
+  // Não grava nada, não soma o dinheiro da gaveta de novo e não cria outro saldo.
   async function renderFinance() {
-    frame('Caixas no Financeiro', 'Dinheiro físico em caixas abertos e lançamentos pendentes', `<div data-cash-fin class="cash-loading">${icon('loader-circle')}<b>Consultando os Espaços…</b></div>`);
-    const box = root().querySelector('[data-cash-fin]'), spaces = (window.SpaceContext?.list?.() || []).filter(s => s.capabilities?.sales !== false && s.status !== 'archived');
+    const f = ui.finFilters = { period: 'today', spaceId: '', ...(ui.finFilters || {}) };
+    const spaces = (window.SpaceContext?.list?.() || []).filter(s => s.capabilities?.sales !== false && s.status !== 'archived'), scope = f.spaceId ? spaces.filter(s => s.id === f.spaceId) : spaces;
+    frame('Financeiro e caixas', 'Vendas, recebimentos, contas e caixas a partir das fontes existentes', `<div class="cash-filters cash-fin-filters"><div class="cash-chips" role="group" aria-label="Período">${PERIODS.map(([id, label]) => `<button type="button" class="cash-chip ${f.period === id ? 'is-active' : ''}" aria-pressed="${f.period === id}" data-cash-fin-period="${id}">${label}</button>`).join('')}</div><label class="field">Espaço<select data-cash-fin-space><option value="">Todos que você acessa</option>${spaces.map(s => `<option value="${esc(s.id)}" ${f.spaceId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label></div><div data-cash-fin class="cash-loading">${icon('loader-circle')}<b>Consultando os Espaços…</b></div>`);
+    const box = root().querySelector('[data-cash-fin]');
     try {
-      const rows = [];
-      for (const space of spaces) {
+      const t = localTotals(f), open = [], wallets = new Map(), defaults = new Map(), accounts = new Map();
+      for (const space of scope) {
         const info = await CR.overview(space.id, { force: true }).catch(() => null);
         if (!info || info.config.mode === 'off') continue;
-        for (const open of info.openSessions) {
-          const data = await CR.call('summary', { sessionId: open.id }).catch(() => null), register = info.registers.find(r => r.id === open.registerId);
-          rows.push({ space, open, register, expected: data?.summary?.expectedCashCents ?? null });
+        for (const r of info.registers) if (r.cashAccount) { const key = `${r.cashAccount.homeSpaceId}:${r.cashAccount.id}`, w = wallets.get(key) || { registers: [], expectedCents: 0, open: 0 }; w.registers.push(`${space.name} · ${r.name}`); wallets.set(key, w); }
+        for (const s of info.openSessions) {
+          const data = await CR.call('summary', { sessionId: s.id }).catch(() => null), register = info.registers.find(r => r.id === s.registerId), expected = data?.summary?.expectedCashCents ?? null;
+          open.push({ space, open: s, register, expected });
+          const w = register?.cashAccount && wallets.get(`${register.cashAccount.homeSpaceId}:${register.cashAccount.id}`);
+          if (w && expected !== null) { w.expectedCents += expected; w.open += 1; }
         }
       }
+      try {
+        const svc = await financeService(), listed = await svc.listSpaces({});
+        for (const space of scope) {
+          const doc = (Array.isArray(listed) ? listed : []).find(x => x.id === space.id), id = doc?.automation?.defaultIncomeFinancialAccountId;
+          if (id) defaults.set(space.id, `${doc.automation.defaultIncomeFinancialAccountHomeSpaceId || space.id}:${id}`);
+          for (const a of await svc.listFinancialAccounts(space.id)) if (a.active !== false) accounts.set(`${a.accountHomeSpaceId || a.financialSpaceId || space.id}:${a.id}`, a);
+        }
+      } catch { accounts.clear(); }
+      const divergences = await CR.call('divergences', { from: periodStart(f.period).toISOString(), spaceId: f.spaceId || undefined }).catch(() => null);
       const pending = await CR.call('pending_postings', {}).catch(() => ({ events: [] }));
+      const balance = a => Number(window.FinancialEngine?.financialAccountBalance?.(a) ?? a.currentBalanceCents ?? 0), total = [...accounts.values()].reduce((sum, a) => sum + balance(a), 0);
+      const incomeInWallet = key => [...defaults.values()].includes(key);
+      const line = l => `<div class="cash-kv"><span>${esc(l.label)}${l.key.startsWith('card:') ? ' <small>(bruto, sem liquidação)</small>' : ''}</span><b>${money(l.salesCents + l.receiptsCents)}</b></div>`;
       box.className = '';
-      box.innerHTML = `<section class="cash-card"><header class="cash-card-head"><h3>Dinheiro físico em caixas abertos</h3><small>Já está contido na carteira física vinculada: não é somado de novo ao saldo consolidado.</small></header>${rows.length ? `<ul class="cash-list">${rows.map(x => `<li><span><b>${esc(x.space.name)} · ${esc(x.register?.name || x.open.registerId)}</b><small>Aberto por ${esc(x.open.openedByName)} · ${when(x.open.openedAt)}${x.register?.cashAccount ? ` · contido em "${esc(x.register.cashAccount.name)}"` : ' · sem carteira física vinculada'}</small></span><b>${x.expected === null ? '—' : money(x.expected)}</b></li>`).join('')}</ul>` : '<p class="cash-muted">Nenhum caixa aberto agora.</p>'}</section>
-        <section class="cash-card"><header class="cash-card-head"><h3>Aguardando lançamento no Financeiro</h3><small>Sangrias, suprimentos e despesas da gaveta registrados por quem não acessa o Financeiro.</small></header>${pending.events.length ? `<ul class="cash-list">${pending.events.map(e => `<li><span><b>${esc(e.type === 'closing_withdrawal' ? 'Retirada no fechamento' : Model.MOVEMENTS[e.movementType]?.label)}</b> · ${esc(e.reason)}<small>${esc(spaces.find(s => s.id === e.spaceId)?.name || 'Espaço')} · ${esc(e.actorName)} · ${when(e.createdAt)}</small></span><b>${money(e.amountCents)}</b><button type="button" class="btn btn-sm btn-primary" data-cash-post-pending="${esc(e.id)}">Lançar</button></li>`).join('')}</ul>` : '<p class="cash-muted">Nada pendente.</p>'}</section>
-        <section class="cash-card"><header class="cash-card-head"><h3>Como o caixa conversa com o Financeiro</h3></header><ul class="cash-explain"><li><b>Faturamento</b>: vendas pagas e fiado registrados nas sessões (fonte: vendas).</li><li><b>Entradas efetivas</b>: lançamentos automáticos das vendas pagas e recebimentos (fonte: Financeiro), sem duplicar a sessão.</li><li><b>A receber</b>: fiado, mostrado à parte; não entra na gaveta.</li><li><b>Cartões</b>: valores brutos por maquininha; liquidação, taxas e antecipações não são inventadas.</li><li><b>Sangria/suprimento</b>: transferência entre carteira física e conta, lançada uma única vez.</li></ul></section>`;
+      box.innerHTML = `<section class="cash-metrics">${card('Vendido', t.s.revenueCents, `${t.s.salesCount} venda(s), inclui Fiado`)}${card('Recebido', t.receivedCents, 'dinheiro, Pix, cartão e recebimentos', 'is-primary')}${card('A receber do período', t.receivableCents, `Fiado ${money(t.s.fiadoCents)} · maquininha integrada ${money(t.terminalCents)}`)}${card('Fiado em aberto', t.fiadoOpenCents, 'todos os clientes e Espaços')}</section>
+        <section class="cash-card"><header class="cash-card-head"><h3>Por forma de pagamento</h3><small>Vendas e recebimentos sincronizados neste aparelho. Cancelamentos ficam fora: ${money(t.s.cancelledCents)}.</small></header>${t.s.lines.filter(l => l.salesCents + l.receiptsCents).map(line).join('') || '<p class="cash-muted">Nada no período.</p>'}</section>
+        <section class="cash-card"><header class="cash-card-head"><h3>Contas e carteiras</h3><small>Saldos do Financeiro. O dinheiro dos caixas abertos já está dentro desses saldos e não é somado de novo.</small></header>${accounts.size ? `${[...accounts.entries()].map(([key, a]) => { const w = wallets.get(key); return `<div class="cash-kv"><span><b>${esc(a.name)}</b>${w ? `<small> · carteira de ${esc(w.registers.join(', '))}${w.open ? ` · gaveta esperada agora ${money(w.expectedCents)}` : ''}</small>` : ''}${w && !incomeInWallet(key) ? `<small> · a receita em dinheiro ainda é lançada na conta padrão do Espaço, por isso este saldo não acompanha a gaveta</small>` : ''}</span><b>${money(balance(a))}</b></div>`; }).join('')}<div class="cash-kv"><span><b>Saldo consolidado</b> (cada conta uma vez)</span><b>${money(total)}</b></div>` : '<p class="cash-muted">Contas do Financeiro indisponíveis neste aparelho agora.</p>'}</section>
+        <section class="cash-card"><header class="cash-card-head"><h3>Dinheiro físico em caixas abertos</h3><small>Quanto deveria haver em cada gaveta agora. Informativo: já contido nas contas acima.</small></header>${open.length ? `<ul class="cash-list">${open.map(x => `<li><span><b>${esc(x.space.name)} · ${esc(x.register?.name || x.open.registerId)}</b><small>Aberto por ${esc(x.open.openedByName)} · ${when(x.open.openedAt)}${x.register?.cashAccount ? ` · carteira "${esc(x.register.cashAccount.name)}"` : ' · sem carteira física vinculada'}</small></span><b>${x.expected === null ? '—' : money(x.expected)}</b></li>`).join('')}</ul>` : '<p class="cash-muted">Nenhum caixa aberto agora.</p>'}</section>
+        <section class="cash-card"><header class="cash-card-head"><h3>Divergências por operador e Espaço</h3><small>Dos fechamentos do período. Os valores informados ficam preservados.</small></header>${divergences?.rows?.length ? `<ul class="cash-list">${divergences.rows.map(x => `<li><span><b>${esc(x.operatorName || 'Operador')}</b><small>${esc(x.spaceName || 'Espaço')} · ${x.sessions} sessão(ões)${x.divergentSessions ? ` · ${x.divergentSessions} com divergência` : ''}${x.pendingReview ? ` · ${x.pendingReview} aguardando aprovação` : ''}${x.openingDiffCents ? ` · abertura ${money(x.openingDiffCents)}` : ''}${x.otherNetCents ? ` · Pix/cartão ${money(x.otherNetCents)}` : ''}</small></span><span class="cash-history-meta">${x.shortCents ? `<span class="cash-badge is-bad">Falta ${money(x.shortCents)}</span>` : ''}${x.overCents ? `<span class="cash-badge is-warn">Sobra ${money(x.overCents)}</span>` : ''}${!x.shortCents && !x.overCents ? '<span class="cash-badge is-ok">Sem diferença no dinheiro</span>' : ''}</span></li>`).join('')}</ul><button type="button" class="btn btn-light btn-sm" data-cash-fin-history>${icon('history')} Ver fechamentos com divergência</button>` : `<p class="cash-muted">${divergences ? 'Nenhum fechamento no período.' : 'Não foi possível consultar os fechamentos agora.'}</p>`}</section>
+        <section class="cash-card"><header class="cash-card-head"><h3>Aguardando lançamento no Financeiro</h3><small>Sangrias, suprimentos, despesas da gaveta e regularizações registrados por quem não acessa o Financeiro.</small></header>${pending.events.length ? `<ul class="cash-list">${pending.events.map(e => `<li><span><b>${esc(e.type === 'regularization' ? (e.direction === 'out' ? 'Quebra de caixa' : 'Sobra de caixa') : e.type === 'closing_withdrawal' ? 'Retirada no fechamento' : Model.MOVEMENTS[e.movementType]?.label)}</b> · ${esc(e.reason)}<small>${esc(spaces.find(s => s.id === e.spaceId)?.name || 'Espaço')} · ${esc(e.actorName)} · ${when(e.createdAt)}</small></span><b>${money(e.amountCents)}</b><button type="button" class="btn btn-sm btn-primary" data-cash-post-pending="${esc(e.id)}">Lançar</button></li>`).join('')}</ul>` : '<p class="cash-muted">Nada pendente.</p>'}</section>
+        <section class="cash-card"><header class="cash-card-head"><h3>De onde vêm os números</h3></header><ul class="cash-explain"><li><b>Vendido</b>: vendas não canceladas, inclusive Fiado (fonte: vendas).</li><li><b>Recebido</b>: dinheiro, Pix, cartão lançado como recebido e recebimentos de Fiado. Mesmo critério da receita automática do Financeiro.</li><li><b>A receber</b>: Fiado e cartão na maquininha integrada. Não entram na gaveta nem no saldo até o recebimento.</li><li><b>Contas</b>: saldo de cada conta do Financeiro, contado uma única vez.</li><li><b>Caixas</b>: o esperado na gaveta é informativo; diferenças ficam registradas no fechamento e só viram lançamento por regularização autorizada.</li></ul></section>`;
       ui.pendingEvents = pending.events;
       window.lucide?.createIcons?.();
+      bind();
     } catch (error) { box.className = 'cash-empty'; box.textContent = error.message; }
   }
 
@@ -419,10 +496,10 @@
       catch (error) { toast(error.message, true); }
     };
   }
-  async function accountChoices() {
+  async function accountChoices(spaceId = ui.spaceId) {
     if (!ui.info?.caps?.financial) return [];
     const svc = await financeService(); await svc.listSpaces({});
-    return (await svc.listFinancialAccounts(ui.spaceId)).filter(a => a.active !== false).map(a => ({ id: a.id, homeSpaceId: a.accountHomeSpaceId || a.financialSpaceId || ui.spaceId, name: a.name, type: window.FinancialEngine?.normalizeFinancialAccountType?.(a.type) || a.type }));
+    return (await svc.listFinancialAccounts(spaceId)).filter(a => a.active !== false).map(a => ({ id: a.id, homeSpaceId: a.accountHomeSpaceId || a.financialSpaceId || spaceId, name: a.name, type: window.FinancialEngine?.normalizeFinancialAccountType?.(a.type) || a.type }));
   }
 
   // --- Eventos ----------------------------------------------------------------------
@@ -445,6 +522,11 @@
     r.querySelector('[data-cash-whatsapp]')?.addEventListener('click', () => window.open(`https://wa.me/?text=${encodeURIComponent(reportText())}`, '_blank', 'noopener'));
     r.querySelector('[data-cash-print]')?.addEventListener('click', () => { document.body.classList.add('cash-printing'); window.print(); setTimeout(() => document.body.classList.remove('cash-printing'), 500); });
     r.querySelectorAll('[data-cash-review]').forEach(b => b.onclick = () => review(b.dataset.cashReview));
+    r.querySelectorAll('[data-cash-regularize]').forEach(b => b.onclick = () => regularize(b.dataset.cashRegularize));
+    r.querySelectorAll('[data-cash-post-adj]').forEach(b => b.onclick = async () => { const m = ui.report.regularizations.find(x => x.id === b.dataset.cashPostAdj); b.disabled = true; try { await postToFinance({ ...m, spaceId: ui.report.session.spaceId }); openReport(ui.report.session.id); } catch (error) { toast(error.message, true); b.disabled = false; } });
+    r.querySelectorAll('[data-cash-fin-period]').forEach(b => b.onclick = () => { ui.finFilters = { ...ui.finFilters, period: b.dataset.cashFinPeriod }; renderFinance().catch(failure); });
+    const finSpace = r.querySelector('[data-cash-fin-space]'); if (finSpace) finSpace.onchange = event => { ui.finFilters = { ...ui.finFilters, spaceId: event.target.value }; renderFinance().catch(failure); };
+    const finHistory = r.querySelector('[data-cash-fin-history]'); if (finHistory) finHistory.onclick = () => { ui.filters = { ...ui.filters, spaceId: ui.finFilters?.spaceId || '', from: periodStart(ui.finFilters?.period).toISOString().slice(0, 10), onlyDivergent: true }; go('history'); };
     r.querySelectorAll('[data-cash-attachment]').forEach(b => b.onclick = async () => {
       try { const a = await CR.call('attachment_get', { eventId: b.dataset.cashAttachment }), url = URL.createObjectURL(new Blob([Uint8Array.from(atob(a.dataBase64), c => c.charCodeAt(0))], { type: a.mimeType })); window.open(url, '_blank', 'noopener'); setTimeout(() => URL.revokeObjectURL(url), 60000); }
       catch (error) { toast(error.message, true); }

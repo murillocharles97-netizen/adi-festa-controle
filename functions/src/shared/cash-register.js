@@ -303,7 +303,7 @@
     return { leaveCents, withdrawCents: countedCents - leaveCents };
   }
 
-  const STATUS_LABEL = { ok: 'Conferido', sobra: 'Sobra', falta: 'Falta', nao_conferido: 'Não conferido', sem_movimento: 'Sem movimento' };
+  const STATUS_LABEL = { ok: 'Conferido', sobra: 'Sobra', falta: 'Falta', nao_conferido: 'Não conferido', sem_movimento: 'Sem movimento', em_revisao: 'Enviado ao responsável' };
   function reportText(report = {}) {
     const s = report.summary || {}, c = report.conference || {}, money = formatMoney, when = value => value ? new Date(value).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—';
     const rows = [
