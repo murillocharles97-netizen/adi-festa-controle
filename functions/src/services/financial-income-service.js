@@ -3,6 +3,7 @@
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {createHash}=require('node:crypto');
 const {projectInWorkspace}=require('./workspace-projection');
+const {resolveIncomeDestination}=require('./income-routing');
 
 const INVALID_STATUSES=new Set(['cancelado','cancelada','cancelled','canceled','desfeito','desfeita','venda_desfeita','estornado','estornada','reversed','refunded','conflict']);
 const PAID_SALE_STATUSES=new Set(['pago','paid','confirmed','completed','concluido','concluida','entregue']);
@@ -197,14 +198,18 @@ function financialIncomeService(db){
       value={...baseEntry({space:freshSpace,businessId,...input,amountCents}),workspaceGeneration:source.workspaceGeneration??0};
       if(source.source==='exchange_credit_checkout')value={...value,merchandiseGrossCents:cents(source.valorFinal),exchangeCreditUsedCents:source.exchangeCreditUsedCents,cashReceivedCents:source.cashReceivedCents};
       if(exchangeSource)value={...value,originalSaleId:source.originalSaleId,economicReturnCents:source.returnCents,replacementCents:source.newCents,exchangeCreditIssuedCents:source.creditCents||0};
+      // Fase 2: destino por forma de pagamento, decidido uma vez e gravado na receita. Desligado (padrão) ou
+      // antes de effectiveAt: null, e nada abaixo muda. Estornos nunca passam aqui: usam a conta da receita original.
+      const routed=reversal?null:await resolveIncomeDestination({db,get:ref=>transaction.get(ref),businessId,space:freshSpace,source,sourceType:input.sourceType,paymentMethodId:input.paymentMethodId,occurredAt:input.occurredAt,defaultAccount:{id:value.financialAccountId,homeSpaceId:value.financialAccountHomeSpaceId}});
+      if(routed)value={...value,financialAccountId:routed.accountId,financialAccountHomeSpaceId:routed.accountId?routed.homeSpaceId:null,incomeRouting:routed.audit};
       const accountHomeSpaceId=value.financialAccountId?text(value.financialAccountHomeSpaceId)||space.id:null,
         accountRef=value.financialAccountId?db.doc(`financialSpaces/${accountHomeSpaceId}/financialAccounts/${value.financialAccountId}`):null,
-        accountSnapshot=accountRef?await transaction.get(accountRef):null,
+        accountSnapshot=accountRef?(routed?.snapshots.get(accountRef.path)||await transaction.get(accountRef)):null,
         account=accountSnapshot?.exists?accountSnapshot.data():null;
       const mode=text(account?.accessMode)||'single_space',allowed=Array.isArray(account?.allowedFinancialSpaceIds)?account.allowedFinancialSpaceIds.map(text):[],defaultSpace=text(account?.defaultFinancialSpaceId)||accountHomeSpaceId,
         accountAllowed=account&&account.active!==false&&text(account.ownerUid)===text(freshSpace.ownerUid)&&(mode==='all_spaces'||(mode==='selected_spaces'&&allowed.includes(freshSpace.id))||(mode==='single_space'&&defaultSpace===freshSpace.id));
       if(reversal&&value.financialAccountId&&!accountAllowed)return{skipped:'original-account-requires-review'};
-      if(!accountAllowed)value={...value,financialAccountId:null,financialAccountHomeSpaceId:null};
+      if(!accountAllowed)value={...value,financialAccountId:null,financialAccountHomeSpaceId:null,...(value.incomeRouting?{incomeRouting:{...value.incomeRouting,rule:'no_account',fallbacks:[...value.incomeRouting.fallbacks,`${value.incomeRouting.rule}-account-unavailable`]}}:{})};
       else if(accountRef){
         value={...value,financialAccountHomeSpaceId:accountHomeSpaceId};
         const currentBalanceCents=Number.isInteger(account.currentBalanceCents)?account.currentBalanceCents:Number(account.initialBalanceCents||0),

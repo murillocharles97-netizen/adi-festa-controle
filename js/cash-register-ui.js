@@ -419,11 +419,11 @@
     frame('Financeiro e caixas', 'Vendas, recebimentos, contas e caixas a partir das fontes existentes', `<div class="cash-filters cash-fin-filters"><div class="cash-chips" role="group" aria-label="Período">${PERIODS.map(([id, label]) => `<button type="button" class="cash-chip ${f.period === id ? 'is-active' : ''}" aria-pressed="${f.period === id}" data-cash-fin-period="${id}">${label}</button>`).join('')}</div><label class="field">Espaço<select data-cash-fin-space><option value="">Todos que você acessa</option>${spaces.map(s => `<option value="${esc(s.id)}" ${f.spaceId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label></div><div data-cash-fin class="cash-loading">${icon('loader-circle')}<b>Consultando os Espaços…</b></div>`);
     const box = root().querySelector('[data-cash-fin]');
     try {
-      const t = localTotals(f), open = [], wallets = new Map(), defaults = new Map(), accounts = new Map();
+      const t = localTotals(f), open = [], wallets = new Map(), defaults = new Map(), accounts = new Map(), routes = new Map();
       for (const space of scope) {
         const info = await CR.overview(space.id, { force: true }).catch(() => null);
         if (!info || info.config.mode === 'off') continue;
-        for (const r of info.registers) if (r.cashAccount) { const key = `${r.cashAccount.homeSpaceId}:${r.cashAccount.id}`, w = wallets.get(key) || { registers: [], expectedCents: 0, open: 0 }; w.registers.push(`${space.name} · ${r.name}`); wallets.set(key, w); }
+        for (const r of info.registers) if (r.cashAccount) { const key = `${r.cashAccount.homeSpaceId}:${r.cashAccount.id}`, w = wallets.get(key) || { registers: [], expectedCents: 0, open: 0, spaceIds: [] }; w.registers.push(`${space.name} · ${r.name}`); w.spaceIds.push(space.id); wallets.set(key, w); }
         for (const s of info.openSessions) {
           const data = await CR.call('summary', { sessionId: s.id }).catch(() => null), register = info.registers.find(r => r.id === s.registerId), expected = data?.summary?.expectedCashCents ?? null;
           open.push({ space, open: s, register, expected });
@@ -436,18 +436,20 @@
         for (const space of scope) {
           const doc = (Array.isArray(listed) ? listed : []).find(x => x.id === space.id), id = doc?.automation?.defaultIncomeFinancialAccountId;
           if (id) defaults.set(space.id, `${doc.automation.defaultIncomeFinancialAccountHomeSpaceId || space.id}:${id}`);
+          routes.set(space.id, { automation: doc?.automation?.enabled === true, routing: doc?.automation?.incomeRouting || null, defaultKey: id ? `${doc.automation.defaultIncomeFinancialAccountHomeSpaceId || space.id}:${id}` : '' });
           for (const a of await svc.listFinancialAccounts(space.id)) if (a.active !== false) accounts.set(`${a.accountHomeSpaceId || a.financialSpaceId || space.id}:${a.id}`, a);
         }
       } catch { accounts.clear(); }
       const divergences = await CR.call('divergences', { from: periodStart(f.period).toISOString(), spaceId: f.spaceId || undefined }).catch(() => null);
       const pending = await CR.call('pending_postings', {}).catch(() => ({ events: [] }));
       const balance = a => Number(window.FinancialEngine?.financialAccountBalance?.(a) ?? a.currentBalanceCents ?? 0), total = [...accounts.values()].reduce((sum, a) => sum + balance(a), 0);
-      const incomeInWallet = key => [...defaults.values()].includes(key);
+      const incomeInWallet = key => [...defaults.values()].includes(key) || (wallets.get(key)?.spaceIds || []).every(id => routingActive(routes.get(id)?.routing));
       const line = l => `<div class="cash-kv"><span>${esc(l.label)}${l.key.startsWith('card:') ? ' <small>(bruto, sem liquidação)</small>' : ''}</span><b>${money(l.salesCents + l.receiptsCents)}</b></div>`;
       box.className = '';
       box.innerHTML = `<section class="cash-metrics">${card('Vendido', t.s.revenueCents, `${t.s.salesCount} venda(s), inclui Fiado`)}${card('Recebido', t.receivedCents, 'dinheiro, Pix, cartão e recebimentos', 'is-primary')}${card('A receber do período', t.receivableCents, `Fiado ${money(t.s.fiadoCents)} · maquininha integrada ${money(t.terminalCents)}`)}${card('Fiado em aberto', t.fiadoOpenCents, 'todos os clientes e Espaços')}</section>
         <section class="cash-card"><header class="cash-card-head"><h3>Por forma de pagamento</h3><small>Vendas e recebimentos sincronizados neste aparelho. Cancelamentos ficam fora: ${money(t.s.cancelledCents)}.</small></header>${t.s.lines.filter(l => l.salesCents + l.receiptsCents).map(line).join('') || '<p class="cash-muted">Nada no período.</p>'}</section>
         <section class="cash-card"><header class="cash-card-head"><h3>Contas e carteiras</h3><small>Saldos do Financeiro. O dinheiro dos caixas abertos já está dentro desses saldos e não é somado de novo.</small></header>${accounts.size ? `${[...accounts.entries()].map(([key, a]) => { const w = wallets.get(key); return `<div class="cash-kv"><span><b>${esc(a.name)}</b>${w ? `<small> · carteira de ${esc(w.registers.join(', '))}${w.open ? ` · gaveta esperada agora ${money(w.expectedCents)}` : ''}</small>` : ''}${w && !incomeInWallet(key) ? `<small> · a receita em dinheiro ainda é lançada na conta padrão do Espaço, por isso este saldo não acompanha a gaveta</small>` : ''}</span><b>${money(balance(a))}</b></div>`; }).join('')}<div class="cash-kv"><span><b>Saldo consolidado</b> (cada conta uma vez)</span><b>${money(total)}</b></div>` : '<p class="cash-muted">Contas do Financeiro indisponíveis neste aparelho agora.</p>'}</section>
+        ${routingSection(scope, routes, accounts)}
         <section class="cash-card"><header class="cash-card-head"><h3>Dinheiro físico em caixas abertos</h3><small>Quanto deveria haver em cada gaveta agora. Informativo: já contido nas contas acima.</small></header>${open.length ? `<ul class="cash-list">${open.map(x => `<li><span><b>${esc(x.space.name)} · ${esc(x.register?.name || x.open.registerId)}</b><small>Aberto por ${esc(x.open.openedByName)} · ${when(x.open.openedAt)}${x.register?.cashAccount ? ` · carteira "${esc(x.register.cashAccount.name)}"` : ' · sem carteira física vinculada'}</small></span><b>${x.expected === null ? '—' : money(x.expected)}</b></li>`).join('')}</ul>` : '<p class="cash-muted">Nenhum caixa aberto agora.</p>'}</section>
         <section class="cash-card"><header class="cash-card-head"><h3>Divergências por operador e Espaço</h3><small>Dos fechamentos do período. Os valores informados ficam preservados.</small></header>${divergences?.rows?.length ? `<ul class="cash-list">${divergences.rows.map(x => `<li><span><b>${esc(x.operatorName || 'Operador')}</b><small>${esc(x.spaceName || 'Espaço')} · ${x.sessions} sessão(ões)${x.divergentSessions ? ` · ${x.divergentSessions} com divergência` : ''}${x.pendingReview ? ` · ${x.pendingReview} aguardando aprovação` : ''}${x.openingDiffCents ? ` · abertura ${money(x.openingDiffCents)}` : ''}${x.otherNetCents ? ` · Pix/cartão ${money(x.otherNetCents)}` : ''}</small></span><span class="cash-history-meta">${x.shortCents ? `<span class="cash-badge is-bad">Falta ${money(x.shortCents)}</span>` : ''}${x.overCents ? `<span class="cash-badge is-warn">Sobra ${money(x.overCents)}</span>` : ''}${!x.shortCents && !x.overCents ? '<span class="cash-badge is-ok">Sem diferença no dinheiro</span>' : ''}</span></li>`).join('')}</ul><button type="button" class="btn btn-light btn-sm" data-cash-fin-history>${icon('history')} Ver fechamentos com divergência</button>` : `<p class="cash-muted">${divergences ? 'Nenhum fechamento no período.' : 'Não foi possível consultar os fechamentos agora.'}</p>`}</section>
         <section class="cash-card"><header class="cash-card-head"><h3>Aguardando lançamento no Financeiro</h3><small>Sangrias, suprimentos, despesas da gaveta e regularizações registrados por quem não acessa o Financeiro.</small></header>${pending.events.length ? `<ul class="cash-list">${pending.events.map(e => `<li><span><b>${esc(e.type === 'regularization' ? (e.direction === 'out' ? 'Quebra de caixa' : 'Sobra de caixa') : e.type === 'closing_withdrawal' ? 'Retirada no fechamento' : Model.MOVEMENTS[e.movementType]?.label)}</b> · ${esc(e.reason)}<small>${esc(spaces.find(s => s.id === e.spaceId)?.name || 'Espaço')} · ${esc(e.actorName)} · ${when(e.createdAt)}</small></span><b>${money(e.amountCents)}</b><button type="button" class="btn btn-sm btn-primary" data-cash-post-pending="${esc(e.id)}">Lançar</button></li>`).join('')}</ul>` : '<p class="cash-muted">Nada pendente.</p>'}</section>
@@ -456,6 +458,67 @@
       window.lucide?.createIcons?.();
       bind();
     } catch (error) { box.className = 'cash-empty'; box.textContent = error.message; }
+  }
+
+  // --- Destino das receitas por forma de pagamento (fase 2) -------------------------
+  const ROUTING_METHODS = [['cash', 'Dinheiro'], ['pix', 'Pix'], ['debit_card', 'Cartão de débito'], ['credit_card', 'Cartão de crédito'], ['transfer', 'Transferência'], ['other', 'Outras formas']];
+  const routingActive = r => r?.enabled === true && !!r.effectiveAt && Date.parse(r.effectiveAt) <= Date.now();
+  const routingCall = async (kind, spaceId, data = {}) => { const response = await window.FirebaseCallable('financialIncomeRoutingCommand', { kind, businessId: window.DB?.getBusinessId?.() || window.FirebaseSession?.businessId || '', spaceId, ...data }); return response?.data ?? response; };
+  function routingStatus(route, accounts) {
+    const name = key => esc(accounts.get(key)?.name || 'conta padrão');
+    if (!route?.automation) return 'Receita automática desligada neste Espaço.';
+    const r = route.routing;
+    if (!r?.enabled) return `Desligado: todas as receitas automáticas vão para "${name(route.defaultKey)}".`;
+    if (!routingActive(r)) return `Agendado para ${when(r.effectiveAt)}. Até lá, tudo continua em "${name(route.defaultKey)}".`;
+    return `Ativo desde ${when(r.effectiveAt)}: dinheiro do caixa na carteira do caixa, Pix no destino escolhido, cartão na conta da maquininha.`;
+  }
+  function routingSection(scope, routes, accounts) {
+    if (!scope.some(s => routes.has(s.id))) return '';
+    const manage = ui.info?.caps?.configure;
+    return `<section class="cash-card"><header class="cash-card-head"><h3>Destino das receitas automáticas</h3><small>Por forma de pagamento e por Espaço. Vale só para receitas novas: nada já lançado é movido.</small></header><ul class="cash-list">${scope.filter(s => routes.has(s.id)).map(s => `<li><span><b>${esc(s.name)}</b><small>${routingStatus(routes.get(s.id), accounts)}</small></span>${manage && routes.get(s.id).automation ? `<button type="button" class="btn btn-sm btn-light" data-cash-routing="${esc(s.id)}">Destinos</button>` : ''}</li>`).join('')}</ul></section>`;
+  }
+  function routingPreview(p, names) {
+    const label = id => id ? esc(names.get(id) || id) : 'sem conta';
+    const reasons = { 'retroactive-not-in-drawer': 'venda retroativa (nunca na gaveta)', 'session-missing': 'sessão de caixa não encontrada', 'session-mismatch': 'sessão de outro Espaço', 'session-without-wallet': 'caixa sem carteira', 'pix-destination-missing': 'destino Pix removido', 'pix-destination-inactive': 'destino Pix desativado', 'pix-destination-without-account': 'destino Pix sem conta', 'terminal-missing': 'maquininha removida', 'terminal-inactive': 'maquininha desativada', 'terminal-without-account': 'maquininha sem conta', 'method-default-missing': 'forma sem conta escolhida (vai para a padrão)' };
+    const changed = p.rows.filter(r => r.changes).length, fall = Object.entries(p.fallbacks || {});
+    return `<section class="cash-card"><header class="cash-card-head"><h3>Simulação · ${p.count} receita(s) desde ${when(p.from)}</h3><small>${esc(p.note)}</small></header>
+      ${p.byAccount.length ? `<div class="cash-table" role="table"><div role="row" class="is-head"><span role="columnheader">Conta</span><span role="columnheader">Hoje</span><span role="columnheader">Com os destinos</span></div>${p.byAccount.map(a => `<div role="row"><span role="cell">${label(a.accountId)}</span><span role="cell">${money(a.currentCents)}</span><span role="cell"><b>${money(a.wouldCents)}</b></span></div>`).join('')}</div>` : '<p class="cash-muted">Nenhuma receita automática no período.</p>'}
+      <p class="cash-muted">${changed} de ${p.count} mudariam de conta${p.truncated ? ' · mostrando as 200 mais recentes' : ''}.</p>
+      ${fall.length ? `<ul class="cash-explain">${fall.map(([k, n]) => `<li>${n}× ${esc(reasons[k] || (k.endsWith('account-unavailable') ? 'conta indisponível, usado o próximo destino' : k))}</li>`).join('')}</ul>` : ''}</section>`;
+  }
+  async function openRouting(spaceId) {
+    const space = (window.SpaceContext?.list?.() || []).find(s => s.id === spaceId);
+    let current, list = [];
+    try { [current, list] = await Promise.all([routingCall('read', spaceId), accountChoices(spaceId)]); } catch (error) { return toast(error.message, true); }
+    const r = current.automation?.incomeRouting || { enabled: false, revision: 0, byMethod: {} }, names = new Map(list.map(a => [a.id, a.name]));
+    const defaultName = names.get(current.automation?.defaultIncomeFinancialAccountId) || 'conta padrão do Espaço';
+    const select = ([key, label]) => { const sel = r.byMethod?.[key]; return `<label class="field">${label}<select name="m_${key}"><option value="">Conta padrão ("${esc(defaultName)}")</option>${list.map(a => `<option value="${esc(a.homeSpaceId)}:${esc(a.id)}" ${sel && sel.accountId === a.id && (sel.homeSpaceId || spaceId) === a.homeSpaceId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`; };
+    const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    const el = sheet(`<header class="cash-sheet-head"><h3>Destino das receitas · ${esc(space?.name || 'Espaço')}</h3><button class="icon-btn" data-cash-sheet-close aria-label="Fechar">${icon('x')}</button></header><form class="cash-form">
+      <p class="cash-muted">Vale só para receitas criadas a partir da data de início. Receitas já lançadas, saldos e estornos continuam na conta onde foram lançados.</p>
+      <ul class="cash-explain"><li><b>Dinheiro</b> com caixa aberto: carteira do caixa.</li><li><b>Pix</b> com destino escolhido na venda: conta do destino.</li><li><b>Cartão</b> com maquininha: conta da maquininha.</li><li>Sem essa informação (venda retroativa, aparelho antigo, destino removido ou desativado): a conta escolhida abaixo e, se ela não servir, "${esc(defaultName)}".</li><li>Fiado e maquininha integrada continuam a receber.</li></ul>
+      ${ROUTING_METHODS.map(select).join('')}
+      ${r.enabled ? `<label class="cash-check"><input type="checkbox" name="enabled" checked> Ativo desde ${when(r.effectiveAt)}</label>` : `<label class="cash-check"><input type="checkbox" name="enabled"> Ativar destino por forma de pagamento</label><label class="field">Início<input type="datetime-local" name="effectiveAt" value="${local}" min="${local}"></label>`}
+      <div data-cash-routing-preview></div>
+      <div class="cash-footer-actions"><button type="button" class="btn btn-light" data-cash-routing-simulate>${icon('flask-conical')} Simular últimos 7 dias</button><button type="submit" class="btn btn-primary">${icon('save')} Salvar</button></div></form>`);
+    const form = el.querySelector('form'), box = form.querySelector('[data-cash-routing-preview]');
+    const byMethod = () => Object.fromEntries(ROUTING_METHODS.map(([key]) => { const v = form.elements[`m_${key}`].value; if (!v) return [key, null]; const [homeSpaceId, accountId] = v.split(':'); return [key, { accountId, homeSpaceId }]; }));
+    form.querySelector('[data-cash-routing-simulate]').onclick = async event => {
+      event.target.disabled = true; box.innerHTML = `<p class="cash-muted">Simulando…</p>`;
+      try { box.innerHTML = routingPreview(await routingCall('preview', spaceId, { byMethod: byMethod() }), names); } catch (error) { box.innerHTML = `<p class="cash-muted">${esc(error.message)}</p>`; }
+      event.target.disabled = false;
+    };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const button = form.querySelector('[type=submit]'), start = form.elements.effectiveAt?.value; button.disabled = true;
+      try {
+        const result = await routingCall('configure', spaceId, { operationId: `routing-${uuid()}`, enabled: form.elements.enabled.checked, effectiveAt: start ? new Date(start).toISOString() : undefined, expectedRoutingRevision: r.revision || 0, byMethod: byMethod() });
+        el.remove();
+        toast(result.routing.enabled ? `Destinos salvos. Valem a partir de ${when(result.routing.effectiveAt)}.${result.openRegisters ? ` Há ${result.openRegisters} caixa(s) aberto(s): o dinheiro anterior ao início continua na conta padrão.` : ''}` : 'Destinos salvos. Receitas novas vão para a conta padrão.');
+        renderFinance();
+      } catch (error) { toast(error.message, true); button.disabled = false; }
+    };
+    window.lucide?.createIcons?.();
   }
 
   // --- Configuração ---------------------------------------------------------------
@@ -524,6 +587,7 @@
     r.querySelectorAll('[data-cash-review]').forEach(b => b.onclick = () => review(b.dataset.cashReview));
     r.querySelectorAll('[data-cash-regularize]').forEach(b => b.onclick = () => regularize(b.dataset.cashRegularize));
     r.querySelectorAll('[data-cash-post-adj]').forEach(b => b.onclick = async () => { const m = ui.report.regularizations.find(x => x.id === b.dataset.cashPostAdj); b.disabled = true; try { await postToFinance({ ...m, spaceId: ui.report.session.spaceId }); openReport(ui.report.session.id); } catch (error) { toast(error.message, true); b.disabled = false; } });
+    r.querySelectorAll('[data-cash-routing]').forEach(b => b.onclick = () => openRouting(b.dataset.cashRouting));
     r.querySelectorAll('[data-cash-fin-period]').forEach(b => b.onclick = () => { ui.finFilters = { ...ui.finFilters, period: b.dataset.cashFinPeriod }; renderFinance().catch(failure); });
     const finSpace = r.querySelector('[data-cash-fin-space]'); if (finSpace) finSpace.onchange = event => { ui.finFilters = { ...ui.finFilters, spaceId: event.target.value }; renderFinance().catch(failure); };
     const finHistory = r.querySelector('[data-cash-fin-history]'); if (finHistory) finHistory.onclick = () => { ui.filters = { ...ui.filters, spaceId: ui.finFilters?.spaceId || '', from: periodStart(ui.finFilters?.period).toISOString().slice(0, 10), onlyDivergent: true }; go('history'); };

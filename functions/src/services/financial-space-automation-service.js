@@ -7,6 +7,7 @@
 const {createHash}=require('node:crypto');
 const {HttpsError}=require('firebase-functions/v2/https');
 const {FieldValue}=require('firebase-admin/firestore');
+const {METHODS,normalizeRouting,resolveIncomeDestination}=require('./income-routing');
 
 const ID=/^[A-Za-z0-9_-]{1,128}$/;
 const OP=/^[A-Za-z0-9_:-]{8,160}$/;
@@ -21,6 +22,7 @@ const canonicalAutomation=a=>a&&typeof a==='object'?{
   defaultIncomeFinancialAccountHomeSpaceId:text(a.defaultIncomeFinancialAccountHomeSpaceId)||null,
   autoIncome:{sales:a.autoIncome?.sales===true,customerPayments:a.autoIncome?.customerPayments===true,onlineOrders:a.autoIncome?.onlineOrders===true},
   expensesManual:true,
+  incomeRouting:normalizeRouting(a.incomeRouting),
 }:null;
 
 function accountAllowsSpace(account,homeSpaceId,spaceId){
@@ -105,6 +107,7 @@ function financialSpaceAutomationService(db,{now=()=>new Date()}={}){
         if(!target||target.businessId!==bid||target.kind!=='configure')fail('not-found','Alteração não encontrada.','change-not-found');
         if(target.revisionAfter!==revision)fail('failed-precondition','Somente a última alteração pode ser desfeita.','not-latest-change');
         after=target.before;
+        if(after){const {incomeRouting:_old,...rest}=after;after=before?.incomeRouting?{...rest,incomeRouting:before.incomeRouting}:rest;}
         // Turning automation back on never reuses an old instant (no backfill).
         if(after?.enabled===true&&canonicalAutomation(before)?.enabled!==true)after={...after,activatedAt:at};
       }else{
@@ -116,7 +119,9 @@ function financialSpaceAutomationService(db,{now=()=>new Date()}={}){
         after={enabled:intent.enabled,linkedBusinessId:bid,linkedSalesSpaceId:spaceId,activatedAt,
           defaultIncomeFinancialAccountId:acc.id,defaultIncomeFinancialAccountHomeSpaceId:acc.home,
           autoIncome:{sales:intent.sales,customerPayments:intent.customerPayments,onlineOrders:intent.onlineOrders},
-          expensesManual:true,configuredBy:uid,configuredAt:at,automationVersion:1};
+          expensesManual:true,configuredBy:uid,configuredAt:at,automationVersion:1,
+          // O destino por forma de pagamento tem configuração e revisão próprias: preservado aqui.
+          ...(before?.incomeRouting?{incomeRouting:before.incomeRouting}:{})};
       }
       const result={status:'confirmed',operationId,businessId:bid,spaceId,revision:revision+1,automation:canonicalAutomation(after)};
       tx.set(changeRef(spaceId,operationId),{operationId,kind:revert?'revert':'configure',businessId:bid,spaceId,actorUid:uid,
@@ -133,6 +138,85 @@ function financialSpaceAutomationService(db,{now=()=>new Date()}={}){
         automation:canonicalAutomation(space.automation),type:space.type||null};
     });
   }
-  return {configure,read,assertLinkable,canonicalAutomation};
+  // --- Fase 2: destino da receita por forma de pagamento (somente o proprietário) ---------------------------
+  async function configureRouting(request){
+    return db.runTransaction(async tx=>{
+      const {uid,d,bid,spaceId,space}=await authorize(tx,request);
+      const operationId=text(d.operationId);
+      if(!OP.test(operationId))fail('invalid-argument','Operação inválida.','invalid-operation');
+      if(canonicalAutomation(space.automation)?.enabled!==true)fail('failed-precondition','Ative a receita automática deste Espaço antes de escolher destinos.','automation-disabled');
+      const current=normalizeRouting(space.automation?.incomeRouting)||{enabled:false,effectiveAt:null,revision:0,byMethod:{}};
+      const input=d.byMethod&&typeof d.byMethod==='object'?d.byMethod:{};
+      const intent={bid,spaceId,uid,enabled:bool(d.enabled,'se o destino por forma de pagamento fica ativo'),effectiveAt:text(d.effectiveAt)||null,
+        byMethod:Object.fromEntries(METHODS.map(m=>[m,text(input[m]?.accountId)?{accountId:text(input[m].accountId),homeSpaceId:text(input[m].homeSpaceId)||null}:null]))};
+      const requestHash=hash(intent),changeId=`routing_${operationId}`,existing=(await tx.get(changeRef(spaceId,changeId))).data();
+      if(existing){
+        if(existing.requestHash!==requestHash||existing.actorUid!==uid||existing.businessId!==bid)fail('already-exists','Este identificador pertence a outra alteração. Nada foi modificado.','operation-reused');
+        return {...existing.result,replayed:true};
+      }
+      if(!Number.isSafeInteger(d.expectedRoutingRevision)||d.expectedRoutingRevision!==current.revision)
+        fail('aborted','Os destinos foram alterados em outro aparelho. Abra novamente e revise.','routing-revision-changed');
+      const byMethod={};
+      for(const m of METHODS){
+        const r=intent.byMethod[m];
+        if(!r){byMethod[m]=null;continue;}
+        const acc=await resolveAccount(tx,{space,spaceId,accountId:r.accountId,homeSpaceId:r.homeSpaceId});
+        byMethod[m]={accountId:acc.id,homeSpaceId:acc.home};
+      }
+      const at=now().toISOString(),nowMs=Date.parse(at);
+      // Data de corte: gravada pelo servidor, nunca no passado. Ao ligar vale agora ou a data futura pedida (até 90 dias);
+      // enquanto ligado ela não muda. Receitas anteriores à data de corte nunca são redistribuídas.
+      let effectiveAt=current.enabled?current.effectiveAt:null;
+      if(intent.enabled&&!current.enabled){
+        const asked=intent.effectiveAt?Date.parse(intent.effectiveAt):nowMs;
+        if(!Number.isFinite(asked)||asked>nowMs+90*864e5)fail('invalid-argument','Escolha uma data de início nos próximos 90 dias.','invalid-effective-at');
+        effectiveAt=new Date(Math.max(nowMs,asked)).toISOString();
+      }
+      if(!intent.enabled)effectiveAt=null;
+      const routing={version:1,enabled:intent.enabled,effectiveAt,revision:current.revision+1,byMethod,configuredBy:uid,configuredAt:at};
+      // Caixas abertos na ativação: a sessão em andamento tem dinheiro anterior à data de corte na conta padrão.
+      const openRegisters=(await tx.get(db.collection(`businesses/${bid}/cashRegisterStates`).where('spaceId','==',spaceId).limit(50))).docs.filter(x=>x.data().openSessionId).length;
+      const result={status:'confirmed',operationId,businessId:bid,spaceId,routing:normalizeRouting(routing),openRegisters};
+      tx.set(changeRef(spaceId,changeId),{operationId:changeId,kind:'routing',businessId:bid,spaceId,actorUid:uid,requestHash,before:space.automation?.incomeRouting||null,after:routing,createdAt:at,result});
+      tx.update(spaceRef(spaceId),{'automation.incomeRouting':routing,updatedAt:FieldValue.serverTimestamp()});
+      return result;
+    });
+  }
+
+  // Modo de simulação: para as receitas automáticas recentes, mostra onde cada uma CAIU e onde CAIRIA com os
+  // destinos informados (ou os atuais). Somente leitura: nada é gravado, nenhuma receita é movida.
+  async function previewRouting(request){
+    const {d,bid,spaceId,space}=await db.runTransaction(tx=>authorize(tx,request));
+    const fromMs=Date.parse(text(d.from)||'')||Date.parse(now().toISOString())-7*864e5,from=new Date(fromMs).toISOString();
+    const base=normalizeRouting(space.automation?.incomeRouting)||{revision:0,byMethod:{}};
+    const proposed=d.byMethod&&typeof d.byMethod==='object'?Object.fromEntries(METHODS.map(m=>[m,text(d.byMethod[m]?.accountId)?{accountId:text(d.byMethod[m].accountId),homeSpaceId:text(d.byMethod[m].homeSpaceId)||null}:null])):base.byMethod;
+    const simulated={...space,id:spaceId,automation:{...space.automation,incomeRouting:{enabled:true,effectiveAt:'1970-01-01T00:00:00.000Z',revision:base.revision,byMethod:proposed}}};
+    const defaultAccount={id:space.automation?.defaultIncomeFinancialAccountId||null,homeSpaceId:space.automation?.defaultIncomeFinancialAccountHomeSpaceId||null};
+    const snap=await db.collection(`financialSpaces/${spaceId}/entries`).where('sortAt','>=',from).orderBy('sortAt','desc').limit(200).get();
+    const kinds={sale_receipt:'sales',customer_payment:'payments',exchange_receipt:'saleExchanges'},rows=[],byAccount=new Map(),fallbacks={};
+    let reads=1+snap.size;
+    for(const doc of snap.docs){
+      const e=doc.data();
+      if(!kinds[e.sourceType]||e.direction!=='in'||e.autoGenerated!==true)continue;
+      const source=await db.doc(`businesses/${bid}/${kinds[e.sourceType]}/${e.sourceId}`).get();reads+=1;
+      if(!source.exists)continue;
+      const r=await resolveIncomeDestination({db,get:ref=>{reads+=1;return ref.get();},businessId:bid,space:simulated,source:source.data(),sourceType:e.sourceType,paymentMethodId:e.paymentMethod,occurredAt:e.occurredAt,defaultAccount});
+      const now_=e.financialAccountId||null,would=(r?r.accountId:defaultAccount.id)||null,cents=Number(e.amountCents||0)-Number(e.reversedAmountCents||0);
+      for(const [id,key] of [[now_,'currentCents'],[would,'wouldCents']]){const row=byAccount.get(id||'')||{accountId:id,currentCents:0,wouldCents:0};row[key]+=cents;byAccount.set(id||'',row);}
+      for(const f of r?.audit?.fallbacks||[])fallbacks[f]=(fallbacks[f]||0)+1;
+      if(rows.length<60)rows.push({entryId:doc.id,occurredAt:e.occurredAt,amountCents:cents,paymentMethod:e.paymentMethod,currentAccountId:now_,wouldAccountId:would,rule:r?.audit?.rule||null,fallbacks:r?.audit?.fallbacks||[],changes:now_!==would});
+    }
+    return {spaceId,from,count:rows.length,rows,byAccount:[...byAccount.values()],fallbacks,truncated:snap.size>=200,reads,
+      note:'Simulação: nenhuma receita foi movida. Receitas anteriores à data de corte permanecem onde estão.'};
+  }
+
+  async function routingCommand(request){
+    const kind=text(request.data?.kind);
+    if(kind==='configure')return configureRouting(request);
+    if(kind==='preview')return previewRouting(request);
+    if(kind==='read')return read(request);
+    fail('invalid-argument','Operação desconhecida.','invalid-kind');
+  }
+  return {configure,read,assertLinkable,canonicalAutomation,configureRouting,previewRouting,routingCommand};
 }
 module.exports={financialSpaceAutomationService,accountAllowsSpace};

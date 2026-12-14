@@ -1,5 +1,5 @@
 {
-  "cases": 82,
+  "cases": 86,
   "failures": [],
   "results": [
     {
@@ -275,7 +275,7 @@
     {
       "file": "390-light-finance.png",
       "problems": [],
-      "controls": 11
+      "controls": 12
     },
     {
       "file": "390-light-config.png",
@@ -291,6 +291,11 @@
       "file": "390-light-report-ok.png",
       "problems": [],
       "controls": 16
+    },
+    {
+      "file": "390-light-routing.png",
+      "problems": [],
+      "controls": 10
     },
     {
       "file": "desktop-light-pdv-off.png",
@@ -333,6 +338,11 @@
       "controls": 0
     },
     {
+      "file": "desktop-light-routing.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
       "file": "390-dark-pdv-off.png",
       "problems": [],
       "controls": 8
@@ -355,7 +365,7 @@
     {
       "file": "390-dark-finance.png",
       "problems": [],
-      "controls": 11
+      "controls": 12
     },
     {
       "file": "390-dark-config.png",
@@ -371,6 +381,11 @@
       "file": "390-dark-report-ok.png",
       "problems": [],
       "controls": 16
+    },
+    {
+      "file": "390-dark-routing.png",
+      "problems": [],
+      "controls": 10
     },
     {
       "file": "desktop-dark-pdv-off.png",
@@ -409,6 +424,11 @@
     },
     {
       "file": "desktop-dark-report-ok.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-routing.png",
       "problems": [],
       "controls": 0
     }

@@ -17,7 +17,7 @@ const server=http.createServer((request,response)=>{
 });
 const sizes=[{name:'360',width:360,height:780},{name:'390',width:390,height:844},{name:'412',width:412,height:915},{name:'tablet',width:768,height:1024},{name:'desktop',width:1366,height:768}];
 const core=['pdv','opening','live','closing','report'];
-const extra=['pdv-off','pdv-card','movement','history','finance','config','closing-blind','report-ok'];
+const extra=['pdv-off','pdv-card','movement','history','finance','config','closing-blind','report-ok','routing'];
 const cases=[];
 for(const theme of ['light','dark'])for(const size of sizes)for(const state of core)cases.push({...size,theme,state});
 for(const theme of ['light','dark'])for(const size of [sizes[1],sizes[4]])for(const state of extra)cases.push({...size,theme,state});
@@ -40,7 +40,7 @@ async function audit(page,item){
     if(small.length)problems.push('controle menor que 44px: '+small.slice(0,4).join(' | '));
     const text=(scope?.textContent||'').replace(/\s+/g,' ');
     if(/undefined|NaN|\[object Object\]/.test(text))problems.push('texto técnico ou valor inválido na tela');
-    const expect={pdv:['Troco a devolver','R$ 12,50','Caixa aberto'],'pdv-off':['Troco a devolver'],'pdv-card':['Maquininha Azul','Crédito'],opening:['Diferença de','R$ 150,00'],live:['R$ 170,50','aguardando sincronização'],closing:['Falta','Retirada no fechamento: R$ 15,50'],report:['Conferência por forma de pagamento','Chegaram depois do fechamento','Aguardando aprovação'],movement:['Para onde vai o dinheiro'],history:['Divergência'],finance:['Vendido','Recebido','A receber do período','Fiado em aberto','Saldo consolidado','não é somado de novo','Divergências por operador e Espaço','Falta R$ 5,00'],'closing-blind':['Fechamento cego','Observações da contagem (opcional)','Retirada no fechamento: R$ 15,50'],'report-ok':['Regularização financeira','Quebra de caixa','Regularizar','Aprovado por Gil Gerente'],config:['Maquininhas','Destinos Pix']}[state]||[];
+    const expect={pdv:['Troco a devolver','R$ 12,50','Caixa aberto'],'pdv-off':['Troco a devolver'],'pdv-card':['Maquininha Azul','Crédito'],opening:['Diferença de','R$ 150,00'],live:['R$ 170,50','aguardando sincronização'],closing:['Falta','Retirada no fechamento: R$ 15,50'],report:['Conferência por forma de pagamento','Chegaram depois do fechamento','Aguardando aprovação'],movement:['Para onde vai o dinheiro'],history:['Divergência'],finance:['Vendido','Recebido','A receber do período','Fiado em aberto','Saldo consolidado','não é somado de novo','Divergências por operador e Espaço','Falta R$ 5,00','Destino das receitas automáticas','Ativo desde'],'closing-blind':['Fechamento cego','Observações da contagem (opcional)','Retirada no fechamento: R$ 15,50'],routing:['Destino das receitas · Loja Centro','Simulação · 6 receita(s)','Com os destinos','3 de 6 mudariam de conta','venda retroativa (nunca na gaveta)','Ativar destino por forma de pagamento'],'report-ok':['Regularização financeira','Quebra de caixa','Regularizar','Aprovado por Gil Gerente'],config:['Maquininhas','Destinos Pix']}[state]||[];
     for(const needle of expect)if(!text.includes(needle))problems.push('faltou: '+needle);
     return{problems,controls:controls.length};
   },{state:item.state});

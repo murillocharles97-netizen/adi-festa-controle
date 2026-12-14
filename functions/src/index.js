@@ -119,6 +119,7 @@ exports.correctSpreadsheetIdentifiers=onCall({region:REGION,memory:'512MiB',time
 const financialSpaceAutomation=()=>require('./services/financial-space-automation-service').financialSpaceAutomationService(db);
 exports.configureFinancialSpaceAutomation=onCall(RECOVERY_OPTIONS,request=>financialSpaceAutomation().configure(request));
 exports.readFinancialSpaceAutomation=onCall(RECOVERY_OPTIONS,request=>financialSpaceAutomation().read(request));
+exports.financialIncomeRoutingCommand=onCall(RECOVERY_OPTIONS,request=>financialSpaceAutomation().routingCommand(request));
 const MP_TOKEN=defineSecret('MERCADO_PAGO_ACCESS_TOKEN');
 const MP_TEST_TOKEN=defineSecret('MERCADO_PAGO_ACCESS_TOKEN_TEST');
 const MP_WEBHOOK_SECRET=defineSecret('MERCADO_PAGO_WEBHOOK_SECRET');

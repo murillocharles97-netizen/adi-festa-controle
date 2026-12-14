@@ -1,8 +1,8 @@
 # Controle de Caixa, fase 2: integração completa com o Financeiro
 
-**Proposta para autorização.** O projetor de receitas e as fontes de verdade dos saldos **não foram alterados**. Esta etapa entregou só melhorias locais que não mudam a arquitetura financeira (seção 7). Branch local `claude/financeiro-caixa`: os três commits da V1 foram preservados e esta etapa entra em um commit novo. Nada foi publicado, e todos os dados são fictícios.
+**Atualização:** a fase 2A, destino por forma de pagamento no projetor, foi autorizada e **implementada localmente**, atrás de uma opção por Espaço desligada por padrão (seção 9). Seções 1 a 8: proposta e etapa anterior. Esta etapa anterior entregou só melhorias locais que não mudam a arquitetura financeira (seção 7). Branch local `claude/financeiro-caixa`: os três commits da V1 foram preservados e esta etapa entra em um commit novo. Nada foi publicado, e todos os dados são fictícios.
 
-**Decisão pedida:** autorizar (A) a implementação **local** do destino por forma de pagamento no projetor, atrás de uma opção por Espaço e desligada por padrão. Deploy (B) e ativação num Espaço piloto (C) continuam dependendo de autorizações separadas.
+**Decisões pendentes:** deploy (B) e ativação num Espaço piloto (C), cada uma com autorização separada. A implementação local (A) já foi autorizada e feita.
 
 ## 1. Situação atual, fixada por teste
 
@@ -194,3 +194,76 @@ Rules e índices não mudam: as leituras novas são por id de documento.
 | Laboratório visual | 82 casos sem falha: 360, 390 e 412 px, tablet e desktop, claro e escuro, em 5 estados principais; mais 8 estados extras (incluindo visão integrada, fechamento cego e regularização) em 390 px e desktop |
 
 Capturas em `docs/screenshots/controle-de-caixa-v1/`, entre elas `*-finance.png` (visão integrada), `*-closing-blind.png` e `*-report-ok.png`. As capturas de abertura mudaram só porque a data do dia aparece na tela.
+
+## 9. Fase 2A implementada localmente: destino por forma de pagamento
+
+Autorizada como "implementação e testes locais". **NO-GO** para publicação, deploy, migração ou ativação em empresas reais. Nada foi publicado. A opção nasce **desligada** em todos os Espaços.
+
+### 9.1 O que mudou
+
+| Arquivo | Mudança |
+|---|---|
+| `functions/src/services/income-routing.js` (novo) | Regra de decisão única, usada pelo projetor e pela simulação. |
+| `functions/src/services/financial-income-service.js` | Em `createOnce`, antes de escolher a conta: `resolveIncomeDestination`, só fora de estornos. Com a opção desligada devolve `null` e o caminho antigo segue byte a byte (a caracterização comprova). |
+| `functions/src/services/financial-space-automation-service.js` | `configureRouting` (só o proprietário, contas validadas por `resolveAccount`, data de corte gravada pelo servidor, idempotência, revisão própria), `previewRouting` (simulação somente leitura). `configure` e o "desfazer" da automação geral **preservam** `incomeRouting`. |
+| `functions/src/index.js` | Nova callable `financialIncomeRoutingCommand` (`configure`, `preview`, `read`). |
+| `js/cash-register-ui.js`, `css/cash-register.css` | Visão Financeiro: seção "Destino das receitas automáticas" por Espaço e folha "Destinos", com conta por forma, data de início, ativar/desativar e "Simular últimos 7 dias". Corrigidos o seletor de Espaço ilegível no tema escuro e a largura da área do Caixa, que encolhia conforme o conteúdo (os dois defeitos vieram do commit 906969c). |
+
+Os dados ficam em `financialSpaces/{s}.automation.incomeRouting = {version, enabled, effectiveAt, revision, byMethod{cash,pix,debit_card,credit_card,transfer,other}, configuredBy, configuredAt}`, e o histórico em `automationChanges/routing_<operação>`. As Rules continuam impedindo o cliente de gravar `automation`. Não há índice novo, Rule nova nem migração.
+
+### 9.2 Garantias pedidas e onde estão provadas
+
+| Garantia | Como | Prova (Emulator `income-routing-emulator.js`) |
+|---|---|---|
+| Saldos e receitas históricos preservados | Só receitas **novas** passam pela regra; nenhuma receita existente é lida para recálculo | Mudar destinos e conta padrão não altera nenhuma receita lançada |
+| Destino original persistido | `financialAccountId` + `incomeRouting{rule, instrument, methodKey, sessionId/pixDestinationId/terminalId, routingRevision, effectiveAt, fallbacks}` gravados na criação | Receita em dinheiro mostra `register_wallet` e a sessão |
+| Estorno no destino original | Estornos não passam pela regra: usam a conta da receita original (código existente) | Cancelamento depois de trocar destinos, destino Pix e conta padrão sai da carteira original |
+| Retroativa e offline seguras | Data de corte comparada com a data da operação; retroativa usa o instante do registro e **nunca** vai para a carteira de um caixa | Venda offline anterior ao corte, sincronizada depois → conta padrão; retroativa → padrão do dinheiro com `retroactive-not-in-drawer` |
+| Sem redistribuição | Data de corte nunca no passado (pedido no passado vira "agora"); no máximo 90 dias à frente; enquanto ligada, não muda | Pedido de 2020 gravado como o instante do servidor |
+| Sem duplicidade carteira × caixa físico | Com a opção ligada, a receita em dinheiro do caixa entra na carteira do caixa; o esperado do caixa é informativo e não entra no consolidado | Saldo da carteira = esperado da gaveta (R$ 160,00 no roteiro) |
+| Destinos ausentes, inválidos ou desativados | Cadeia: destino específico → conta da forma → conta padrão → sem conta (como hoje). Cada salto fica em `fallbacks` | Destino Pix removido ou desativado, conta da maquininha desativada, forma sem conta, sessão de outro Espaço |
+| Rollback | Desligar a opção: receitas novas voltam à conta padrão; as lançadas ficam onde estão | Testado |
+
+Fiado e maquininha integrada continuam sem lançamento até o recebimento, como hoje.
+
+**Caixas abertos na ativação:** a sessão em andamento tem dinheiro anterior ao corte na conta padrão e dinheiro posterior na carteira. A resposta da configuração informa quantos caixas estão abertos, e a tela recomenda ativar com os caixas fechados ou agendar o início para depois do fechamento.
+
+### 9.3 Impacto medido no Firebase e na velocidade
+
+Medido no Emulator, com contagem real de leituras por `get` (transação, documento e consulta):
+
+| Projeção de uma venda | Leituras | Tempo médio (Emulator) |
+|---|---|---|
+| Opção desligada, dinheiro com sessão | 9 | 75 ms |
+| Opção desligada, Pix com destino | 9 | 78 ms |
+| Ligada, dinheiro com sessão | 10 (+1: a sessão) | 88 ms |
+| Ligada, Pix com destino | 10 (+1: `cashSettings`) | 96 ms |
+| Ligada, dinheiro sem sessão (aparelho antigo) | 9 (+0) | 63 ms |
+
+- **Velocidade da venda:** inalterada. A projeção roda no gatilho do Firestore **depois** que a venda é salva; o PDV não espera por ela. O tempo do Emulator serve como comparação relativa, não como valor de produção.
+- **Custo:** +1 leitura por receita roteada. No pior caso, com destino que falha e queda até a conta padrão, são +3. Com a opção desligada, o custo é zero.
+- **Simulação:** só o proprietário dispara, manualmente; no máximo 200 receitas, cerca de 1 + 2 a 4 leituras por receita (97 leituras para 24 receitas no roteiro). Não grava nada.
+
+### 9.4 Arquivos compartilhados e a frente VECONI Performance
+
+A fase 3 do Performance (branch `codex/performance-fase3`) altera `index.html`, `js/app.js`, `js/activity-center.js`, `js/business-cache.js`, `js/clientes.js`, `js/desktop-dashboard.js`, `js/firebase/auth.js`, `js/produtos-mobile.js`, scripts `audit-performance-*` e testes próprios. **Nenhum desses arquivos foi tocado nesta fase.** O único arquivo em comum com a V1 do Caixa é `index.html` (carregamento do Caixa, já nos commits da V1); na integração, ele precisa de merge manual. Arquivos que esta fase alterou e que outras frentes também podem alterar: `functions/src/index.js` (uma linha de export) e `functions/src/services/financial-income-service.js` (bloco único marcado "Fase 2").
+
+### 9.5 Deploy e rollback, quando autorizados
+
+- **Functions a publicar juntas:** `projectSaleFinancialIncome`, os gatilhos de pagamentos e de trocas, o cancelamento de venda (todos usam `financial-income-service`), `configureFinancialSpaceAutomation` e `readFinancialSpaceAutomation`, além da nova `financialIncomeRoutingCommand`. Também as que já estavam pendentes: `cashRegisterCommand` e as 4 de reset. Sem Rules e sem índices.
+- **Ordem:** Functions → frontend → simulação no Espaço piloto → ativação agendada para depois do fechamento do caixa.
+- **Rollback:** (1) desligar a opção no Espaço, sem deploy; (2) se for preciso, republicar as Functions anteriores. A versão antiga ignora `incomeRouting` e lança na conta padrão; ao salvar a automação, ela remove `incomeRouting`, o que desliga a opção. Em nenhum dos casos uma receita lançada é movida.
+
+### 9.6 Validação da fase 2A
+
+| Verificação | Resultado |
+|---|---|
+| Caracterização do projetor (opção desligada) | aprovada **sem alteração**: os mesmos 8 fatos |
+| Emulator: destino por forma de pagamento | aprovado: 9 grupos de fatos e as medições acima |
+| Emulator: automação financeira existente | aprovado (8 cenários) |
+| Emulator: expediente do Caixa | aprovado (22 cenários) |
+| Teste unitário `income-routing.test.js` | 3 de 3 |
+| Suíte `tests/*.test.js`, nome a nome | 1428 testes, 65 falhas, **idênticas** ao commit 906969c |
+| Functions `functions/test` | 259 testes (256 + 3 novos), as **mesmas 3** falhas antigas de cobrança |
+| Lint, build, `build:public`, contenção | ok; 335 arquivos no pacote público; 66 de 66 |
+| Laboratório visual | 86 casos sem falha, incluindo o novo estado `routing` (390 e desktop, claro e escuro) |
