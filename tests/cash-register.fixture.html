@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <base href="/">
+  <title>QA — Controle de Caixa (dados fictícios)</title>
+  <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="./css/design-system/tokens.css">
+  <link rel="stylesheet" href="./css/veconi-fluxo.css">
+  <link rel="stylesheet" href="./css/cash-register.css">
+  <style>
+    body{min-height:100vh;margin:0;background:var(--vf-bg,#f2f6f7);color:var(--vf-text,#15323b);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+    .qa-pdv{max-width:520px;margin:0 auto;padding:16px;display:grid;gap:12px}
+    .qa-pdv .pos-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .qa-pdv h1{margin:0;font-size:20px;color:var(--vf-ink,#0b2730)}
+    .qa-cart{display:grid;gap:8px;padding:14px;border:1px solid var(--vf-line,#dbe5e7);border-radius:18px;background:var(--vf-surface,#fff)}
+    .qa-cart .row{display:flex;justify-content:space-between}
+    .qa-cart select{min-height:44px;padding:6px 10px;border-radius:10px;border:1px solid var(--vf-line-strong,#c3d3d6);background:var(--vf-surface,#fff);color:var(--vf-text,#15323b);font:600 15px inherit}
+    .qa-cart .total{font-size:22px;font-weight:800;color:var(--vf-ink,#0b2730)}
+    .qa-cart .btn{min-height:48px;justify-content:center}
+  </style>
+</head>
+<body>
+  <div id="qa-pdv"></div>
+  <div id="toasts"></div>
+  <script src="./assets/lucide.min.js"></script>
+  <script src="./functions/src/shared/cash-register.js"></script>
+  <script>
+    // Servidor fictício em memória: os números vêm do modelo real (CashRegisterModel), com dados sintéticos.
+    const params = new URLSearchParams(location.search), qaState = params.get('state') || 'live';
+    document.documentElement.dataset.theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+    const Model = window.CashRegisterModel, R = v => Math.round(v * 100), space = 'espaco-demo', bid = 'empresa-demo', uid = 'uid-demo';
+    const iso = (h, m = 0, day = 15) => new Date(Date.UTC(2026, 11, day, h + 3, m)).toISOString();
+    const config = { ...Model.normalizeConfig({
+      mode: qaState === 'pdv-off' ? 'off' : 'optional', justificationAboveCents: 0, approvalAboveCents: R(5),
+      registers: [{ id: 'caixa-1', name: 'Caixa 1', cashAccount: { id: 'gaveta', homeSpaceId: space, name: 'Gaveta' } }, { id: 'caixa-2', name: 'Caixa 2', cashAccount: { id: 'gaveta', homeSpaceId: space, name: 'Gaveta' } }],
+      terminals: [{ id: 'maq-azul', name: 'Maquininha Azul', account: { id: 'banco', homeSpaceId: space, name: 'Banco Demo' } }, { id: 'maq-verde', name: 'Maquininha Verde', debit: false, account: { id: 'banco', homeSpaceId: space, name: 'Banco Demo' } }],
+      pixDestinations: [{ id: 'pix-banco', name: 'Pix Banco Demo', account: { id: 'banco', homeSpaceId: space, name: 'Banco Demo' } }],
+    }), revision: 3 };
+    const caps = { operate: true, viewExpected: true, approve: true, history: true, configure: true, financial: true };
+    const opening = { firstOpening: false, previousLeftCents: R(150), countedCents: R(140), differenceCents: -R(10), status: 'falta', justification: 'R$ 10,00 usados para troco do entregador antes da abertura', review: 'pending' };
+    const session = { id: 'cs_demo_hoje', businessId: bid, spaceId: space, spaceName: 'Loja Centro', registerId: 'caixa-1', registerName: 'Caixa 1', status: 'open', version: 6, openedAt: iso(8, 2), openedByUid: uid, openedByName: 'Ana Operadora', opening, reviewStatus: 'pending', reviews: [], corrections: [], cashAccount: { id: 'gaveta', homeSpaceId: space, name: 'Gaveta' } };
+    const ctx = extra => ({ version: 1, sessionId: session.id, registerId: 'caixa-1', ...extra });
+    const sale = (id, valorFinal, formaPagamento, extra = {}) => ({ id, spaceId: space, status: formaPagamento === 'fiado' ? 'fiado' : 'pago', valorFinal, formaPagamento, data: iso(9), ...extra, cashRegister: ctx(extra.cashRegister) });
+    const sales = [
+      sale('v1', 37.5, 'dinheiro', { cashRegister: { receivedCents: R(50), changeCents: R(12.5), cashPortionCents: R(37.5) } }),
+      sale('v2', 80, 'pix', { cashRegister: { pixDestinationId: 'pix-banco' } }),
+      sale('v3', 120, 'cartao', { cashRegister: { terminalId: 'maq-azul', cardKind: 'credit' } }),
+      sale('v4', 45, 'cartao', { cashRegister: { terminalId: 'maq-azul', cardKind: 'debit' } }),
+      sale('v5', 60, 'cartao', { cashRegister: { terminalId: 'maq-verde', cardKind: 'credit' } }),
+      { ...sale('v6', 50, 'dinheiro'), source: 'exchange_credit_checkout', cashReceivedCents: R(20) },
+      sale('v7', 90, 'fiado'),
+      { ...sale('v8', 25, 'dinheiro'), status: 'cancelado', cancelledAt: iso(14) },
+      sale('v9', 30, 'pix', { cashRegister: { pixDestinationId: 'pix-banco' } }),
+    ];
+    const payments = [{ id: 'r1', spaceId: space, paymentMethod: 'cash', valor: 40, effectiveAmount: 40, status: 'applied', applicationStatus: 'applied', cashRegister: ctx() }];
+    const mv = (id, movementType, reais, reason, h, posting = { status: 'not_applicable' }) => ({ id, type: 'movement', movementType, amountCents: R(reais), reason, actorName: 'Ana Operadora', createdAt: iso(h), financialPosting: posting, spaceId: space });
+    const movements = [
+      mv('mv-sangria', 'sangria', 100, 'Excesso de dinheiro na gaveta', 12, { status: 'posted', kind: 'transfer' }),
+      mv('mv-suprimento', 'suprimento', 50, 'Troco vindo do cofre', 13),
+      mv('mv-despesa', 'despesa', 12, 'Entregador', 15, { status: 'pending', kind: 'expense', financialId: 'cashmv_demo', cashAccount: { id: 'gaveta', homeSpaceId: space, name: 'Gaveta' } }),
+      mv('mv-devolucao', 'devolucao', 5, 'Diferença devolvida ao cliente', 16),
+    ];
+    const summary = Model.summarize({ session, sales, payments, movements, config });
+    const declared = { lines: { cash: { declaredCents: R(165.5), note: 'Contagem do turno' }, 'pix:pix-banco': { declaredCents: R(110) }, 'card:maq-azul:credit': { declaredCents: R(120), note: 'Conferido no relatório da maquininha' }, 'card:maq-azul:debit': { declaredCents: R(45) }, 'card:maq-verde:credit': { declaredCents: R(60) } } };
+    const conference = Model.conference(summary, declared, config);
+    const closed = { ...session, status: 'closed', closedAt: iso(18, 10), closedByUid: uid, closedByName: 'Ana Operadora', reviewStatus: 'pending', corrections: [{ decision: 'note', note: 'Conferi novamente: falta confirmada', byName: 'Ana Operadora', at: iso(18, 20) }],
+      closure: { summary, conference, cashCountedCents: R(165.5), leaveCents: R(150), withdrawCents: R(15.5), justification: 'Faltaram R$ 5,00: troco entregue errado', provisional: false } };
+    const registers = () => config.registers.map(r => ({ ...r, openSessionId: qaState === 'opening' || r.id !== 'caixa-1' ? null : session.id, lastClosedSessionId: 'cs_demo_ontem', lastLeftCents: R(150), lastClosedAt: iso(18, 5, 14), lastClosedByName: 'Bruno Operador' }));
+    const historyRows = [
+      { id: 'cs_demo_hoje', spaceId: space, spaceName: 'Loja Centro', registerName: 'Caixa 1', status: 'closed', reviewStatus: 'pending', openedAt: iso(8, 2), closedAt: iso(18, 10), openedByName: 'Ana Operadora', revenueCents: summary.revenueCents, netDivergenceCents: -R(5), divergenceCount: 1, openingDifferenceCents: -R(10) },
+      { id: 'cs_demo_ontem', spaceId: space, spaceName: 'Loja Centro', registerName: 'Caixa 1', status: 'closed', reviewStatus: 'not_required', openedAt: iso(8, 0, 14), closedAt: iso(18, 5, 14), openedByName: 'Bruno Operador', revenueCents: R(842.9), netDivergenceCents: 0, divergenceCount: 0 },
+      { id: 'cs_demo_quiosque', spaceId: 'espaco-quiosque', spaceName: 'Quiosque', registerName: 'Quiosque', status: 'closed', reviewStatus: 'pending', provisional: true, openedAt: iso(9, 30, 14), closedAt: iso(17, 0, 14), openedByName: 'Vera Vendedora', revenueCents: R(215), netDivergenceCents: 0, divergenceCount: 0 },
+    ];
+    const server = {
+      overview: d => ({ businessId: bid, spaceId: d.spaceId, spaceName: d.spaceId === space ? 'Loja Centro' : 'Quiosque', config: d.spaceId === space ? config : { ...config, mode: 'off' }, caps, registers: registers(), openSessions: qaState === 'opening' ? [] : [{ id: session.id, registerId: 'caixa-1', openedAt: session.openedAt, openedByName: session.openedByName, status: 'open' }] }),
+      summary: () => ({ session, summary, movements, attachments: [], config, caps, blind: false }),
+      report: () => ({ session: closed, live: null, businessName: 'Loja Demo', config, caps, blind: false, unattributed: [],
+        late: [{ kind: 'sale', id: 'v10', cents: R(15), label: 'Dinheiro (gaveta)', at: iso(18, 40) }],
+        movements: [...movements, { id: 'wd-demo', type: 'closing_withdrawal', movementType: 'sangria', amountCents: R(15.5), reason: 'Retirada no fechamento', actorName: 'Ana Operadora', createdAt: iso(18, 10), financialPosting: { status: 'pending', kind: 'transfer' } }],
+        attachments: [{ id: 'at-demo', lineKey: 'card:maq-azul:credit', name: 'extrato-maquininha-azul.jpg', actorName: 'Ana Operadora' }] }),
+      history: () => ({ sessions: historyRows, caps }),
+      pending_postings: () => ({ events: [movements[2]] }),
+    };
+    window.FirebaseCallable = async (name, data) => { await new Promise(r => setTimeout(r, 10)); if (!server[data.kind]) throw Object.assign(Error('Indisponível na demonstração.'), { details: { reason: 'qa' } }); return { data: structuredClone(server[data.kind](data)) }; };
+    window.FirebaseSession = { user: { uid }, businessId: bid, business: { name: 'Loja Demo' }, profile: { name: 'Ana Operadora' } };
+    window.DB = { getBusinessId: () => bid, carregar: () => ({ vendas: qaState === 'live' ? [{ ...sale('v-offline', 22, 'pix'), syncState: 'pending' }] : [], pagamentos: [] }) };
+    window.SyncFirebase = { isSalePending: s => s.syncState === 'pending' };
+    window.SpaceContext = { salesId: () => space, list: () => [{ id: space, name: 'Loja Centro', capabilities: { sales: true } }, { id: 'espaco-quiosque', name: 'Quiosque', capabilities: { sales: true } }] };
+    window.Utils = { toast() {} };
+    window.FinancialEngine = { normalizeFinancialAccountType: t => t };
+    window.FinancialSpaceService = { listSpaces: async () => [], listFinancialAccounts: async () => [{ id: 'gaveta', accountHomeSpaceId: space, name: 'Gaveta', type: 'cash_wallet' }, { id: 'banco', accountHomeSpaceId: space, name: 'Banco Demo', type: 'bank_account' }] };
+  </script>
+  <script src="./js/cash-register.js"></script>
+  <script>
+    const set = (selector, value) => { const el = document.querySelector(selector); el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); };
+    async function pdv(method) {
+      await CashRegister.overview(space, { force: true });
+      document.querySelector('#qa-pdv').innerHTML = `<main class="qa-pdv"><div class="pos-head"><h1>Vender</h1>${CashRegister.entryMarkup()}</div>
+        <section class="qa-cart"><div class="row"><span>2 itens · Kit Festa Demo</span><b>R$ 37,50</b></div><div class="row"><span>Total</span><span class="total">R$ 37,50</span></div>
+        <label>Forma de pagamento <select id="sale-payment-method"><option value="dinheiro">Dinheiro</option><option value="pix">Pix</option><option value="cartao">Cartão</option><option value="fiado">Fiado</option></select></label>
+        ${CashRegister.tenderSlot()}<input id="manual-total" type="hidden" value="37.50"><button class="btn btn-primary" type="button">Finalizar venda</button></section></main>`;
+      document.querySelector('#sale-payment-method').value = method;
+      CashRegister.renderTender();
+      if (method === 'dinheiro') {
+        document.querySelector('[data-cash-tender-open]')?.click();
+        document.querySelector('[data-cash-received="5000"]')?.click();
+      }
+      if (method === 'cartao') { document.querySelector('[data-cash-choice="terminalId"][data-value="maq-azul"]')?.click(); document.querySelector('[data-cash-choice="cardKind"][data-value="credit"]')?.click(); }
+      lucide.createIcons();
+    }
+    async function run() {
+      if (qaState.startsWith('pdv')) return pdv(qaState === 'pdv-card' ? 'cartao' : 'dinheiro');
+      const UI = await CashRegister.loadUI();
+      if (qaState === 'report') { await UI.open({ spaceId: space, view: 'history' }); await UI.openReport(session.id); }
+      else await UI.open({ spaceId: space, view: { opening: 'panel', live: 'panel', movement: 'panel', closing: 'closing', history: 'history', finance: 'finance', config: 'config' }[qaState] || 'panel' });
+      await new Promise(r => setTimeout(r, 60));
+      if (qaState === 'opening') set('[name=openTotal]', '140,00');
+      if (qaState === 'movement') { document.querySelector('[data-cash-move="sangria"]').click(); set('[name=amount]', '100,00'); set('[name=reason]', 'Excesso de dinheiro na gaveta'); }
+      if (qaState === 'closing') {
+        set('[name=closeTotal]', '165,50'); set('[name="declared_pix:pix-banco"]', '110,00'); set('[name="declared_card:maq-azul:credit"]', '120,00'); set('[name="declared_card:maq-azul:debit"]', '45,00');
+        set('[name=leave]', '150,00'); set('[name=justification]', 'Faltaram R$ 5,00: troco entregue errado');
+        if (params.get('scroll') === 'end') document.querySelector('.cash-body').scrollTop = 99999;
+      }
+      document.body.dataset.qaReady = '1';
+    }
+    run().then(() => { document.body.dataset.qaReady = '1'; }).catch(error => { document.body.dataset.qaError = error.message; });
+  </script>
+</body>
+</html>

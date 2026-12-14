@@ -1,0 +1,26 @@
+*Fechamento de caixa — Caixa 1*
+Loja Demo · Loja Centro
+Operador: Ana Operadora
+Abertura: 15/12/2026, 07:00:00
+Fechamento: 15/12/2026, 07:13:00
+
+Saldo inicial: R$ 140,00
+Vendas: 8 · Faturamento: R$ 512,50
+Fiado (a receber): R$ 90,00
+Recebimentos de fiado: R$ 40,00
+Suprimentos: R$ 50,00 · Sangrias: R$ 100,00
+Despesas da gaveta: R$ 12,00 · Devoluções: R$ 5,00
+Cancelamentos: 1 (R$ 25,00)
+
+*Conferência*
+• Dinheiro (gaveta): sistema R$ 170,50 · informado R$ 165,50 · diferença -R$ 5,00 (Falta)
+• Pix — Pix Banco Demo: sistema R$ 110,00 · informado R$ 110,00 (Conferido)
+• Crédito — Maquininha Azul: sistema R$ 120,00 · informado R$ 120,00 (Conferido)
+• Débito — Maquininha Azul: sistema R$ 45,00 · informado R$ 45,00 (Conferido)
+• Crédito — Maquininha Verde: sistema R$ 60,00 · informado R$ 60,00 (Conferido)
+
+Dinheiro esperado: R$ 170,50 · Contado: R$ 165,50
+Fica para a próxima abertura: R$ 150,00 · Retirado: R$ 15,50
+Justificativa: Faltaram R$ 5,00: troco entregue errado
+Situação: Aprovado por Gil Gerente
+⚠️ 2 operação(ões) chegaram após o fechamento e estão listadas à parte.

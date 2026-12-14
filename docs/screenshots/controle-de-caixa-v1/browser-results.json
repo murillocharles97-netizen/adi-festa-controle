@@ -1,0 +1,376 @@
+{
+  "cases": 74,
+  "failures": [],
+  "results": [
+    {
+      "file": "360-light-pdv.png",
+      "problems": [],
+      "controls": 9
+    },
+    {
+      "file": "360-light-opening.png",
+      "problems": [],
+      "controls": 9
+    },
+    {
+      "file": "360-light-live.png",
+      "problems": [],
+      "controls": 14
+    },
+    {
+      "file": "360-light-closing.png",
+      "problems": [],
+      "controls": 24
+    },
+    {
+      "file": "360-light-report.png",
+      "problems": [],
+      "controls": 15
+    },
+    {
+      "file": "390-light-pdv.png",
+      "problems": [],
+      "controls": 9
+    },
+    {
+      "file": "390-light-opening.png",
+      "problems": [],
+      "controls": 9
+    },
+    {
+      "file": "390-light-live.png",
+      "problems": [],
+      "controls": 14
+    },
+    {
+      "file": "390-light-closing.png",
+      "problems": [],
+      "controls": 24
+    },
+    {
+      "file": "390-light-report.png",
+      "problems": [],
+      "controls": 15
+    },
+    {
+      "file": "412-light-pdv.png",
+      "problems": [],
+      "controls": 9
+    },
+    {
+      "file": "412-light-opening.png",
+      "problems": [],
+      "controls": 9
+    },
+    {
+      "file": "412-light-live.png",
+      "problems": [],
+      "controls": 14
+    },
+    {
+      "file": "412-light-closing.png",
+      "problems": [],
+      "controls": 24
+    },
+    {
+      "file": "412-light-report.png",
+      "problems": [],
+      "controls": 15
+    },
+    {
+      "file": "tablet-light-pdv.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "tablet-light-opening.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "tablet-light-live.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "tablet-light-closing.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "tablet-light-report.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-light-pdv.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-light-opening.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-light-live.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-light-closing.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-light-report.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "360-dark-pdv.png",
+      "problems": [],
+      "controls": 9
+    },
+    {
+      "file": "360-dark-opening.png",
+      "problems": [],
+      "controls": 9
+    },
+    {
+      "file": "360-dark-live.png",
+      "problems": [],
+      "controls": 14
+    },
+    {
+      "file": "360-dark-closing.png",
+      "problems": [],
+      "controls": 24
+    },
+    {
+      "file": "360-dark-report.png",
+      "problems": [],
+      "controls": 15
+    },
+    {
+      "file": "390-dark-pdv.png",
+      "problems": [],
+      "controls": 9
+    },
+    {
+      "file": "390-dark-opening.png",
+      "problems": [],
+      "controls": 9
+    },
+    {
+      "file": "390-dark-live.png",
+      "problems": [],
+      "controls": 14
+    },
+    {
+      "file": "390-dark-closing.png",
+      "problems": [],
+      "controls": 24
+    },
+    {
+      "file": "390-dark-report.png",
+      "problems": [],
+      "controls": 15
+    },
+    {
+      "file": "412-dark-pdv.png",
+      "problems": [],
+      "controls": 9
+    },
+    {
+      "file": "412-dark-opening.png",
+      "problems": [],
+      "controls": 9
+    },
+    {
+      "file": "412-dark-live.png",
+      "problems": [],
+      "controls": 14
+    },
+    {
+      "file": "412-dark-closing.png",
+      "problems": [],
+      "controls": 24
+    },
+    {
+      "file": "412-dark-report.png",
+      "problems": [],
+      "controls": 15
+    },
+    {
+      "file": "tablet-dark-pdv.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "tablet-dark-opening.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "tablet-dark-live.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "tablet-dark-closing.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "tablet-dark-report.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-pdv.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-opening.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-live.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-closing.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-report.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "390-light-pdv-off.png",
+      "problems": [],
+      "controls": 8
+    },
+    {
+      "file": "390-light-pdv-card.png",
+      "problems": [],
+      "controls": 7
+    },
+    {
+      "file": "390-light-movement.png",
+      "problems": [],
+      "controls": 4
+    },
+    {
+      "file": "390-light-history.png",
+      "problems": [],
+      "controls": 12
+    },
+    {
+      "file": "390-light-finance.png",
+      "problems": [],
+      "controls": 6
+    },
+    {
+      "file": "390-light-config.png",
+      "problems": [],
+      "controls": 21
+    },
+    {
+      "file": "desktop-light-pdv-off.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-light-pdv-card.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-light-movement.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-light-history.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-light-finance.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-light-config.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "390-dark-pdv-off.png",
+      "problems": [],
+      "controls": 8
+    },
+    {
+      "file": "390-dark-pdv-card.png",
+      "problems": [],
+      "controls": 7
+    },
+    {
+      "file": "390-dark-movement.png",
+      "problems": [],
+      "controls": 4
+    },
+    {
+      "file": "390-dark-history.png",
+      "problems": [],
+      "controls": 12
+    },
+    {
+      "file": "390-dark-finance.png",
+      "problems": [],
+      "controls": 6
+    },
+    {
+      "file": "390-dark-config.png",
+      "problems": [],
+      "controls": 21
+    },
+    {
+      "file": "desktop-dark-pdv-off.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-pdv-card.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-movement.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-history.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-finance.png",
+      "problems": [],
+      "controls": 0
+    },
+    {
+      "file": "desktop-dark-config.png",
+      "problems": [],
+      "controls": 0
+    }
+  ]
+}
