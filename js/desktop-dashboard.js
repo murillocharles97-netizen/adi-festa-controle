@@ -112,6 +112,9 @@
               : "Mês atual",
     };
   }
+  function receivableForSpace(spaceId, allSpacesId = window.SpaceContext?.ALL_SPACES || "all_spaces") {
+    return spaceId && spaceId !== allSpacesId ? window.Clientes?.spaceReceivable?.(spaceId) || null : null;
+  }
   function aggregate(sourceDb, period = state.period) {
     if ((window.PerformanceAccess?.restricted() || window.TeamAccess?.requiresDailyDashboard?.())) {
       const value=window.PerformanceAccess?.state?.() || {ready:false};
@@ -185,7 +188,7 @@
       // V240: one space uses the canonical per-space receivable (confirmed
       // regularizations included; future installments kept apart). The
       // Fiado-sales sum remains only as a fallback for profiles without proof.
-      receivable = isAllSpaces ? null : window.Clientes?.spaceReceivable?.(selectionId) || null,
+      receivable = receivableForSpace(selectionId, allSpacesId),
       openBalance = isAllSpaces
         ? clients.reduce(
             (sum, client) =>
@@ -629,8 +632,8 @@
   const hydrated = new Map();
   // Ask the server for the accounts this space cannot prove locally (e.g. a
   // confirmed balance regularization). Throttled; a failure keeps "a conferir".
-  function hydrateReceivable(view) {
-    const ids = view?.receivable?.unknownIds || [];
+  function hydrateReceivable(receivable) {
+    const ids = receivable?.unknownIds || [];
     if (!ids.length || !window.InstallmentCredit?.refresh || navigator.onLine === false) return;
     const now = Date.now();
     for (const id of ids.slice(0, 25)) {
@@ -691,7 +694,7 @@
       );
     window.SpaceContext?.bind?.(root);
     window.VeconiFluxo?.bindChart?.(root);
-    try { hydrateReceivable(aggregate(DB.carregar())); } catch { /* indicador permanece a conferir */ }
+    try { hydrateReceivable(receivableForSpace(window.SpaceContext?.homeId?.())); } catch { /* indicador permanece a conferir */ }
     window.lucide?.createIcons();
   }
   window.addEventListener?.('business-context-changed',()=>{

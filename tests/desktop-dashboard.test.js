@@ -39,3 +39,31 @@ test('dashboard permanece responsivo com historico local grande',()=>{
   assert.match(html,/desktop-dashboard/);
   assert.ok(duration<2000,`dashboard levou ${duration.toFixed(2)}ms`);
 });
+
+test('vincular dashboard consulta somente as contas a conferir do Espaco ativo',async()=>{
+  const select={}, consulted=[], refreshed=[];
+  let spaceId='space-a', restricted=false;
+  const sandbox={
+    DB:{carregar(){throw Error('bind nao precisa agregar a base novamente')}},
+    SpaceContext:{homeId:()=>spaceId,ALL_SPACES:'all_spaces'},
+    Clientes:{spaceReceivable(id){consulted.push(id);return {unknownIds:['client-'+id]}}},
+    InstallmentCredit:{async refresh(id){refreshed.push(id)}},
+    PerformanceAccess:{restricted:()=>restricted},
+    document:{querySelector:selector=>selector==='[data-desktop-dashboard]'?
+      {querySelector:()=>select,querySelectorAll:()=>[]}:null},
+    navigator:{onLine:true}
+  };
+  sandbox.window=sandbox;
+  vm.runInNewContext(source,sandbox);
+  sandbox.DesktopDashboard.bind();
+  sandbox.DesktopDashboard.bind();
+  spaceId='all_spaces';
+  sandbox.DesktopDashboard.bind();
+  spaceId='space-b';
+  restricted=true;
+  sandbox.DesktopDashboard.bind();
+  restricted=false;
+  sandbox.DesktopDashboard.bind();
+  assert.deepEqual(consulted,['space-a','space-a','space-b']);
+  assert.deepEqual(refreshed,['client-space-a','client-space-b']);
+});
