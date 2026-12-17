@@ -2,9 +2,11 @@
 
 const {FieldValue}=require('firebase-admin/firestore');
 const {getPlan}=require('./plan-service');
+const {attemptAccess}=require('./subscription-service');
 const {counterId}=require('./coupon-firestore-service');
-const {readMigration,activateMigration,prepareOwnerReconciliation}=require('./legacy-plan-transition-service');
+const {readMigration,activateMigration,prepareOwnerReconciliation,prepareScheduledReconciliation}=require('./legacy-plan-transition-service');
 
+const ATTEMPT_STATUSES=new Set(['payment_pending','pending']);
 const TERMINAL_STATUSES=new Set(['canceled','cancelled','expired','failed','refunded','charged_back']);
 
 function asNumber(value){const number=Number(value);return Number.isFinite(number)?number:null}
@@ -67,19 +69,21 @@ function addBillingPeriod(start,billingCycle){
   return target.toISOString();
 }
 function pendingManualSubscription(existing={},data={},now=new Date().toISOString()){
-  const activeEnd=new Date(existing.currentPeriodEnd||existing.expiresAt||0),trialEnd=new Date(existing.trialEndsAt||0),active=String(existing.status||'').toLowerCase()==='active'&&activeEnd>new Date(now),trial=['trial','trialing'].includes(String(existing.status||'').toLowerCase())&&trialEnd>new Date(now);
+  const access=attemptAccess(existing,now,'payment_pending'),previous=String(existing.status||'');
   return{
     ...existing,
-    status:active?'active':trial?'trialing':'payment_pending',
-    subscriptionStatus:active?'active':trial?'trialing':'payment_pending',
-    planId:active||trial?(existing.planId||'trial'):(existing.planId||data.planId),
+    status:access.status,
+    subscriptionStatus:access.subscriptionStatus,
+    // Lets a closed attempt give the company back its own status (for example "expired").
+    ...(!access.granted&&previous&&!ATTEMPT_STATUSES.has(previous)?{statusBeforeAttempt:previous}:{}),
+    planId:access.granted?(existing.planId||'trial'):(existing.planId||data.planId),
     pendingPlanId:data.planId,
     pendingBillingCycle:data.billingCycle,
     pendingPaymentMethodType:data.paymentMethodType||'pix_monthly',
     pendingCheckoutAttemptId:data.operationId,
     ...(data.discount?{pendingDiscount:{...data.discount}}:{}),
     provider:'mercado_pago',
-    billingStrategy:active?existing.billingStrategy||null:(data.paymentMethodType==='card_monthly'?'manual_card':'guest_pix_manual'),
+    billingStrategy:access.granted&&!access.trial?existing.billingStrategy||null:(data.paymentMethodType==='card_monthly'?'manual_card':'guest_pix_manual'),
     updatedAt:now,
     mercadoPago:{...(existing.mercadoPago||{}),pendingOrderId:data.providerOrderId,pendingPaymentId:data.providerPaymentId||null,providerStatus:data.providerStatus||'action_required',checkoutCreatedAt:now}
   };
@@ -128,6 +132,7 @@ function pixBillingService(db){
       const retired=closure.data()?.outcome==='provider_closed',alreadyTerminal=Boolean(attempt.reservationGeneration&&attempt.terminalAt);
       if((retired||alreadyTerminal)&&['pending','challenge'].includes(details.status))
         return{businessId:index.businessId,status:attempt.status,subscription:business.subscription||{},attempt:publicAttempt(attempt),idempotent:true};
+      for(const field of ['planId','billingCycle'])if(attempt[field]&&index[field]&&attempt[field]!==index[field])throw Object.assign(Error('Plano da tentativa diverge do índice seguro.'),{code:'billing-attempt-plan-mismatch'});
       const migration=await readMigration(db,transaction,index,business.subscription||{},orderId);
       if(details.status==='approved'&&migration?.blocked){
         const review={status:'payment_review_required',reviewReason:'closed_or_superseded_migration_approved',providerStatus:details.providerStatus,providerPaymentId:details.paymentId,updatedAt:now};
@@ -135,7 +140,8 @@ function pixBillingService(db){
         return{businessId:index.businessId,status:'payment_review_required',subscription:business.subscription||{},attempt:publicAttempt({...attempt,...review}),requiresReview:true};
       }
       const providerApprovedAt=order.last_updated_date||order.date_last_updated||order.created_date||order.date_created;
-      const ownerProof=details.status==='approved'&&migration&&!migration.activated&&source==='owner_reconciliation'?await prepareOwnerReconciliation(db,transaction,{authorization,business,index,orderId,paymentId:details.paymentId,amount:details.amount,approvedAt:providerApprovedAt}):null;
+      const ownerProof=details.status==='approved'&&migration&&!migration.activated&&source==='owner_reconciliation'?await prepareOwnerReconciliation(db,transaction,{authorization,business,index,orderId,paymentId:details.paymentId,amount:details.amount,approvedAt:providerApprovedAt})
+        :details.status==='approved'&&migration&&!migration.activated&&source==='scheduled_reconciliation'?await prepareScheduledReconciliation(db,transaction,{business,index,orderId,paymentId:details.paymentId,amount:details.amount,approvedAt:providerApprovedAt}):null;
       if(details.status==='approved'&&migration&&!migration.activated&&!ownerProof&&(source!=='webhook'||!eventId))return{businessId:index.businessId,status:'payment_pending',subscription:business.subscription||{},attempt:publicAttempt(attempt),awaitingWebhook:true};
       const terminal=!['pending','challenge','approved'].includes(details.status),attemptPatch={providerStatus:details.providerStatus,statusDetail:details.statusDetail,providerPaymentId:details.paymentId||attempt.providerPaymentId||null,challengeUrl:details.challengeUrl||FieldValue.delete(),transactionSecurityStatus:details.transactionSecurityStatus||null,lastProviderSource:source,lastProviderEventId:eventId||null,lastProviderCheckAt:now,updatedAt:FieldValue.serverTimestamp()};
       if(terminal&&attempt.reservationGeneration&&!orderCanClose(order))
@@ -148,7 +154,7 @@ function pixBillingService(db){
         if(migration&&!migration.activated&&!migration.blocked)transaction.update(migration.ref,{status:'attempt_closed',closedAt:now,nextAttemptAt:null});
         attemptPatch.status=details.status;attemptPatch.terminalAt=now;transaction.set(attemptRef,attemptPatch,{merge:true});transaction.set(indexRef,{status:details.status,providerStatus:details.providerStatus,statusDetail:details.statusDetail,updatedAt:now},{merge:true});
         if(redemption&&['reserved','pending_payment'].includes(redemption.status))changeCouponReservation(transaction,redemptionRef,redemption,'release');
-        const subscription=business.subscription||{};if(subscription.pendingCheckoutAttemptId===index.operationId)transaction.update(businessRef,{'subscription.pendingPlanId':FieldValue.delete(),'subscription.pendingBillingCycle':FieldValue.delete(),'subscription.pendingPaymentMethodType':FieldValue.delete(),'subscription.pendingCheckoutAttemptId':FieldValue.delete(),'subscription.pendingDiscount':FieldValue.delete(),'subscription.mercadoPago.pendingOrderId':FieldValue.delete(),'subscription.mercadoPago.pendingPaymentId':FieldValue.delete(),'subscription.mercadoPago.providerStatus':details.providerStatus,'subscription.updatedAt':now,updatedAt:FieldValue.serverTimestamp()});
+        const subscription=business.subscription||{},restored=ATTEMPT_STATUSES.has(String(subscription.status||''))&&subscription.statusBeforeAttempt;if(subscription.pendingCheckoutAttemptId===index.operationId)transaction.update(businessRef,{...(restored?{'subscription.status':restored,'subscription.subscriptionStatus':restored}:{}),'subscription.statusBeforeAttempt':FieldValue.delete(),'subscription.pendingPlanId':FieldValue.delete(),'subscription.pendingBillingCycle':FieldValue.delete(),'subscription.pendingPaymentMethodType':FieldValue.delete(),'subscription.pendingCheckoutAttemptId':FieldValue.delete(),'subscription.pendingDiscount':FieldValue.delete(),'subscription.mercadoPago.pendingOrderId':FieldValue.delete(),'subscription.mercadoPago.pendingPaymentId':FieldValue.delete(),'subscription.mercadoPago.providerStatus':details.providerStatus,'subscription.updatedAt':now,updatedAt:FieldValue.serverTimestamp()});
         return{businessId:index.businessId,status:details.status,subscription,attempt:publicAttempt({...attempt,...attemptPatch})};
       }
       if(markerSnapshot.exists){
@@ -173,14 +179,17 @@ function pixBillingService(db){
       }
       if(migration&&!Number.isFinite(Date.parse(providerApprovedAt||'')))throw Object.assign(Error('A data oficial do pagamento precisa ser confirmada.'),{code:'legacy-payment-proof-required'});
       settle('paid');
-      const existing=business.subscription||{},currentEnd=new Date(existing.currentPeriodEnd||existing.expiresAt||0),paidAt=new Date(providerApprovedAt||now),periodStart=!migration&&currentEnd>paidAt?currentEnd:paidAt,periodStartIso=periodStart.toISOString(),periodEnd=addBillingPeriod(periodStartIso,index.billingCycle),plan=getPlan(index.planId);
-      const subscription={...existing,status:'active',subscriptionStatus:'active',planId:index.planId,billingCycle:index.billingCycle,paymentMethodType,billingStrategy:paymentMethodType==='card_monthly'?'manual_card':'guest_pix_manual',provider:'mercado_pago',pendingPlanId:null,pendingBillingCycle:null,pendingPaymentMethodType:null,pendingCheckoutAttemptId:null,hasPaidSubscription:true,startedAt:existing.startedAt||periodStartIso,currentPeriodStart:periodStartIso,currentPeriodEnd:periodEnd,expiresAt:periodEnd,nextBillingDate:periodEnd,lastPaymentDate:periodStartIso,lastPaymentStatus:'approved',lastPaymentProviderId:details.paymentId,lastPaymentEventId:eventId||`order:${orderId}`,cancelAtPeriodEnd:false,updatedAt:now,mercadoPago:{...(existing.mercadoPago||{}),pendingOrderId:null,pendingPaymentId:null,lastOrderId:orderId,lastPaymentId:details.paymentId,providerStatus:details.providerStatus,lastWebhook:eventId?now:existing.mercadoPago?.lastWebhook||null},latestPayment:{provider:'mercado_pago',paymentMethod:paymentMethodType==='card_monthly'?'card':'pix',orderId,paymentId:details.paymentId,amount:details.amount,currency:'BRL',paidAt:periodStartIso,couponSnapshot:index.discountSnapshot||null}};
+      const existing=business.subscription||{},currentEnd=new Date(existing.currentPeriodEnd||existing.expiresAt||0),paidAt=new Date(providerApprovedAt||now),periodStart=!migration&&currentEnd>paidAt?currentEnd:paidAt,periodStartIso=periodStart.toISOString(),paidAtIso=paidAt.toISOString(),periodEnd=addBillingPeriod(periodStartIso,index.billingCycle),plan=getPlan(index.planId);
+      const subscription={...existing,status:'active',subscriptionStatus:'active',planId:index.planId,billingCycle:index.billingCycle,paymentMethodType,billingStrategy:paymentMethodType==='card_monthly'?'manual_card':'guest_pix_manual',provider:'mercado_pago',pendingPlanId:null,pendingBillingCycle:null,pendingPaymentMethodType:null,pendingCheckoutAttemptId:null,hasPaidSubscription:true,startedAt:existing.startedAt||periodStartIso,currentPeriodStart:periodStartIso,currentPeriodEnd:periodEnd,expiresAt:periodEnd,nextBillingDate:periodEnd,lastPaymentDate:paidAtIso,lastPaymentStatus:'approved',lastPaymentProviderId:details.paymentId,lastPaymentEventId:eventId||`order:${orderId}`,cancelAtPeriodEnd:false,updatedAt:now,mercadoPago:{...(existing.mercadoPago||{}),pendingOrderId:null,pendingPaymentId:null,lastOrderId:orderId,lastPaymentId:details.paymentId,providerStatus:details.providerStatus,lastWebhook:eventId?now:existing.mercadoPago?.lastWebhook||null},latestPayment:{provider:'mercado_pago',paymentMethod:paymentMethodType==='card_monthly'?'card':'pix',orderId,paymentId:details.paymentId,amount:details.amount,currency:'BRL',paidAt:paidAtIso,couponSnapshot:index.discountSnapshot||null}};
+      delete subscription.statusBeforeAttempt;
+      // The payment replaces an administrative tolerance; the grant itself stays recorded.
+      if(!migration&&existing.administrativeAccess?.financialConfirmation===false&&existing.administrativeAccess.status!=='superseded_by_paid_migration')subscription.administrativeAccess={...existing.administrativeAccess,status:'superseded_by_paid_migration',supersededAt:now,paymentId:details.paymentId};
       if(index.catalogVersion===2){subscription.catalogVersion=2;subscription.legacyPlan=false;subscription.legacyTransition=null;}
       if(migration&&!redemption&&!index.discountSnapshot){delete subscription.discount;delete subscription.pendingDiscount;}
       if(redemption&&redemption.status!=='active'){changeCouponReservation(transaction,redemptionRef,redemption,'confirm');subscription.discount={...(redemption.discountSnapshot||index.discountSnapshot||{})};delete subscription.pendingDiscount}else if(index.discountSnapshot){subscription.discount={...index.discountSnapshot};delete subscription.pendingDiscount}
       if(migration){subscription.mercadoPago.subscriptionId=null;subscription.mercadoPago.preapprovalId=null;activateMigration(transaction,migration,subscription,{paymentId:details.paymentId,approvedAt:paidAt.toISOString(),now,source,eventId,ownerProof});}
       transaction.update(businessRef,{subscription,limits:plan?.limits||business.limits||{},updatedAt:FieldValue.serverTimestamp()});
-      attemptPatch.status='payment_approved';attemptPatch.approvedAt=periodStartIso;transaction.set(attemptRef,attemptPatch,{merge:true});transaction.set(indexRef,{status:'payment_approved',providerStatus:details.providerStatus,statusDetail:details.statusDetail,providerPaymentId:details.paymentId,approvedAt:periodStartIso,updatedAt:now},{merge:true});transaction.create(markerRef,{id:markerRef.id,businessId:index.businessId,operationId:index.operationId,providerOrderId:orderId,providerPaymentId:details.paymentId,amount:details.amount,currency:'BRL',status:'approved',source,eventId:eventId||null,approvedAt:periodStartIso,createdAt:FieldValue.serverTimestamp()});
+      attemptPatch.status='payment_approved';attemptPatch.approvedAt=paidAtIso;transaction.set(attemptRef,attemptPatch,{merge:true});transaction.set(indexRef,{status:'payment_approved',providerStatus:details.providerStatus,statusDetail:details.statusDetail,providerPaymentId:details.paymentId,approvedAt:paidAtIso,updatedAt:now},{merge:true});transaction.create(markerRef,{id:markerRef.id,businessId:index.businessId,operationId:index.operationId,providerOrderId:orderId,providerPaymentId:details.paymentId,amount:details.amount,currency:'BRL',status:'approved',source,eventId:eventId||null,approvedAt:paidAtIso,planId:index.planId,billingCycle:index.billingCycle,periodStart:periodStartIso,periodEnd,previousPeriodEnd:existing.currentPeriodEnd||null,createdAt:FieldValue.serverTimestamp()});
       return{businessId:index.businessId,status:'payment_approved',subscription,attempt:publicAttempt({...attempt,...attemptPatch})};
     });
   }

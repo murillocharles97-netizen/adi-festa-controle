@@ -4525,6 +4525,8 @@ async function processSyncQueue(options = {}) {
       changedCollections = new Set();
     for (const queued of [...queue]) {
       assertSession();
+      // Access ended during this pass: keep the rest queued instead of collecting refusals.
+      if (readOnlyMode) break;
       if (renewableExhaustedOperation(queued, {manualRetry})) {
         const live = readQueue(), at = live.findIndex(item => item.queueId === queued.queueId);
         if (at >= 0 && live[at].operationId === queued.operationId && JSON.stringify(live[at].payload) === JSON.stringify(queued.payload)) {
@@ -8136,6 +8138,20 @@ function restartCloudReadsIfScopeChanged() {
       startCloudSubscriptions();
   },0);
 }
+// Billing access can end or return while the app is open. The queue follows it
+// without a new session: it waits while read-only and resumes, with the same
+// operation IDs, once the company document confirms the access. Operations held
+// for review stay held.
+function followBillingAccess(context) {
+  if (!currentUser || !context?.access || context.loading || context.error ||
+    context.businessId !== activeBusinessId() || context.userProfile?.uid !== currentUser.uid) return;
+  const next = Boolean(context.access.readOnly);
+  if (next === readOnlyMode) return;
+  readOnlyMode = next;
+  updateQueueState();
+  if (!next) scheduleImmediate();
+}
+addEventListener('business-context-changed',event=>followBillingAccess(event.detail));
 addEventListener('business-context-changed',restartCloudReadsIfScopeChanged);
 addEventListener('veconi-space-context-changed',restartCloudReadsIfScopeChanged);
 addEventListener('veconi-spaces-ready',()=>{

@@ -37,6 +37,7 @@
     "test:business-cache": "node scripts/audit-business-cache-v156.cjs",
     "test:v156-integrated": "firebase emulators:exec --only firestore,auth,functions --project adi-festa-variations-test \"node scripts/audit-v156-integrated.cjs\"",
     "test:emulator": "firebase emulators:exec --only firestore,auth,storage --project adi-festa-variations-test \"node --test --test-concurrency=1 tests/emulator/*.rules.test.js\"",
+    "test:billing-emulator": "firebase emulators:exec --config firebase.billing-qa.json --only firestore,auth --project demo-v224-blockers \"node --test --test-concurrency=1 tests/emulator/billing-renewal-phase1.integration.cjs tests/emulator/billing-migration-hotfix.integration.cjs\"",
     "test:functions-emulator": "firebase emulators:exec --only firestore,auth,functions --project adi-festa-variations-test \"node tests/emulator/onboarding-functions-smoke.js && node tests/emulator/team-access-functions-smoke.js && node tests/emulator/functions-smoke.js && node tests/emulator/activity-events-functions-smoke.js && node tests/emulator/terminal-payment-functions-smoke.js && node functions/test/pix-billing-emulator.js && node functions/test/card-monthly-emulator.js && node functions/test/billing-state-machine-emulator.js && node functions/test/financial-income-emulator.js && node functions/test/financial-account-delete-emulator.js && node functions/test/financial-credit-card-delete-emulator.js\"",
     "build": "node scripts/check-project.js --build",
     "test:v240": "node --test tests/v240-*.test.cjs",

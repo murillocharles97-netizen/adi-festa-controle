@@ -1,10 +1,13 @@
 "use strict";
 
 const { FieldValue } = require("firebase-admin/firestore");
-const { providerPatch } = require("./subscription-service");
+const { providerPatch, attemptAccess } = require("./subscription-service");
 const { getPlan } = require("./plan-service");
 const { counterId } = require("./coupon-firestore-service");
 const {readMigration,activateMigration}=require('./legacy-plan-transition-service');
+
+const ACCESS_FIELDS=['planId','billingCycle','paymentMethodType','startedAt','expiresAt','nextBillingDate','lastPaymentDate','currentPeriodStart','currentPeriodEnd'];
+const PENDING_FIELDS=['pendingPlanId','pendingBillingCycle','pendingPaymentMethodType','pendingBillingPayerEmail'];
 
 function validateProviderSubscription(provider, index, business = {}) {
   const active = String(provider?.status || "").toLowerCase() === "authorized";
@@ -165,7 +168,11 @@ function firestoreSubscriptionService(db) {
           String(provider.status || "").toLowerCase(),
         ),
         existingSubscription=business.subscription||{},
-        paidThrough=Date.parse(existingSubscription.currentPeriodEnd||existingSubscription.expiresAt||''),
+        // expiresAt may be later than currentPeriodEnd during an administrative tolerance.
+        paidThrough=Math.max(...[existingSubscription.currentPeriodEnd,existingSubscription.expiresAt].map(value=>Date.parse(value||'')||0)),
+        // This contract never had an approved payment: it is still only an attempt.
+        attemptOnly=index.closedWithoutPayment===true||(index.status!=='approved'&&existingSubscription.pendingPaymentMethodType==='card'&&currentProviderId===subscriptionId),
+        preserveAttempt=active===false&&attemptOnly&&attemptAccess(existingSubscription,now).granted,
         preservePaidPeriod=active===false&&existingSubscription.hasPaidSubscription===true&&['active','grace_period'].includes(String(existingSubscription.status||''))&&Number.isFinite(paidThrough)&&paidThrough>Date.parse(now),
         preserveTrial=active===false&&['trial','trialing'].includes(String(existingSubscription.status||''))&&Date.parse(existingSubscription.trialEndsAt||'')>Date.parse(now);
       const migration=await readMigration(db,transaction,index,existingSubscription,subscriptionId);
@@ -186,13 +193,18 @@ function firestoreSubscriptionService(db) {
           discount: active ? discount : null,
           paymentMethodType:index.paymentMethodType,
           providerPlanId:index.providerPlanId,
-          localStatus:active?'active':preservePaidPeriod?existingSubscription.status:preserveTrial?'trialing':terminal?undefined:'pending',
+          localStatus:active?'active':preservePaidPeriod?existingSubscription.status:preserveTrial?'trialing':preserveAttempt?existingSubscription.status:terminal?undefined:'pending',
           currentPeriodStart:activation?.currentPeriodStart||null,
           now,
           existing: business.subscription || {},
         }),
-        plan = getPlan(subscription.planId);
-      if(terminal&&preservePaidPeriod){subscription.cancelAtPeriodEnd=true;subscription.nextBillingDate=null;subscription.currentPeriodEnd=existingSubscription.currentPeriodEnd||existingSubscription.expiresAt||subscription.currentPeriodEnd;}
+        preserveAccess=!active&&(preservePaidPeriod||preserveTrial||preserveAttempt);
+      // Only an approved payment may change the plan, the limits or the paid dates.
+      if(preserveAccess)for(const key of [...ACCESS_FIELDS,...(terminal?[]:PENDING_FIELDS)]){
+        if(existingSubscription[key]===undefined)delete subscription[key];else subscription[key]=existingSubscription[key];
+      }
+      const plan = getPlan(subscription.planId);
+      if(terminal&&preservePaidPeriod&&!attemptOnly){subscription.cancelAtPeriodEnd=true;subscription.nextBillingDate=null;subscription.currentPeriodEnd=existingSubscription.currentPeriodEnd||existingSubscription.expiresAt||subscription.currentPeriodEnd;}
       if(terminal){delete subscription.pendingDiscount;if(business.subscription?.hasPaidSubscription!==true){subscription.mercadoPago.subscriptionId=null;subscription.mercadoPago.preapprovalId=null;subscription.mercadoPago.lastClosedSubscriptionId=subscriptionId}}
       if (eventId) subscription.mercadoPago.lastWebhookEventId = eventId;
       if (active) {
@@ -308,7 +320,7 @@ function firestoreSubscriptionService(db) {
       }
       const businessPatch = {
         subscription,
-        limits: plan?.limits || business.limits || {},
+        limits: (preserveAccess&&business.limits) || plan?.limits || business.limits || {},
         updatedAt: FieldValue.serverTimestamp(),
       };
       if (active && index.billingPayerEmail)
@@ -336,6 +348,7 @@ function firestoreSubscriptionService(db) {
           ...index,
           status: attemptStatus,
           providerStatus: String(provider.status || ""),
+          ...(terminal&&attemptOnly?{closedWithoutPayment:true}:{}),
           updatedAt: now,
         },
         { merge: true },

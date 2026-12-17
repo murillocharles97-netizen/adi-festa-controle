@@ -50,13 +50,22 @@ function providerPatch(provider,{planId,now,existing={},billingCycle,discount,pa
     }
   };
 }
+// A payment attempt is not an access decision. Whoever has access keeps exactly
+// the status that grants it; whoever has none gains nothing by starting one.
+// Expiry stays with the trial/grace dates and expireSubscriptionsDaily.
+function attemptAccess(existing={},now=new Date(),withoutAccess='payment_pending'){
+  const access=computeAccess(existing,new Date(now));
+  if(!access.active)return{granted:false,trial:false,status:withoutAccess,subscriptionStatus:withoutAccess};
+  const status=access.trial?'trialing':existing.status||existing.subscriptionStatus;
+  return{granted:true,trial:access.trial,status,subscriptionStatus:access.trial?status:existing.subscriptionStatus||status};
+}
 function pendingSubscription({existing={},plan,provider,now,billingCycle='monthly',discount=null,paymentMethodType='card',providerPlanId=null,billingPayerEmail=null}){
-  const preserveTrial=isTrialActive(existing,new Date(now));
+  const access=attemptAccess(existing,now,'pending');
   return{
     ...existing,
-    status:preserveTrial?'trialing':'pending',
-    subscriptionStatus:preserveTrial?'trialing':'pending',
-    planId:preserveTrial?(existing.planId||'trial'):plan.id,
+    status:access.status,
+    subscriptionStatus:access.subscriptionStatus,
+    planId:access.granted?(existing.planId||'trial'):plan.id,
     pendingPlanId:plan.id,
     pendingBillingCycle:billingCycle,
     pendingPaymentMethodType:paymentMethodType,
@@ -73,4 +82,4 @@ function sanitize(subscription={}){
   return copy;
 }
 
-module.exports={ACTIVE_STATUSES,mapProviderStatus,isTrialActive,computeAccess,providerPatch,pendingSubscription,sanitize,parseDate,normalizedStatus};
+module.exports={ACTIVE_STATUSES,mapProviderStatus,isTrialActive,computeAccess,attemptAccess,providerPatch,pendingSubscription,sanitize,parseDate,normalizedStatus};

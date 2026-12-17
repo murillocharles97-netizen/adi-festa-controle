@@ -10,6 +10,7 @@ messages['legacy-source-billing-unverified']='Não foi possível confirmar a cob
 messages['legacy-source-billing-pending']='Existe um pagamento do contrato antigo em processamento. Aguarde a conferência antes de contratar novamente.';
 messages['legacy-source-late-payment-review']='Foi identificada uma aprovação recente do contrato antigo. Ela não quita o plano novo; o suporte deve conferir a cobrança antes de uma nova contratação.';
 const fail=code=>Object.assign(new Error(messages[code]||code),{code});
+const PROOF_TYPES={owner_reconciliation:'official_owner_reconciliation',scheduled_reconciliation:'official_scheduled_reconciliation'};
 const recurring=s=>s.paymentMethodType==='card'||(!['pix_monthly','card_monthly'].includes(s.paymentMethodType)&&Boolean(s.mercadoPago?.subscriptionId));
 const sourceId=s=>String(s.mercadoPago?.subscriptionId||s.mercadoPago?.preapprovalId||'');
 function assertLegacyCheckoutReady(subscription,now=new Date(),{explicitMigration=false}={}){
@@ -44,11 +45,21 @@ async function prepareOwnerReconciliation(db,tx,{authorization,business,index,or
   if(prior.exists&&prior.data()?.status!=='accepted')throw fail('legacy-payment-proof-required');
   return{id,ref,exists:prior.exists,data};
 }
+// The scheduler read the order from Mercado Pago with VECONI's own credentials,
+// the same official lookup a webhook performs. The order must still belong to
+// the owner who started the migration of this active company.
+async function prepareScheduledReconciliation(db,tx,{business,index,orderId,paymentId,amount,approvedAt}){
+  if(business.active!==true||!index.ownerId||business.ownerId!==index.ownerId)throw fail('legacy-migration-owner-required');
+  const data={type:'official_scheduled_reconciliation',status:'accepted',businessId:index.businessId,ownerUid:index.ownerId,operationId:index.operationId,orderId,paymentId,amount,approvedAt,externalReference:index.expectedExternalReference};
+  const id=crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex'),ref=db.doc('billingReconciliationProofs/'+id),prior=await tx.get(ref);
+  if(prior.exists&&prior.data()?.status!=='accepted')throw fail('legacy-payment-proof-required');
+  return{id,ref,exists:prior.exists,data};
+}
 function activateMigration(tx,migration,subscription,{paymentId,approvedAt,now,source,eventId,ownerProof}){
   if(!migration)return;
   if(migration.job.status==='attempt_closed')throw fail('legacy-closed-attempt-review-required');
   if(!paymentId||!Number.isFinite(Date.parse(approvedAt||'')))throw fail('legacy-payment-proof-required');
-  if(!migration.activated&&(source!=='webhook'||!eventId)&&!(source==='owner_reconciliation'&&ownerProof?.data.ownerUid===migration.job.actorUid))throw fail('legacy-webhook-proof-required');
+  if(!migration.activated&&(source!=='webhook'||!eventId)&&!(PROOF_TYPES[source]&&ownerProof?.data.type===PROOF_TYPES[source]&&ownerProof.data.ownerUid===migration.job.actorUid))throw fail('legacy-webhook-proof-required');
   const {job,ref}=migration;
   subscription.catalogVersion=2;
   subscription.legacyPlan=job.status!=='completed';
@@ -112,7 +123,7 @@ function legacyPlanTransitionService(db,provider,{now=()=>new Date()}={}){
       const webhook=j.confirmedWebhookEventId?(await tx.get(db.doc('webhookEvents/'+j.confirmedWebhookEventId))).data():null;
       const proof=j.confirmedReconciliationProofId?(await tx.get(db.doc('billingReconciliationProofs/'+j.confirmedReconciliationProofId))).data():null;
       const webhookReady=webhook?.status==='processed'&&webhook.businessId===businessId;
-      const reconciliationReady=proof?.type==='official_owner_reconciliation'&&proof.status==='accepted'&&proof.businessId===businessId&&proof.orderId===j.replacementId&&proof.paymentId===j.approvedPaymentId&&proof.ownerUid===j.actorUid;
+      const reconciliationReady=Object.values(PROOF_TYPES).includes(proof?.type)&&proof.status==='accepted'&&proof.businessId===businessId&&proof.orderId===j.replacementId&&proof.paymentId===j.approvedPaymentId&&proof.ownerUid===j.actorUid;
       if(!webhookReady&&!reconciliationReady)throw fail('legacy-webhook-not-completed');
       tx.update(jobRef,{status:'processing',leaseToken:token,leaseUntil:Timestamp.fromMillis(now().getTime()+120000),attempts:FieldValue.increment(1)});return j;
     });
@@ -155,4 +166,4 @@ function legacyPlanTransitionService(db,provider,{now=()=>new Date()}={}){
   }
   return{enroll,reserve,bind,process,run,verifySourceForCheckout};
 }
-module.exports={legacyPlanTransitionService,assertLegacyCheckoutReady,recurring,readMigration,activateMigration,prepareOwnerReconciliation};
+module.exports={legacyPlanTransitionService,assertLegacyCheckoutReady,recurring,readMigration,activateMigration,prepareOwnerReconciliation,prepareScheduledReconciliation};

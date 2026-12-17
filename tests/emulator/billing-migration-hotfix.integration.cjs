@@ -97,7 +97,7 @@ async function create(c,method='pix_monthly'){
 }
 async function approved(orderId){const o=orders.get(orderId);o.status='processed';o.status_detail='accredited';o.transactions.payments[0].status='processed';o.last_updated_date=new Date().toISOString();return o;}
 async function webhook(orderId,requestId='qa-request-'+crypto.randomUUID(),{timestamp=String(Math.floor(Date.now()/1000)),expectedStatus=200,signatureOverride=null,bodyDataId=orderId,action='order.updated',type='order'}={}){
- const ts=timestamp,signature=crypto.createHmac('sha256','qa-hmac-only').update(`id:${orderId};request-id:${requestId};ts:${ts};`).digest('hex'),headers={'x-request-id':requestId,'x-signature':signatureOverride||`ts=${ts},v1=${signature}`},request={method:'POST',query:{type,'data.id':orderId},body:{type,action,data:{id:bodyDataId}},headers,get:k=>headers[k]};let status,body;const response={status:n=>{status=n;return response},send:v=>{body=v;return response}};await functions.receiveWebhook(request,response);assert.equal(status,expectedStatus,String(body));return body;
+ const ts=timestamp,signature=crypto.createHmac('sha256','qa-hmac-only').update(`id:${orderId.toLowerCase()};request-id:${requestId};ts:${ts};`).digest('hex'),headers={'x-request-id':requestId,'x-signature':signatureOverride||`ts=${ts},v1=${signature}`},request={method:'POST',query:{type,'data.id':orderId},body:{type,action,data:{id:bodyDataId}},headers,get:k=>headers[k]};let status,body;const response={status:n=>{status=n;return response},send:v=>{body=v;return response}};await functions.receiveWebhook(request,response);assert.equal(status,expectedStatus,String(body));return body;
 }
 test('authenticated owner cannot repair a legacy failure without trusted rejection proof',async()=>{const c=await seed({stuck:true});await assert.rejects(recover(c));assert.equal((await db.doc('legacyPlanTransitions/'+c.bid).get()).data().status,'creating');assert.equal(computeAccess((await c.root.get()).data().subscription).canMutate,true);});
 test('seller and client-written repair proof cannot elevate to subscription owner',async()=>{const c=await seed({stuck:true,proof:true});await assert.rejects(invoke('createSubscription',c,{action:'recover_failed_migration',operationId:c.op,confirmed:true},c.seller));await assertFails(sdk.setDoc(sdk.doc(env.authenticatedContext(c.owner.uid).firestore(),'billingMigrationRepairAuthorizations',idFor(c.bid,c.op)),{authority:'platform_admin'}));});
@@ -412,7 +412,8 @@ test('recontracting by Pix closes 3 Lindas-like history and concurrent clicks pr
   assert.equal((await db.doc('subscriptionPaymentEvents/review_'+late.payment.id).get()).data().reviewRequired,true);
   assert.equal((await db.doc('subscriptionIndex/'+late.id).get()).data().status,'payment_review_required');
   assert.deepEqual((await c.root.get()).data().subscription,paid);
-  assert.equal((await db.collection('billingPaymentEvents').where('operationId','==',valid.operationId).get()).size,1);
+  // Either click may own the order, so count the payments of the company.
+  assert.equal((await db.collection('billingPaymentEvents').where('businessId','==',c.bid).get()).size,1);
 });
 
 test('recontracting refuses recent retries, charges in process, unlinked payments and active contracts',async()=>{
@@ -501,4 +502,13 @@ test('partial release blocks old PWA automatic intake and preserves an existing 
     assert.ok((await checkout(await trialCompany(),'card_monthly')).card.orderId);
     assert.equal(writes(),n+2);
   } finally {process.env.BILLING_NEW_AUTOMATIC_CHECKOUTS_ENABLED='true';}
+});
+test('lost webhook of an approved legacy migration is recovered once by the scheduler, with the same owner checks',async()=>{
+ const c=await seed(),x=await create(c),index=db.doc('billingOrderIndex/'+x.orderId),old=new Date(Date.now()-600000).toISOString();
+ await approved(x.orderId);await index.update({createdAt:old});await functions.reconcilePendingPayments.run({});
+ const paid=(await c.root.get()).data().subscription;assert.equal(paid.catalogVersion,2);assert.equal(paid.planId,'premium');assert.equal(computeAccess(paid).canMutate,true);assert.equal((await db.doc('legacyPlanTransitions/'+c.bid).get()).data().status,'completed');
+ await functions.reconcilePendingPayments.run({});await webhook(x.orderId);
+ assert.equal((await c.root.get()).data().subscription.currentPeriodEnd,paid.currentPeriodEnd);assert.equal((await db.collection('billingPaymentEvents').where('businessId','==',c.bid).get()).size,1);
+ const other=await seed(),y=await create(other),before=(await other.root.get()).data().subscription;await approved(y.orderId);await db.doc('billingOrderIndex/'+y.orderId).update({createdAt:old});await other.root.update({ownerId:'qa-someone-else'});
+ await functions.reconcilePendingPayments.run({});assert.deepEqual((await other.root.get()).data().subscription,before);assert.equal(contracts.get(other.oldId).cancels,0);assert.equal((await db.doc('billingOrderIndex/'+y.orderId).get()).data().lastReconciliationError,'legacy-migration-owner-required');
 });

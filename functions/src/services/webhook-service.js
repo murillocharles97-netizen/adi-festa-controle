@@ -18,9 +18,11 @@ function timestampMillis(value){
 }
 function signatureManifest({dataId,requestId,timestamp}){
   let manifest='';
-  // Match the current official SDK: preserve resource/request ID case and the
-  // ORIGINAL timestamp token. Freshness normalization must not affect HMAC.
-  if(dataId)manifest+=`id:${String(dataId)};`;
+  // Mercado Pago signs the LOWERCASE resource ID even though Orders arrive as
+  // "ORD01..." in the URL. Keep this the only accepted form: with the original
+  // case every real Orders notification fails (V225 regression). Request ID and
+  // the ORIGINAL timestamp token stay untouched.
+  if(dataId)manifest+=`id:${String(dataId).toLowerCase()};`;
   if(requestId)manifest+=`request-id:${requestId};`;
   if(timestamp)manifest+=`ts:${timestamp};`;
   return manifest;

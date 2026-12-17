@@ -5,6 +5,12 @@ const { HttpsError } = require('firebase-functions/v2/https');
 const { FieldValue } = require('firebase-admin/firestore');
 
 const PREPARATION_LEASE_MS = 60_000;
+// Same plan and cycle, paid manually: the new period starts when the current one ends.
+const EARLY_RENEWAL_MS = 7 * 24 * 60 * 60_000;
+const MANUAL_METHODS = ['pix_monthly', 'card_monthly'];
+const earlyRenewal = (subscription, terms, periodEnd) => MANUAL_METHODS.includes(terms.paymentMethodType)
+  && MANUAL_METHODS.includes(subscription.paymentMethodType) && terms.planId === subscription.planId
+  && terms.billingCycle === (subscription.billingCycle || 'monthly') && periodEnd - Date.now() <= EARLY_RENEWAL_MS;
 const BLOCKING_ATTEMPTS = [
   'processing', 'pending', 'pending_payment', 'payment_pending', 'payment_challenge',
   'failed', 'payment_review_required', 'provider_not_found', 'payment_rejected', 'rejected',
@@ -87,8 +93,9 @@ function billingCheckoutReservation(db, businessId) {
         throw stopped('Novas contratações com cartão automático estão indisponíveis. Escolha Pix ou cartão mensal.', 'automatic_checkout_unavailable');
       if (scope(subscription) !== scope(context.business.subscription || {})) throw wait();
       const periodEnd = Date.parse(subscription.currentPeriodEnd || subscription.expiresAt || '');
-      if (!migrating && subscription.hasPaidSubscription && (!Number.isFinite(periodEnd) || periodEnd > Date.now()))
-        throw stopped('O período pago ainda está vigente. Consulte a assinatura antes de iniciar outra cobrança.', 'paid_period_active');
+      if (!migrating && subscription.hasPaidSubscription && (!Number.isFinite(periodEnd) || periodEnd > Date.now())
+        && !(Number.isFinite(periodEnd) && earlyRenewal(subscription, terms, periodEnd)))
+        throw stopped('O período pago ainda está vigente. A renovação do mesmo plano abre 7 dias antes do vencimento.', 'paid_period_active');
 
       const [oldAttempts, orders, contracts] = await Promise.all([
         tx.get(attempts.where('status', 'in', BLOCKING_ATTEMPTS).limit(101)),

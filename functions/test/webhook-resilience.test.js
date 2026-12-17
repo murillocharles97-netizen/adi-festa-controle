@@ -7,7 +7,7 @@ const source=fs.readFileSync(path.join(__dirname,'../src/index.js'),'utf8');
 const handlerSource=source.slice(source.indexOf('exports.receiveWebhook='),source.indexOf('exports.retryLegacyPlanMigrations='));
 const secret='unit-test-only-secret';
 function request(type='subscription_preapproval',id='123456',overrides={},timestamp=String(Math.floor(Date.now()/1000))){
-  const ts=timestamp,requestId='test-request',v1=crypto.createHmac('sha256',secret).update(`id:${id};request-id:${requestId};ts:${ts};`).digest('hex');
+  const ts=timestamp,requestId='test-request',v1=crypto.createHmac('sha256',secret).update(`id:${String(id).toLowerCase()};request-id:${requestId};ts:${ts};`).digest('hex');
   return{method:'POST',body:{type,entity:'preapproval',action:'updated',data:{id}},query:{},headers:{'x-request-id':requestId,'x-signature':`ts=${ts},v1=${v1}`},...overrides};
 }
 function harness({error=null,leaseError=false,reconcileError=null,failErrorPersistence=false,initialRecord=null}={}){
@@ -19,6 +19,7 @@ function harness({error=null,leaseError=false,reconcileError=null,failErrorPersi
   vm.runInNewContext(handlerSource,{exports,onRequest:(_,handler)=>handler,REGION:'test',MP_TOKEN:{},MP_TEST_TOKEN:{},MP_WEBHOOK_SECRET:{value:()=>secret},...webhook,db,mp:()=>provider,
     logger:Object.fromEntries(['info','warn','error'].map(level=>[level,(message,data)=>calls.logs.push({level,message,...data})])),
     Timestamp:{fromMillis:ms=>({toMillis:()=>ms})},FieldValue:{serverTimestamp:()=>0,delete:()=>null},providerErrorDiagnostics,
+    providerStore:()=>({reviewClosedContractApproval:async()=>null}),
     finishLegacyMigration:async()=>assert.equal(record.status,'processed'),
     providerPaymentResult:()=>({successful:true}),reconcileCardBillingAttempt:async args=>{calls.reconciliations.push(args);if(reconcileError)throw reconcileError;return{result:{businessId:'test-business',subscription:{status:'active'}}}}
   });

@@ -751,6 +751,11 @@ exports.reconcileStaleBillingAttempts=onSchedule({region:REGION,schedule:'every 
   logger.info('[BILLING_STALE_RECONCILIATION_FINISHED]',{candidates:snapshot.size,checked,closed,failed,reconcileAfterMinutes:30,abandonAfterHours:24});
 });
 
+exports.reconcilePendingPayments=onSchedule({region:REGION,schedule:'every 10 minutes',timeZone:'America/Sao_Paulo',memory:'256MiB',timeoutSeconds:300,maxInstances:1,secrets:[MP_TOKEN,MP_TEST_TOKEN]},async()=>{
+  const result=await require('./services/manual-payment-reconciliation-service').manualPaymentReconciliation(db,{provider:mp(),billing:pixBilling(),finish:finishLegacyMigration,logger}).run();
+  if(result.pending)logger.info('[BILLING_PENDING_RECONCILIATION_FINISHED]',result);
+});
+
 exports.cancelPendingBillingAttempt=onCall(FUNCTION_OPTIONS,async request=>{
   try{const businessId=requestedBusinessId(request),context=await permissions().authenticatedContext(request,businessId,{ownerOnly:true}),subscription=context.business.subscription||{},subscriptionId=String(subscription.legacyMigration?.status==='awaiting_payment'?subscription.legacyMigration.replacementId:subscription.mercadoPago?.subscriptionId||'');if(!subscriptionId||subscription.pendingPaymentMethodType!=='card')throw new HttpsError('failed-precondition','Não há checkout de cartão pendente para cancelar.');const provider=await mp().getSubscription(subscriptionId),status=String(provider?.status||'').toLowerCase();const rejectedReplacement=subscription.legacyMigration?.status==='awaiting_payment'&&subscription.legacyMigration.replacementId===subscriptionId&&status==='authorized'&&(await latestCardPaymentDiagnostic(subscriptionId))?.status==='rejected';if(status==='authorized'&&!rejectedReplacement)throw new HttpsError('failed-precondition','O pagamento já foi autorizado ou está em análise. Atualize o plano antes de tentar novamente.');if(status==='pending'||rejectedReplacement)await mp().cancelSubscription(subscriptionId);const result=await reconcileCardBillingAttempt({subscriptionId,source:'owner_cancel_pending',expectedBusinessId:businessId});return{status:result.attempt.status,subscription:sanitize(result.result?.subscription||subscription)}}catch(error){throw callableError(error)}
 });

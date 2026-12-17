@@ -2,11 +2,14 @@
 const test=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto');
 const {validateWebhookSignature:validate,verifyWebhookSignature:verify,signatureManifest,eventData,webhookReplayReason}=require('../src/services/webhook-service');
 const now=1793712000123,secret='synthetic-canonical-secret-only',requestId='QA-MixedCase-Request';
-const sign=(id,ts,overrides={})=>({secret,dataId:id,xRequestId:requestId,now,xSignature:`ts=${ts},v1=${crypto.createHmac('sha256',secret).update(`id:${id};request-id:${requestId};ts:${ts};`).digest('hex')}`,...overrides});
+const sign=(id,ts,overrides={})=>({secret,dataId:id,xRequestId:requestId,now,xSignature:`ts=${ts},v1=${crypto.createHmac('sha256',secret).update(`id:${id.toLowerCase()};request-id:${requestId};ts:${ts};`).digest('hex')}`,...overrides});
 for(const id of ['ORD01M6G4D8WNBFZV2YZS22GAPZJ9','ord_test_lower','Qa_Order_AbC123','abc123def456','123456','9876543210123'])for(const ts of ['1793712000','1793712000123'])test(`canonical independent HMAC: ${id}, ${ts.length} digits`,()=>{
-  assert.equal(signatureManifest({dataId:id,requestId,timestamp:ts}),`id:${id};request-id:${requestId};ts:${ts};`);
+  assert.equal(signatureManifest({dataId:id,requestId,timestamp:ts}),`id:${id.toLowerCase()};request-id:${requestId};ts:${ts};`);
   const result=validate(sign(id,ts));assert.equal(result.valid,true);assert.equal(result.reason,'authenticated');assert.equal(result.timestampDigits,ts.length);assert.equal(result.timestampState,'within_window');
-  if(id!==id.toLowerCase())assert.equal(validate({...sign(id.toLowerCase(),ts),dataId:id}).reason,'hmac_mismatch','No legacy lowercase-signature fallback');
+  if(id!==id.toLowerCase()){
+    const originalCase=crypto.createHmac('sha256',secret).update(`id:${id};request-id:${requestId};ts:${ts};`).digest('hex');
+    assert.equal(validate({...sign(id,ts),xSignature:`ts=${ts},v1=${originalCase}`}).reason,'hmac_mismatch','Only the lowercase form is accepted; there is no second signature form');
+  }
   assert.equal(validate({...sign(id,ts),xRequestId:requestId.toLowerCase()}).reason,'hmac_mismatch');
 });
 
