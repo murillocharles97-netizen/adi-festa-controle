@@ -6,6 +6,8 @@ function runtime({ref,width=390}={}){
   const dom=new JSDOM('<main id="app"></main><div id="modal"></div>',{url:'http://127.0.0.1/qa',runScripts:'outside-only'}),w=dom.window;
   let closed=false;w.structuredClone=structuredClone;w.matchMedia=q=>({matches:/max-width/.test(q)?width<=767:/min-width/.test(q)?width>=768:false,addEventListener(){}});w.scrollTo=()=>{};w.confirm=()=>true;w.CSS={escape:x=>x};w.queueMicrotask=fn=>queueMicrotask(()=>{if(!closed)fn();});
   w.eval(read('tests/fixtures/v226-ui-regression.js'));
+  // A partir da Fase 1 do Financeiro, o lucro do dia vem do cálculo único; o index.html o carrega antes do app.
+  if(!ref)w.eval(read('js/performance-model.js'));
   for(const file of w.V226UIQA.sourceScripts){if(ref===BASE&&/prior-sale/.test(file))continue;w.eval(read(file,ref));}
   w.SpaceContext.setSpaces(w.V226UIQA.spaces);w.SpaceContext.selectSales('qa-a');
   return{w,q:s=>w.document.querySelector(s),render:r=>w.V226UIQA.render(r),flush:()=>new Promise(setImmediate),close(){closed=true;w.PerformanceAccess?.invalidate();w.close();}};

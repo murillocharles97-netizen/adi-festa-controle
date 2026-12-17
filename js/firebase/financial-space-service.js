@@ -642,11 +642,19 @@ async function listOwnedFinancialAccounts(options = {}) {
   return accounts.filter((account) => includeInactive || account.active !== false).map((account) => structuredClone(account));
 }
 
-async function listFinancialAccounts(spaceId) {
+// Na visão consolidada, vários espaços leem as mesmas contas e faturas. `shared` vale só para
+// uma abertura e reaproveita a leitura em andamento; nada fica guardado para a próxima.
+const sharedRead = (shared, key, load) => {
+  if (!shared) return load();
+  if (!shared.has(key)) shared.set(key, load());
+  return shared.get(key);
+};
+
+async function listFinancialAccounts(spaceId, options = {}) {
   const targetSpace = assertSpace(spaceId), homes = new Map([[targetSpace.id, targetSpace]]);
   for (const space of ownedSpaces()) homes.set(space.id, space);
   const batches = await Promise.all([...homes.keys()].map(async (homeSpaceId) => {
-    try { return await readFinancialAccountsFromHome(homeSpaceId); }
+    try { return await sharedRead(options.shared, `accounts:${homeSpaceId}`, () => readFinancialAccountsFromHome(homeSpaceId)); }
     catch (error) {
       if (homeSpaceId === targetSpace.id) throw error;
       return [];
@@ -1236,7 +1244,7 @@ async function listCreditCardInvoices(spaceId, options = {}) {
   const batches = await Promise.all([...homes].map(async ([homeSpaceId, cardIds]) => ({
     homeSpaceId,
     cardIds,
-    invoices: await listStoredCreditCardInvoices(homeSpaceId, options),
+    invoices: await sharedRead(options.shared, `invoices:${homeSpaceId}`, () => listStoredCreditCardInvoices(homeSpaceId, options)),
   }))), unique = new Map();
   for (const batch of batches) for (const invoice of batch.invoices) {
     if (!batch.cardIds.has(invoice.creditCardId)) continue;
@@ -2603,7 +2611,7 @@ async function monthEntries(spaceId, selectedPeriod) {
     orderBy("sortAt", "desc"),
     limit(MAX_MONTH_ENTRIES),
   ));
-  return snapshot.docs.map(convert).filter((entry) => entry.status !== "cancelled");
+  return Object.assign(snapshot.docs.map(convert).filter((entry) => entry.status !== "cancelled"), { reads: snapshot.size });
 }
 async function dueMonthEntries(spaceId, selectedPeriod) {
   assertSpace(spaceId);
@@ -2614,7 +2622,7 @@ async function dueMonthEntries(spaceId, selectedPeriod) {
     orderBy("dueAt", "asc"),
     limit(MAX_MONTH_ENTRIES),
   ));
-  return snapshot.docs.map(convert).filter((entry) => entry.status !== "cancelled");
+  return Object.assign(snapshot.docs.map(convert).filter((entry) => entry.status !== "cancelled"), { reads: snapshot.size });
 }
 async function migrateLegacyCategories(space, entryLists = []) {
   const byId = new Map();
@@ -2644,7 +2652,7 @@ async function loadCreditOverview(spaceId, selectedPeriod = Engine.periodKey(), 
   const creditCards = await listCreditCards(spaceId);
   trace("FINANCE_CARDS_DONE", { count: creditCards.length });
   trace("FINANCE_INVOICES_START");
-  const invoiceValues = await listCreditCardInvoices(spaceId, { cards: creditCards }), invoices = invoiceValues.map((invoice) => ({
+  const invoiceValues = await listCreditCardInvoices(spaceId, { cards: creditCards, shared: options.shared }), invoices = invoiceValues.map((invoice) => ({
     ...invoice,
     ...Engine.invoiceTotals(invoice),
     status: Engine.deriveCreditCardInvoiceStatus(invoice),
@@ -2716,6 +2724,8 @@ function composeDashboard(space, selectedPeriod, month, accounts, categories, ca
     accounts: allAccounts,
     latest: latest.slice(0, 10),
     payables: payables.slice(0, 20),
+    // Mês no limite da consulta: os totais podem estar incompletos e a tela precisa avisar.
+    truncated: month.reads >= MAX_MONTH_ENTRIES || accounts.reads >= MAX_MONTH_ENTRIES,
     categories,
     summary: {
       ...summary,
@@ -2742,7 +2752,7 @@ async function loadDashboard(spaceId, selectedPeriod = Engine.periodKey(), optio
   trace("FINANCE_ACCOUNTS_START");
   const accountsPromise = Promise.all([
     dueMonthEntries(space.id, selectedPeriod),
-    listFinancialAccounts(space.id),
+    listFinancialAccounts(space.id, { shared: options.shared }),
   ]).then(([items, financialAccounts]) => {
     trace("FINANCE_ACCOUNTS_DONE", { count: items.length, financialAccountCount: financialAccounts.length });
     return { items, financialAccounts };
@@ -2761,7 +2771,7 @@ async function loadDashboard(spaceId, selectedPeriod = Engine.periodKey(), optio
   let credit;
   try {
     credit = await Promise.race([
-      loadCreditOverview(space.id, selectedPeriod, { financialAccounts: accountData.financialAccounts, trace }),
+      loadCreditOverview(space.id, selectedPeriod, { financialAccounts: accountData.financialAccounts, trace, shared: options.shared }),
       new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error("Tempo limite ao carregar cartões."), { code: "deadline-exceeded" })), 12_000)),
     ]);
   } catch (error) {
@@ -2790,11 +2800,8 @@ function setConsolidatedIds(ids = []) {
   localStorage.setItem(consolidatedKey(), JSON.stringify(unique));
   return unique;
 }
-async function loadConsolidated(ids = selectedConsolidatedIds(), selectedPeriod = Engine.periodKey()) {
-  const selected = setConsolidatedIds(ids);
-  if (!selected.length) return { consolidated: true, selectedIds: [], ...Engine.consolidate([]), spaces: [] };
-  const dashboards = await Promise.all(selected.map((id) => loadDashboard(id, selectedPeriod))),
-    withSpace = (items, dashboard) => (items || []).map((item) => ({ ...item, financialSpaceId: item.financialSpaceId || dashboard.space.id, financialSpaceName: dashboard.space.name })),
+function composeConsolidated(selected, dashboards) {
+  const withSpace = (items, dashboard) => (items || []).map((item) => ({ ...item, financialSpaceId: item.financialSpaceId || dashboard.space.id, financialSpaceName: dashboard.space.name })),
     uniqueBy = (items, keyOf) => [...new Map(items.map((item) => [keyOf(item), item])).values()],
     creditCards = uniqueBy(dashboards.flatMap((dashboard) => withSpace(dashboard.creditCards, dashboard)), (card) => card.id)
       .map((card) => ({ ...card, spaceCommittedCents: card.committedCents })),
@@ -2806,12 +2813,15 @@ async function loadConsolidated(ids = selectedConsolidatedIds(), selectedPeriod 
       dashboards.flatMap((dashboard) => withSpace(dashboard.financialAccounts, dashboard)),
       (account) => Engine.financialAccountKey(account),
     );
-  const consolidated = Engine.consolidate(dashboards), pendingAccounts = (consolidated.payables || []).filter((entry) => entry.entityType !== "credit_card_invoice"),
-    result = {
+  // `payables` é a lista curta da tela (20 itens). Os totais usam todas as contas do mês.
+  const consolidated = Engine.consolidate(dashboards), pending = Engine.sortPayables(consolidated.accounts), pendingAccounts = pending.filter((entry) => entry.entityType !== "credit_card_invoice");
+  return {
     consolidated: true,
     selectedIds: selected,
     spaces: dashboards.map((item) => item.space),
     ...consolidated,
+    truncated: dashboards.some((dashboard) => dashboard.truncated),
+    creditLoadError: dashboards.find((dashboard) => dashboard.creditLoadError)?.creditLoadError || "",
     financialAccounts,
     creditCards,
     creditCardInvoices,
@@ -2824,13 +2834,22 @@ async function loadConsolidated(ids = selectedConsolidatedIds(), selectedPeriod 
       availableBalanceCents: Engine.availableBalance(financialAccounts),
       invoiceTotalCents: selectedCreditCardInvoices.reduce((sum, invoice) => sum + Number(invoice.amountDueCents || 0), 0),
       pendingAccountsCents: pendingAccounts.reduce((sum, entry) => sum + Number(entry.amountCents || 0), 0),
-      pendingPayablesCents: (consolidated.payables || []).reduce((sum, entry) => sum + Number(entry.amountCents || 0), 0),
+      pendingPayablesCents: pending.reduce((sum, entry) => sum + Number(entry.amountCents || 0), 0),
     },
   };
+}
+async function loadConsolidated(ids = selectedConsolidatedIds(), selectedPeriod = Engine.periodKey(), options = {}) {
+  const selected = setConsolidatedIds(ids);
+  if (!selected.length) return { consolidated: true, selectedIds: [], ...Engine.consolidate([]), spaces: [] };
+  // Mostra caixa, contas e saldos assim que todos os espaços responderem; os cartões completam depois.
+  const shared = new Map(), cores = new Map(), onCore = typeof options.onCore === "function"
+    ? (id) => (core) => { cores.set(id, core); if (cores.size === selected.length) options.onCore(composeConsolidated(selected, selected.map((key) => cores.get(key)))); }
+    : () => undefined;
+  const dashboards = await Promise.all(selected.map((id) => loadDashboard(id, selectedPeriod, { shared, onCore: onCore(id) }))), result = composeConsolidated(selected, dashboards);
   state.lastReadStats = {
     operation: "loadConsolidated",
     spaces: selected.length,
-    documents: result.entries.length + result.accounts.length + financialAccounts.length + creditCardInvoices.length + creditCards.length,
+    documents: result.entries.length + result.accounts.length + result.financialAccounts.length + result.creditCardInvoices.length + result.creditCards.length,
     limits: { spaces: selected.length, monthPerSpace: MAX_MONTH_ENTRIES, accountsPerSpace: MAX_MONTH_ENTRIES, financialAccountsPerSpace: MAX_FINANCIAL_ACCOUNTS, cardsPerSpace: MAX_CREDIT_CARDS, invoicesPerSpace: MAX_CREDIT_INVOICES },
     at: now(),
   };

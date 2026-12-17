@@ -58,9 +58,50 @@
     for(const p of rows||[]){if(!validPayment(p)||(p.businessId&&p.businessId!==businessId))continue;count++;const k=day(p.data||p.createdAt,zone);if(k&&(!oldest||k<oldest))oldest=k;}
     return{localCount:count,oldestDay:oldest,complete:false,reason:'local-receipts-coverage-unverified'};
   }
+  const recorded=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));
+  const fuelOf=i=>{const f=i?.serviceFuelEstimate||i?.serviceCostSnapshot?.fuel;return f?.version===1&&recorded(f.litersEstimated)&&Number(f.litersEstimated)>=0&&recorded(f.estimatedCost)&&Number(f.estimatedCost)>=0?f:null;};
+  const itemCost=i=>recorded(i.custoTotal)?cents(i.custoTotal):recorded(i.custoUnitario)?cents(number(i.custoUnitario)*number(i.quantidade??i.quantity)):null;
+  // Single definition of gross profit: sold value minus the cost recorded for the
+  // sale. `cached` marks rows read from the local cache, where storage.js fills an
+  // absent cost with 0 (and the profit with the whole sale). That filler is not a
+  // recorded cost: use the profit recorded with the sale or report it as missing.
+  function saleResult(s,{cached=false}={}){
+    const revenueCents=cents(value(s)),items=s.itens||s.items||[],costs=items.map(itemCost),known=costs.filter(c=>c!==null).length;
+    const filler=cached&&recorded(s.custoTotal)&&Number(s.custoTotal)===0&&known===0;
+    const stored=recorded(s.lucro)&&!(filler&&cents(s.lucro)===revenueCents)?cents(s.lucro):null;
+    let costCents=null,source=null;
+    if(recorded(s.custoTotal)&&!filler){costCents=cents(s.custoTotal);source='sale';}
+    else if(items.length&&known===items.length){costCents=costs.reduce((n,c)=>n+c,0);source='items';}
+    const profitCents=costCents!==null?revenueCents-costCents:stored;
+    if(costCents===null&&filler&&stored!==null){costCents=revenueCents-stored;source='profit';}
+    return{revenueCents,costCents,profitCents,source,partial:s.costResolution==='partial'||known>0&&known<items.length,zeroCost:costCents===0&&revenueCents>0};
+  }
+  // Totals shared by Início, Fechamento, Financeiro and the exports. Sales without
+  // cost stay out of the profit and are counted, never estimated.
+  function commercial(sales=[],options={}){
+    const t={count:0,revenueCents:0,costCents:0,profitCents:0,profitRevenueCents:0,missing:0,partial:0,zeroCost:0,fuelCents:0,services:0,servicesWithFuel:0};
+    for(const s of sales){
+      const r=saleResult(s,options),executions=(s.itens||s.items||[]).filter(i=>i.serviceExecution);
+      t.count++;t.revenueCents+=r.revenueCents;t.partial+=Number(r.partial);t.services+=executions.length;
+      for(const i of executions){const f=fuelOf(i);if(f){t.servicesWithFuel++;t.fuelCents+=cents(f.estimatedCost);}}
+      if(r.profitCents===null){t.missing++;continue;}
+      t.costCents+=r.revenueCents-r.profitCents;t.profitCents+=r.profitCents;t.profitRevenueCents+=r.revenueCents;t.zeroCost+=Number(r.zeroCost);
+    }
+    if(t.count&&t.missing===t.count){t.costCents=null;t.profitCents=null;}
+    t.margin=t.profitCents===null?null:t.profitRevenueCents>0?t.profitCents/t.profitRevenueCents*100:0;
+    return t;
+  }
+  function costNotice(t){
+    const sales=(n,one,many)=>n===1?`1 venda ${one}`:`${n} vendas ${many}`;
+    if(!t?.count)return'';
+    if(t.profitCents===null)return'Vendas sem custo registrado';
+    if(t.missing)return`${sales(t.missing,'sem custo ficou','sem custo ficaram')} fora do lucro`;
+    if(t.partial)return`${sales(t.partial,'tem','têm')} custo incompleto`;
+    return'';
+  }
   const emptyCash=()=>({upfront:0,credit:0,total:0,creditCount:0});
   function compare(current,previous,hasPrevious){return !hasPrevious||previous===0?null:(current-previous)/Math.abs(previous)*100;}
-  function build({sales=[],payments:receipts=null,exchanges=[],exchangeAdjustmentsReady=true,workspaceGeneration,range:r,spaceId='all',allowedSpaceIds=null,businessId,canCost=false,canProfit=false,spaces=[]}){
+  function build({sales=[],payments:receipts=null,exchanges=[],exchangeAdjustmentsReady=true,workspaceGeneration,range:r,spaceId='all',allowedSpaceIds=null,businessId,canCost=false,canProfit=false,spaces=[],cached=false}){
     const current=empty(),previous=empty(),cash={current:emptyCash(),previous:emptyCash()},paid=new Set(),points=new Map(),payments=new Map(),categories=new Map(),products=new Map(),bySpace=new Map(),seen=new Set();
     const names=new Map(spaces.map(s=>[String(s.id),s.name]));
     for(let key=r.start;key<=r.end;key=shift(key,1)){
@@ -73,11 +114,11 @@
       const sid=String(s.spaceId||s.financialSpaceId||''),key=day(s.data||s.createdAt,r.zone);
       if(allowedSpaceIds&&!allowedSpaceIds.includes(sid)||spaceId!=='all'&&sid!==spaceId||!key||key<r.previousStart||key>r.end)continue;
       seen.add(String(s.id));const active=key>=r.start,total=active?current:previous,revenue=cents(value(s));
-      const hasCost=s.custoTotal!==null&&s.custoTotal!==undefined,hasProfit=s.lucro!==null&&s.lucro!==undefined;
-      const cost=hasCost?cents(s.custoTotal):0,profit=hasProfit?cents(s.lucro):hasCost?revenue-cost:0,items=s.itens||s.items||[],quantity=items.reduce((n,i)=>n+number(i.quantidade??i.quantity),0);
+      const base=saleResult(s,{cached}),hasCost=base.costCents!==null,hasProfit=base.profitCents!==null;
+      const cost=base.costCents??0,profit=base.profitCents??0,items=s.itens||s.items||[],quantity=items.reduce((n,i)=>n+number(i.quantidade??i.quantity),0);
       const executions=items.filter(i=>i.serviceExecution),serviceKm=executions.reduce((n,i)=>n+number(i.serviceExecution.km),0),serviceMinutes=executions.reduce((n,i)=>n+number(i.serviceExecution.minutes),0);
-      const fuels=canCost?executions.map(i=>i.serviceFuelEstimate||i.serviceCostSnapshot?.fuel).filter(f=>f?.version===1&&Number.isFinite(Number(f.litersEstimated))&&Number(f.litersEstimated)>=0&&Number.isFinite(Number(f.estimatedCost))&&Number(f.estimatedCost)>=0):[];
-      const amounts={revenue,cost,profit,count:1,quantity,services:executions.length,serviceKm,serviceMinutes,fuelExecutions:fuels.length,fuelLiters:fuels.reduce((n,f)=>n+Number(f.litersEstimated),0),fuelCost:fuels.reduce((n,f)=>n+cents(f.estimatedCost),0),missingCost:((canCost&&!hasCost)||(canProfit&&!hasProfit&&!hasCost)||s.costResolution==='partial')?1:0};
+      const fuels=canCost?executions.map(fuelOf).filter(Boolean):[];
+      const amounts={revenue,cost,profit,count:1,quantity,services:executions.length,serviceKm,serviceMinutes,fuelExecutions:fuels.length,fuelLiters:fuels.reduce((n,f)=>n+Number(f.litersEstimated),0),fuelCost:fuels.reduce((n,f)=>n+cents(f.estimatedCost),0),missingCost:((canCost&&!hasCost)||(canProfit&&!hasProfit)||s.costResolution==='partial')?1:0};
       Object.keys(amounts).forEach(k=>total[k]+=amounts[k]);
       const upfront=deferred(s)?0:revenue;cash[active?'current':'previous'].upfront+=upfront;
       if(!active)continue;
@@ -145,5 +186,5 @@
     result.comparison={};for(const key of ['revenue','profit','ticket','count'])if(key in result.current)result.comparison[key]=compare(result.current[key],result.previous[key],result.previous.count>0&&(key!=='profit'||exchangeAdjustmentsReady===true&&!current.missingCost&&!previous.missingCost));
     return result;
   }
-  return{LOCAL_RECEIPT_LIMIT,receiptCoverage,range,build,validSale,validPayment,deferred,value,method,day,midnight,shift,compare};
+  return{LOCAL_RECEIPT_LIMIT,receiptCoverage,range,build,saleResult,commercial,costNotice,validSale,validPayment,deferred,value,method,day,midnight,shift,compare};
 });

@@ -180,7 +180,11 @@
       )+adjustment(selected.previousStart,selected.previousEnd),
       todayRevenue = today.reduce((sum, sale) => sum + saleValue(sale), 0)+exchangesToday.reduce((sum,row)=>sum+row.differenceCents,0)/100,
       exchangeProjectionPending=Boolean(window.ExchangeEconomics)&&window.ExchangeEconomics.state?.().ready!==true,
-      todayProfit = exchangesToday.length||exchangeProjectionPending?null:today.reduce((sum, sale) => sum + number(sale.lucro), 0),
+      // Mesmo cálculo do celular, do Fechamento e do Financeiro (PerformanceModel).
+      todayResult = window.PerformanceModel?.commercial?.(today, { cached: true }),
+      todayProfit = exchangesToday.length||exchangeProjectionPending||!todayResult||todayResult.profitCents===null?null:todayResult.profitCents/100,
+      todayProfitNotice = exchangeProjectionPending ? "Ajustes de troca não confirmados" : exchangesToday.length ? "Custos das trocas em revisão"
+        : window.PerformanceModel?.costNotice?.(todayResult) || (todayProfit === null ? "Custos em revisão" : ""),
       receivedToday = todayPayments.reduce(
         (sum, payment) => sum + number(payment.valor),
         0,
@@ -192,7 +196,7 @@
       openBalance = isAllSpaces
         ? clients.reduce(
             (sum, client) =>
-              sum + Math.abs(Math.min(0, number(client.saldo))),
+              sum + (window.Clientes?.financialStatus?.(client).debt ?? Math.abs(Math.min(0, number(client.saldo)))),
             0,
           )
         : receivable
@@ -352,6 +356,7 @@
       revenueGrowth: percent(revenue, previousRevenue),
       todayRevenue,
       todayProfit,
+      todayProfitNotice,
       exchangeProjectionPending,
       receivedToday,
       openBalance,
@@ -665,7 +670,7 @@
       kpi("Vendas hoje", money(view.todayRevenue), `${view.today.length} venda(s)`, "shopping-cart", null, "default", { primary: true, key: "sales", order: 0 }),
       canViewFinancial ? kpi("Recebido hoje", money(view.receivedToday), "pagamentos recebidos", "circle-dollar-sign", null, "default", { primary: true, key: "received", order: 1 }) : "",
       canViewFinancial ? kpi(receivableTitle, view.creditEnabled && view.receivablePending ? "A conferir" : money(receivableValue), view.creditEnabled ? receivableHint(view) : "histórico da base", view.creditEnabled ? "hand-coins" : "chart-line", null, view.creditEnabled ? "danger" : "default", { primary: true, key: "receivable", order: 2 }) : "",
-      canViewProfit ? kpi("Lucro estimado", view.todayProfit===null?"Em revisão":money(view.todayProfit), view.todayProfit===null?(view.exchangeProjectionPending?"Ajustes de troca não confirmados":"Custos das trocas em revisão"):"hoje", "trending-up", null, "default", { primary: true, key: "profit", order: 3 }) : "",
+      canViewProfit ? kpi("Lucro estimado", view.todayProfit===null?"Em revisão":money(view.todayProfit), view.todayProfitNotice||"hoje", "trending-up", null, "default", { primary: true, key: "profit", order: 3 }) : "",
       kpi("Clientes ativos", view.clients.length, "cadastrados", "users", null, "default", { key: "clients", order: 4 }),
       kpi("Produtos cadastrados", view.products.length, "itens ativos", "package", null, "default", { key: "products", order: 5 }),
     ].join("");

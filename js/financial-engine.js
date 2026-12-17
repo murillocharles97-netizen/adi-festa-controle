@@ -257,8 +257,12 @@ window.FinancialEngine = (() => {
   // `cashFlowEffect` separa competência de caixa. Uma compra no crédito é uma
   // despesa reconhecida hoje, mas só vira saída quando a fatura é paga.
   const isRealized = (entry) => entry?.status === "paid" && entry?.cashFlowEffect !== false && entry?.sourceType !== "transfer";
+  // Estorno de uma entrada devolve dinheiro, mas não é despesa do negócio.
+  const isReversalEntry = (entry) => ["automatic_reversal", "reversal"].includes(entry?.entryType)
+    || Boolean(entry?.reversesEntryId || entry?.reversedEntryId);
   const isExpenseRecognized = (entry) => entry?.direction === "out"
     && entry?.status === "paid"
+    && !isReversalEntry(entry)
     && entry?.expenseRecognized !== false
     && entry?.sourceType !== "transfer"
     && !entry?.reversedByEntryId;
@@ -680,6 +684,160 @@ window.FinancialEngine = (() => {
     return [...unique.values()].reduce((sum, account) => sum + financialAccountBalance(account), 0);
   };
 
+  // ---- Indicadores padronizados: Resumo, Dashboard e Controle de Caixa usam estas regras ----
+  // Grupos só para leitura. Nenhum lançamento é reclassificado nem gravado aqui.
+  const ENTRY_GROUP_LABELS = Object.freeze({
+    revenue: "Receita de vendas", other_income: "Outras entradas", operating: "Despesa operacional", inventory: "Compra de estoque",
+    withdrawal: "Retirada do titular", investment: "Investimento", transfer: "Transferência interna", reconciliation: "Ajuste de saldo",
+    card_settlement: "Pagamento de fatura", reversal: "Estorno", personal: "Gasto pessoal", review: "Categoria a conferir",
+  });
+  const BUSINESS_EXPENSE_GROUPS = {
+    structure: "operating", team: "operating", marketing: "operating", transport: "operating", systems: "operating", taxes: "operating",
+    maintenance: "operating", services: "operating", withdrawals: "withdrawal",
+    // Mercadoria já entra no custo da venda. O que pode ser estoque ou consumo fica em conferência.
+    inventory: { "": "inventory", merchandise: "inventory", replacement: "inventory" },
+    finance: { fees: "operating" },
+  };
+  const categorySlugs = (entry = {}, spaceType = "business") => {
+    const value = { ...entry, ...(legacyCategoryUpgrade(entry, spaceType) || {}) }, categoryId = String(value.categoryId || ""),
+      subcategoryId = String(value.subcategoryId || "");
+    return {
+      category: categoryId.startsWith(`default_${templateType(spaceType)}_`) ? categoryId.replace(/^default_[a-z]+_/, "") : "",
+      subcategory: subcategoryId.startsWith(`${categoryId}_`) ? subcategoryId.slice(categoryId.length + 1) : subcategoryId ? "custom" : "",
+    };
+  };
+  const expenseGroup = (entry = {}, spaceType = "business") => {
+    if (spaceType !== "business") return "personal";
+    const { category, subcategory } = categorySlugs(entry, spaceType), group = BUSINESS_EXPENSE_GROUPS[category];
+    return (typeof group === "string" ? group : group?.[subcategory]) || "review";
+  };
+  const classifyEntry = (entry = {}, spaceType = "business") => {
+    const source = String(entry.sourceType || "");
+    if (source === "transfer" || entry.transferId) return "transfer";
+    if (source === "balance_adjustment") return "reconciliation";
+    if (source === "credit_card_invoice_payment") return "card_settlement";
+    if (isReversalEntry(entry)) return "reversal";
+    if (source === "investment") return "investment";
+    if (entry.direction === "in" && !Number.isInteger(entry.expenseAdjustmentCents)) {
+      const sale = ["sale_receipt", "customer_payment", "exchange_receipt", "online_order", "consignment_receivable"].includes(source)
+        || categorySlugs(entry, spaceType).category === "sales";
+      return spaceType === "business" && sale ? "revenue" : "other_income";
+    }
+    return expenseGroup(entry, spaceType);
+  };
+  const isFuelExpense = (entry = {}, spaceType = "business") => {
+    const { category, subcategory } = categorySlugs(entry, spaceType);
+    return category === "transport" && subcategory === "fuel";
+  };
+  const typeLookup = (spaces) => {
+    if (typeof spaces === "function") return spaces;
+    const types = new Map((spaces || []).map((space) => [String(space.id), space.type]));
+    return (entry) => types.get(String(entry.financialSpaceId || "")) || (types.size === 1 ? [...types.values()][0] : "other");
+  };
+  // Despesas por competência, separadas por grupo. Compra no cartão conta uma vez, na compra;
+  // o pagamento da fatura não entra de novo. Estorno de cartão reduz o grupo da compra.
+  const expenseGroups = (entries = [], spaces = []) => {
+    const typeOf = typeLookup(spaces), totals = {}, fuel = { cents: 0 }, review = { cents: 0, count: 0 };
+    for (const entry of entries) {
+      const adjustment = Number.isInteger(entry?.expenseAdjustmentCents) ? entry.expenseAdjustmentCents : 0,
+        amount = (isExpenseRecognized(entry) ? cents(entry.amountCents) : 0) + adjustment;
+      if (!amount) continue;
+      const spaceType = typeOf(entry), group = classifyEntry(entry, spaceType);
+      if (group === "reversal") continue;
+      totals[group] = (totals[group] || 0) + amount;
+      if (group === "operating" && isFuelExpense(entry, spaceType)) fuel.cents += amount;
+      if (group === "review") { review.cents += amount; review.count++; }
+    }
+    return { totals, operatingCents: Math.max(0, totals.operating || 0), fuelCents: Math.max(0, fuel.cents), reviewCents: Math.max(0, review.cents), reviewCount: review.count };
+  };
+  // Resultado operacional estimado = lucro bruto - despesas operacionais. O combustível que já
+  // está no custo dos serviços vendidos não é descontado de novo: só o excedente vira despesa.
+  const operatingResult = ({ grossProfitCents = null, entries = [], spaces = [], embeddedFuelCents = 0 } = {}) => {
+    const groups = expenseGroups(entries, spaces), overlap = Math.min(groups.fuelCents, Math.max(0, Number(embeddedFuelCents || 0))),
+      expensesCents = groups.operatingCents - overlap;
+    return {
+      ...groups,
+      fuelInServiceCostCents: overlap,
+      expensesCents,
+      resultCents: Number.isInteger(grossProfitCents) ? grossProfitCents - expensesCents : null,
+    };
+  };
+  const nextDay = (key, count = 1) => {
+    const [year, month, day] = key.split("-").map(Number);
+    return localIsoDate(new Date(year, month - 1, day + count));
+  };
+  // Dia em que o dinheiro andou. Fica dentro do mês consultado para o gráfico fechar com o total do mês.
+  const flowDay = (entry = {}, key = periodKey()) => {
+    const day = localIsoDate(entry.occurredAt || entry.paidAt || entry.sortAt || entry.dueAt), { end } = monthRange(key), first = `${key}-01`, last = localIsoDate(end);
+    return day < first ? first : day > last ? last : day;
+  };
+  const dailyFlow = (entries = [], key = periodKey(), options = {}) => {
+    const today = localIsoDate(options.now || new Date()), last = localIsoDate(monthRange(key).end), byDay = new Map();
+    let through = today.slice(0, 7) > key ? last : today.slice(0, 7) === key ? today : "";
+    for (const entry of entries.filter(isRealized)) {
+      const day = flowDay(entry, key), row = byDay.get(day) || { inCents: 0, outCents: 0, count: 0 };
+      row[entry.direction === "in" ? "inCents" : "outCents"] += cents(entry.amountCents);
+      row.count++;
+      byDay.set(day, row);
+      if (day > through) through = day;
+    }
+    const days = [];
+    let accumulatedCents = 0;
+    for (let day = `${key}-01`; through && day <= through; day = nextDay(day)) {
+      const row = byDay.get(day) || { inCents: 0, outCents: 0, count: 0 }, netCents = row.inCents - row.outCents;
+      accumulatedCents += netCents;
+      days.push({ key: day, ...row, netCents, accumulatedCents });
+    }
+    return days;
+  };
+  // Previsão só com o que tem data e valor: contas, faturas e recebimentos lançados no mês atual.
+  // Fiado sem data e recebimento atrasado ficam de fora. Sem base confiável, não há previsão.
+  const projectBalance = ({ accounts = [], financialAccounts = [], key = periodKey(), now = new Date(), incomplete = false } = {}) => {
+    const today = localIsoDate(now), last = localIsoDate(monthRange(key).end), liquid = financialAccounts.filter((account) => account?.active !== false && financialAccountIsLiquid(account));
+    if (incomplete || key !== today.slice(0, 7) || !liquid.length) return null;
+    const first = nextDay(today) > last ? last : nextDay(today), byDay = new Map(), totals = { inCents: 0, outCents: 0, overdueCents: 0, count: 0 };
+    for (const entry of accounts) {
+      const status = effectiveStatus(entry, now), due = entry?.dueAt ? localIsoDate(entry.dueAt) : "";
+      if (!["pending", "overdue"].includes(status) || !due || due > last || (entry.direction === "in" && status === "overdue")) continue;
+      const day = due < first ? first : due, amount = cents(entry.amountCents), row = byDay.get(day) || { inCents: 0, outCents: 0, count: 0 }, side = entry.direction === "in" ? "inCents" : "outCents";
+      row[side] += amount; row.count++; byDay.set(day, row);
+      totals[side] += amount; totals.count++;
+      if (status === "overdue") totals.overdueCents += amount;
+    }
+    if (!totals.count) return null;
+    const startCents = availableBalance(financialAccounts), days = [];
+    let balanceCents = startCents;
+    for (let day = first; day <= last; day = nextDay(day)) {
+      const row = byDay.get(day) || { inCents: 0, outCents: 0, count: 0 };
+      balanceCents += row.inCents - row.outCents;
+      days.push({ key: day, ...row, netCents: row.inCents - row.outCents, balanceCents });
+    }
+    return { ...totals, startCents, endCents: balanceCents, days };
+  };
+  // Conjunto único de indicadores. `commercial` vem do PerformanceModel (vendas e custo) e
+  // `receivable` do Fiado do cliente: venda não é recebimento e limite de cartão não é dinheiro.
+  const indicators = ({ dashboard = {}, commercial = null, receivable = null, key = periodKey(), now = new Date() } = {}) => {
+    const entries = dashboard.entries || [], accounts = dashboard.accounts || [], spaces = dashboard.spaces || (dashboard.space ? [dashboard.space] : []), financialAccounts = dashboard.financialAccounts || [],
+      businessIds = new Set(spaces.filter((space) => space.type === "business").map((space) => String(space.id))),
+      businessEntries = spaces.length === 1 ? (businessIds.size ? entries : []) : entries.filter((entry) => businessIds.has(String(entry.financialSpaceId || ""))),
+      cash = summarize(entries, { now }), incomplete = Boolean(dashboard.creditLoadError || dashboard.truncated),
+      pendingOut = accounts.filter((entry) => entry.direction === "out" && ["pending", "overdue"].includes(effectiveStatus(entry, now))),
+      pendingIn = accounts.filter((entry) => entry.direction === "in" && ["pending", "overdue"].includes(effectiveStatus(entry, now)) && !["sale_receipt", "customer_payment"].includes(entry.sourceType)),
+      sum = (items) => items.reduce((total, entry) => total + cents(entry.amountCents), 0);
+    return {
+      key,
+      commercial: businessIds.size ? commercial : null,
+      operating: businessIds.size ? operatingResult({ grossProfitCents: commercial?.profitCents ?? null, entries: businessEntries, spaces, embeddedFuelCents: commercial?.fuelCents || 0 }) : null,
+      cash: { inCents: cash.totalInCents, outCents: cash.totalOutCents, resultCents: cash.resultCents, expensesCents: cash.expensesTotalCents },
+      availableCents: availableBalance(financialAccounts),
+      hasAccounts: financialAccounts.length > 0,
+      payable: { totalCents: sum(pendingOut), count: pendingOut.length, overdueCents: sum(pendingOut.filter((entry) => effectiveStatus(entry, now) === "overdue")), invoiceCents: sum(pendingOut.filter((entry) => entry.entityType === "credit_card_invoice")) },
+      receivable: { totalCents: (receivable?.dueCents || 0) + (receivable?.futureCents || 0) + sum(pendingIn), creditCents: receivable ? receivable.dueCents + receivable.futureCents : null, entriesCents: sum(pendingIn), partial: receivable?.partial === true },
+      forecast: projectBalance({ accounts, financialAccounts, key, now, incomplete }),
+      incomplete,
+    };
+  };
+
   return {
     SPACE_TYPES,
     DIRECTIONS,
@@ -742,5 +900,14 @@ window.FinancialEngine = (() => {
     financialAccountBalance,
     financialAccountIsLiquid,
     availableBalance,
+    ENTRY_GROUP_LABELS,
+    isReversalEntry,
+    classifyEntry,
+    expenseGroups,
+    operatingResult,
+    flowDay,
+    dailyFlow,
+    projectBalance,
+    indicators,
   };
 })();

@@ -1,8 +1,9 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('js/home-mobile.js','utf8');
+const PerformanceModel=require('../js/performance-model');
 function runtime(allowed=true){
  const today=new Date().toISOString(),data={config:{dailySalesGoal:650},clientes:[],produtos:[],vendas:[{id:'sale',data:today,status:'pago',valorFinal:42,custoTotal:24,itens:[{quantidade:3}]}]};
- const c={window:null,Date,Set,Map,Number,String,Math,console,DB:{carregar:()=>data},TeamAccess:{has:()=>allowed,canRoute:()=>allowed},matchMedia:()=>({matches:true,addEventListener(){}}),document:{querySelector:()=>({})},MutationObserver:class{observe(){}},getProductStockStatus:()=>'',SpaceContext:{contextualData:d=>({...d,unassignedLegacySales:300}),ALL_SPACES:'all_spaces'}};c.window=c;vm.createContext(c);vm.runInContext(source,c);return{home:c.MobileHome,data};
+ const c={window:null,PerformanceModel,Date,Set,Map,Number,String,Math,console,DB:{carregar:()=>data},TeamAccess:{has:()=>allowed,canRoute:()=>allowed},matchMedia:()=>({matches:true,addEventListener(){}}),document:{querySelector:()=>({})},MutationObserver:class{observe(){}},getProductStockStatus:()=>'',SpaceContext:{contextualData:d=>({...d,unassignedLegacySales:300}),ALL_SPACES:'all_spaces'}};c.window=c;vm.createContext(c);vm.runInContext(source,c);return{home:c.MobileHome,data};
 }
 test('legacy space counts never become operational priorities or goal-editor links',()=>{
  const {home,data}=runtime(),before=JSON.stringify(data),model=home.model();
