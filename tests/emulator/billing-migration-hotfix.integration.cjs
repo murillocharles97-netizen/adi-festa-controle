@@ -512,3 +512,27 @@ test('lost webhook of an approved legacy migration is recovered once by the sche
  const other=await seed(),y=await create(other),before=(await other.root.get()).data().subscription;await approved(y.orderId);await db.doc('billingOrderIndex/'+y.orderId).update({createdAt:old});await other.root.update({ownerId:'qa-someone-else'});
  await functions.reconcilePendingPayments.run({});assert.deepEqual((await other.root.get()).data().subscription,before);assert.equal(contracts.get(other.oldId).cancels,0);assert.equal((await db.doc('billingOrderIndex/'+y.orderId).get()).data().lastReconciliationError,'legacy-migration-owner-required');
 });
+// A company that migrated from the automatic card and renews by Pix one month later.
+async function migratedLastMonth(){
+ const c=await seed(),oldOp=crypto.randomUUID(),iso=offset=>new Date(Date.now()+offset*86400000).toISOString();
+ // The old contract had approved payments, so its history alone cannot prove that it is closed.
+ contracts.get(c.oldId).paymentStatus='approved';
+ const index=db.doc('subscriptionIndex/'+c.oldId);await index.update({operationId:oldOp,internalSubscriptionId:oldOp});
+ contracts.get(c.oldId).paymentStatus=undefined;const x=await create(c);await approved(x.orderId);await webhook(x.orderId);contracts.get(c.oldId).paymentStatus='approved';
+ assert.equal((await db.doc('legacyPlanTransitions/'+c.bid).get()).data().status,'completed');
+ await c.root.update({'subscription.currentPeriodStart':iso(-31),'subscription.currentPeriodEnd':iso(-1),'subscription.nextBillingDate':iso(-1),'subscription.expiresAt':iso(2)});
+ return{...c,oldOp,index,first:x};
+}
+const renew=(c,operationId=crypto.randomUUID())=>invoke('createSubscription',c,{catalogVersion:2,planId:'premium',billingCycle:'monthly',operationId,paymentMethodType:'pix_monthly'}).then(result=>({operationId,orderId:result.pix.orderId}));
+test('renewal one month after a completed migration creates one Pix, keeps access and adds one period',async()=>{
+ const c=await migratedLastMonth(),before=(await c.root.get()).data().subscription,n=writes(),x=await renew(c);
+ assert.equal(writes(),n+1);assert.equal(computeAccess((await c.root.get()).data().subscription).canMutate,true);
+ const closure=(await c.root.collection('billingCheckoutClosures').doc(c.oldOp).get()).data();assert.equal(closure.providerId,c.oldId);assert.equal(closure.outcome,'provider_closed');
+ await approved(x.orderId);await webhook(x.orderId);await webhook(x.orderId);
+ const paid=(await c.root.get()).data().subscription;assert.ok(Date.parse(paid.currentPeriodEnd)>Date.parse(before.currentPeriodEnd)+27*86400000);assert.equal(paid.legacyMigration.status,'completed');
+ assert.equal((await db.collection('billingPaymentEvents').where('businessId','==',c.bid).get()).size,2,'migration payment and renewal payment');assert.equal(contracts.get(c.oldId).cancels,0);
+});
+test('renewal stays blocked without a trusted migration record or with the old contract under review',async()=>{
+ const job=c=>db.doc('legacyPlanTransitions/'+c.bid),cases=[c=>job(c).delete(),c=>job(c).update({status:'retry'}),c=>job(c).update({subscriptionId:'qa-another-contract'}),c=>job(c).update({businessId:'qa-another-company'}),c=>job(c).update({recurring:false}),c=>c.index.update({status:'payment_review_required'})];
+ for(const [i,change] of cases.entries()){const c=await migratedLastMonth(),n=writes();await change(c);await assert.rejects(renew(c),error=>error.details?.billingCode==='checkout_review_required','case '+i);assert.equal(writes(),n,'case '+i);assert.equal(computeAccess((await c.root.get()).data().subscription).canMutate,true);}
+});

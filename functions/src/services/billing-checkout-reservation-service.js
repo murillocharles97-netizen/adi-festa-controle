@@ -34,6 +34,11 @@ const noResource = row => row.creationOutcome === 'rejected_before_creation';
 const operation = row => row.operationId || row.internalSubscriptionId;
 const validOperation = op => /^[a-zA-Z0-9_-]{16,100}$/.test(op || '');
 const closedContract = (proof, providerId) => proof?.outcome === 'provider_closed' && proof.providerId === providerId;
+// A migration is only "completed" after Mercado Pago confirmed the old recurrence
+// as cancelled. Clients cannot write this record. A late approval of the old
+// contract still arrives as payment_review_required and keeps blocking.
+const migratedContract = (job, businessId) => job?.status === 'completed' && job.recurring === true
+  && job.businessId === businessId && job.subscriptionId !== job.replacementId ? job.subscriptionId : null;
 const ownerAccess = (account, user, membership, businessId) => account?.active === true && Boolean(user) &&
   (membership ? membership.status === 'active' && membership.role === 'owner' :
     account.legacyAccessDisabled !== true && user.active === true && user.role === 'owner' && user.businessId === businessId);
@@ -97,11 +102,13 @@ function billingCheckoutReservation(db, businessId) {
         && !(Number.isFinite(periodEnd) && earlyRenewal(subscription, terms, periodEnd)))
         throw stopped('O período pago ainda está vigente. A renovação do mesmo plano abre 7 dias antes do vencimento.', 'paid_period_active');
 
-      const [oldAttempts, orders, contracts] = await Promise.all([
+      const [oldAttempts, orders, contracts, migration] = await Promise.all([
         tx.get(attempts.where('status', 'in', BLOCKING_ATTEMPTS).limit(101)),
         tx.get(db.collection('billingOrderIndex').where('businessId', '==', businessId).limit(101)),
         tx.get(contractsQuery),
+        tx.get(db.doc(`legacyPlanTransitions/${businessId}`)),
       ]);
+      const migratedContractId = migratedContract(migration.data(), businessId);
       if ([oldAttempts, orders, contracts].some(rows => rows.size >= 101))
         throw stopped('Há tentativas anteriores que precisam de conferência.');
       const prepared = current?.stage === 'preparing' ? current.operationId : null;
@@ -123,7 +130,7 @@ function billingCheckoutReservation(db, businessId) {
           if (proof.historicalContract === true) closedAttempts.set(op, doc.id);
           return false;
         }
-        if (!proof && historicalContracts.get(doc.id)?.isEqual(doc.updateTime)) {
+        if (!proof && validOperation(op) && (doc.id === migratedContractId || historicalContracts.get(doc.id)?.isEqual(doc.updateTime))) {
           newClosures.push({ op, providerId: doc.id, indexVersion: doc.updateTime });
           closedAttempts.set(op, doc.id);
           return false;
