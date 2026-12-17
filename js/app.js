@@ -144,7 +144,7 @@
       fiado = vendas
         .filter((v) => v.status === "fiado")
         .reduce((s, v) => s + Number(v.valorFinal ?? v.valorTotal), 0),
-      lucro = exchangeRows.length||Boolean(window.ExchangeEconomics)&&window.ExchangeEconomics.state?.().ready!==true?null:vendas.reduce((s, v) => s + Number(v.lucro || 0), 0),
+      { valor: lucro, aviso: avisoLucro } = lucroDoDia(vendas, exchangeRows),
       clientes = new Set(vendas.map((v) => v.clienteId).filter(Boolean)).size;
     return {
       vendido,
@@ -152,6 +152,7 @@
       recebido,
       fiado,
       lucro,
+      avisoLucro,
       vendas: vendas.length,
       clientes,
       crm: () =>
@@ -164,11 +165,19 @@
         `Total vendido: ${dinheiro(vendido)}`,
         window.TeamAccess?.has?.("financial.view") ? `Total recebido: ${dinheiro(recebido)}` : null,
         window.TeamAccess?.has?.("financial.view") ? `Total fiado: ${dinheiro(fiado)}` : null,
-        window.TeamAccess?.has?.("profit.view") ? `Lucro estimado: ${lucro===null?'Não disponível — custos da troca em revisão':dinheiro(lucro)}` : null,
+        window.TeamAccess?.has?.("profit.view") ? `Lucro estimado: ${lucro===null?`Não disponível — ${avisoLucro||'custos em revisão'}`:dinheiro(lucro)+(avisoLucro?` (${avisoLucro})`:'')}` : null,
         `Vendas: ${vendas.length}`,
         `Clientes atendidos: ${clientes}`,
       ].filter(Boolean).join("\n"),
     };
+  }
+  // Lucro do dia em reais pelo cálculo único (PerformanceModel); null = em revisão.
+  function lucroDoDia(vendas, ajustesDeTroca) {
+    if (ajustesDeTroca.length || Boolean(window.ExchangeEconomics) && window.ExchangeEconomics.state?.().ready !== true)
+      return { valor: null, aviso: "custos da troca em revisão" };
+    const total = window.PerformanceModel?.commercial?.(vendas, { cached: true }),
+      aviso = window.PerformanceModel?.costNotice?.(total) || "";
+    return { valor: !total || total.profitCents === null ? null : total.profitCents / 100, aviso: aviso.toLowerCase() };
   }
   function resumoEstoque() {
     const base = (DB.readForView?.()||DB.carregar()),
@@ -211,7 +220,7 @@
         (s, v) => s + Number(v.valorFinal ?? v.valorTotal),
         0,
       )+exchangeRows.reduce((sum,row)=>sum+row.differenceCents,0)/100,
-      lucroHoje = exchangeRows.length||Boolean(window.ExchangeEconomics)&&window.ExchangeEconomics.state?.().ready!==true?null:hoje.reduce((s, v) => s + Number(v.lucro || 0), 0),
+      { valor: lucroHoje, aviso: avisoLucroHoje } = lucroDoDia(hoje, exchangeRows),
       fiado = d.clientes.reduce(
         (s, c) => s + (window.Clientes?.financialStatus?.(c).debt??Math.abs(Math.min(0,c.saldo))),
         0,
@@ -221,10 +230,10 @@
         .reduce((s, p) => s + p.valor, 0),
       f = resumoFechamento(),
       ultima = Vendas.ultima(),
-      profitMetrics = window.TeamAccess?.has?.("profit.view") ? metric("Lucro hoje", lucroHoje===null?'Não disponível':dinheiro(lucroHoje), "privado", "trending-up") : "",
+      profitMetrics = window.TeamAccess?.has?.("profit.view") ? metric("Lucro hoje", lucroHoje===null?'Não disponível':dinheiro(lucroHoje), avisoLucroHoje || "privado", "trending-up") : "",
       financialMetrics = window.TeamAccess?.has?.("financial.view") ? `${metric("Fiado em aberto", dinheiro(fiado), "saldo de clientes", "hand-coins")}${metric("Recebido no mês", dinheiro(recebido), "pagamentos", "wallet-cards")}` : "",
       closingFinancial = window.TeamAccess?.has?.("financial.view") ? `${metric("Recebido", dinheiro(f.recebido), "pagamentos", "wallet-cards")}${metric("Fiado", dinheiro(f.fiado), "novas contas", "hand-coins")}` : "",
-      closingProfit = window.TeamAccess?.has?.("profit.view") ? metric("Lucro estimado", f.lucro===null?'Não disponível':dinheiro(f.lucro), "privado", "trending-up") : "";
+      closingProfit = window.TeamAccess?.has?.("profit.view") ? metric("Lucro estimado", f.lucro===null?'Não disponível':dinheiro(f.lucro), f.avisoLucro || "privado", "trending-up") : "";
     return (
       cabecalho("Olá! Vamos vender?", "Seu resumo rápido do seu negócio.") +
       `<section class="metrics">${metric("Vendas hoje", hoje.length, "registros", "shopping-cart")}${metric("Vendido hoje", dinheiro(valorHoje), "valor final", "circle-dollar-sign")}${profitMetrics}${financialMetrics}${metric("Clientes", d.clientes.length, "cadastrados", "users")}${metric("Produtos", d.produtos.length, "cadastrados", "candy")}</section><section class="quick-actions"><button class="quick-card" data-go="vender"><span>${icon("plus")}</span><span><strong>Registrar venda</strong><small>Venda paga ou fiado</small></span></button>${window.TeamAccess?.has?.("customers.receiveDebt") ? `<button class="quick-card" data-go="fiados"><span>${icon("banknote-arrow-down")}</span><span><strong>Receber pagamento</strong><small>Baixar saldo do cliente</small></span></button>` : ""}</section>${blocoAlertasEstoque()}<section class="panel closing-panel"><div class="panel-head"><h3>Fechamento do dia</h3></div><div class="modal-body"><div class="closing-grid">${metric("Vendido", dinheiro(f.vendido), "hoje", "circle-dollar-sign")}${closingFinancial}${closingProfit}${metric("Vendas", f.vendas, "realizadas", "shopping-cart")}${metric("Clientes", f.clientes, "atendidos", "users")}</div><div class="closing-actions"><button class="btn btn-light" data-copy-closing>${icon("copy")} Copiar resumo</button><button class="btn btn-whatsapp" data-share-closing>${icon("message-circle")} Compartilhar no WhatsApp</button>${ultima && window.TeamAccess?.has?.("sales.cancel") ? `<button class="btn btn-danger undo-sale" data-undo-sale ${Vendas.podeDesfazer() ? "" : "disabled"}>${icon("undo-2")} Desfazer última venda</button>` : ""}</div></div></section>${historicoTabela([...d.vendas].reverse().slice(0, 5), "Vendas recentes")}`
@@ -1616,14 +1625,30 @@
         const loadScript = (src) => new Promise((resolve, reject) => {
           const script = document.createElement("script");
           script.src = src;
+          script.async = false;
           script.onload = resolve;
           script.onerror = () => { script.remove(); reject(new Error(`Falha ao carregar ${src}`)); };
           document.head.append(script);
         });
         financialModulePromise = (async () => {
-          if (!window.FinancialEngine) await loadScript("./js/financial-engine.js?v=135");
-          if (!window.FinancialAccountsCarousel) await loadScript("./js/financial-accounts-carousel.js?v=163");
-          if (!window.FinanceiroUI) await loadScript("./js/financial-ui.js?v=240");
+          // Baixa tudo em paralelo; async=false mantém a ordem de execução.
+          const service = document.createElement("link");
+          service.rel = "modulepreload"; service.href = "./js/firebase/financial-space-service.js?v=240";
+          const style = new Promise((resolve) => {
+            if (document.querySelector("link[data-financial-summary]")) return resolve();
+            const link = document.createElement("link");
+            link.rel = "stylesheet"; link.href = "./css/financial-summary.css?v=fase1-fin"; link.dataset.financialSummary = "";
+            link.onload = link.onerror = resolve;
+            document.head.append(link);
+          });
+          document.head.append(service);
+          await Promise.all([
+            style,
+            window.FinancialEngine || loadScript("./js/financial-engine.js?v=fase1-fin"),
+            window.FinancialAccountsCarousel || loadScript("./js/financial-accounts-carousel.js?v=fase1-fin"),
+            window.FinancialSummary || loadScript("./js/financial-summary.js?v=fase1-fin"),
+            window.FinanceiroUI || loadScript("./js/financial-ui.js?v=fase1-fin"),
+          ]);
           if (!window.FinancialSpaceService) await import("./firebase/financial-space-service.js?v=240");
         })().catch((error) => {
           financialModulePromise = null;

@@ -24,7 +24,7 @@ ARQUIVOS.push('./js/business-reset-ui.js','./css/business-reset.css');
 ARQUIVOS.push('./js/sale-recovery-client.js','./js/sale-recovery-ui.js','./css/sale-recovery.css');
 ARQUIVOS.push('./js/sale-monetary-analysis-client.js','./js/sale-monetary-analysis-ui.js','./css/sale-monetary-analysis.css');
 ARQUIVOS.push('./js/performance-model.js','./js/performance-dashboard.js','./css/performance-dashboard.css');
-ARQUIVOS.push('./js/financial-accounts-carousel.js','./css/financial-accounts-carousel.css');
+ARQUIVOS.push('./js/financial-accounts-carousel.js','./css/financial-accounts-carousel.css','./js/financial-summary.js','./css/financial-summary.css');
 ARQUIVOS.push('./js/tutorial-engine.js','./js/app-intro-tutorial.js','./css/tutorial.css');
 ARQUIVOS.push('./css/settings-redesign.css');
 ARQUIVOS.push('./js/runtime-diagnostics.js','./js/performance-monitor.js');

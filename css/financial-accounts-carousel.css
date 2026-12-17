@@ -70,6 +70,11 @@
 .veconi-accounts-carousel .vac-card[style*="#242424"] .vac-limit-track i{background:#20e6c8}
 .veconi-accounts-carousel .vac-card>footer{padding-top:15px}
 .veconi-accounts-carousel .vac-card>footer>button{color:var(--vac-ink)}
+@property --vac-p{syntax:"<number>";inherits:false;initial-value:0}
+@property --vac-d{syntax:"<number>";inherits:false;initial-value:0}
+/* Profundidade contínua: --vac-p é a posição (-1 esquerda, 1 direita) e --vac-d a distância do centro. */
+.veconi-accounts-carousel.has-depth .vac-card{transform:perspective(1100px) translateX(calc(var(--vac-p)*-9px)) rotateY(calc(var(--vac-p)*-9deg)) scale(calc(1 - var(--vac-d)*.09));opacity:calc(1 - var(--vac-d)*.22);transition:box-shadow 220ms ease,border-color 220ms ease}
+.veconi-accounts-carousel.has-depth :is(.is-active,.is-neighbor) .vac-card{will-change:transform}
 .veconi-accounts-carousel .vac-track.is-rebasing{scroll-snap-type:none}
 .veconi-accounts-carousel .is-rebasing .vac-card{transition:none!important}
 .vac-appearance-sheet{max-width:740px!important}

@@ -15,7 +15,17 @@ window.FinanceiroUI = (() => {
     viewInitialized: false,
     accountFilter: "all",
     requestVersion: 0,
+    creditPending: false,
+    staleSince: 0,
   };
+  // Última leitura completa, só em memória: abre o Resumo na hora enquanto os dados são conferidos.
+  // Serve apenas para exibir. Pagar, receber e transferir continuam validados no servidor.
+  let snapshot = null;
+  const snapshotScope = () => {
+    const context = window.BusinessContext?.get?.() || {};
+    return JSON.stringify([window.FirebaseSession?.user?.uid || "", context.businessId || "", context.business?.workspaceGeneration ?? 0, context.role || "", context.permissionSignature || ""]);
+  };
+  const SNAPSHOT_TTL_MS = 15 * 60_000;
   const root = () => document.querySelector("#app .financial-page");
   const modal = () => document.querySelector("#modal");
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
@@ -132,21 +142,11 @@ window.FinanceiroUI = (() => {
     </div>`;
   };
 
+  const shortPeriod = (key) => { const [month, , year] = monthLabel(key).split(" "); return `${month.slice(0, 3)} ${year}`; };
   const compactContextMarkup = () => `<nav class="financial-compact-context" aria-label="Contexto financeiro">
     <button type="button" data-financial-open-spaces aria-label="Escolher visão ou gerenciar espaços">${icon("layers-3")}<span>${esc(activeFinancialView()?.name || "Todos os espaços")}</span>${icon("chevron-down")}</button>
-    <button type="button" data-financial-open-period aria-label="Escolher período">${icon("calendar-days")}<span>${esc(monthLabel(state.period))}</span>${icon("chevron-down")}</button>
+    <button type="button" data-financial-open-period aria-label="Escolher período">${icon("calendar-days")}<span class="is-long">${esc(monthLabel(state.period))}</span><span class="is-short" aria-hidden="true">${esc(shortPeriod(state.period))}</span>${icon("chevron-down")}</button>
   </nav>`;
-
-  function metricMarkup(summary) {
-    const resultClass = summary.resultCents < 0 ? "is-negative" : "is-positive";
-    return `<section class="financial-summary-card">
-      <div class="financial-summary-values">
-        <article><small>Entradas</small><strong class="is-income">${money(summary.totalInCents)}</strong></article>
-        <article><small>Saídas</small><strong class="is-expense">${money(summary.totalOutCents)}</strong></article>
-        <article><small>Resultado</small><strong class="${resultClass}">${summary.resultCents >= 0 ? "+ " : "− "}${money(Math.abs(summary.resultCents))}</strong></article>
-      </div>
-    </section>`;
-  }
 
   function payablesMarkup(entries = [], compact = true) {
     if (!entries.length) return `<div class="financial-empty-inline">${icon("calendar-check")}<div><b>Nenhuma conta pendente</b><span>As próximas contas aparecerão aqui.</span></div></div>`;
@@ -186,12 +186,17 @@ window.FinanceiroUI = (() => {
       </article>`).join("")}</div>`;
   }
 
-  const internalNav = () => `<nav class="financial-module-tabs" aria-label="Seções do Financeiro">
-    <button type="button" data-financial-view="dashboard" class="${state.view === "dashboard" ? "active" : ""}">Visão geral</button>
-    <button type="button" data-financial-view="accounts" class="${state.view === "accounts" || state.view === "wallets" ? "active" : ""}">Contas</button>
-    <button type="button" data-financial-view="cards" class="${state.view === "cards" ? "active" : ""}">Cartões</button>
-    <button type="button" data-financial-view="cashflow" class="${state.view === "cashflow" ? "active" : ""}">Fluxo</button>
-  </nav>`;
+  // Abas definitivas. O que já existia continua acessível pelos atalhos de cada aba.
+  const TABS = [["dashboard", "Resumo"], ["cashflow", "Fluxo"], ["institutions", "Contas"], ["accounts", "Agenda"]];
+  const SUBVIEWS = {
+    cashflow: [["cashflow", "Realizado e previsto"], ["entries", "Lançamentos"], ["categories", "Categorias"]],
+    institutions: [["institutions", "Contas e cartões"], ["cards", "Faturas e limites"], ["wallets", "Carteiras e saldos"]],
+  };
+  const tabOf = (view) => view === "institution" ? "institutions" : Object.keys(SUBVIEWS).find((tab) => SUBVIEWS[tab].some(([id]) => id === view)) || (TABS.some(([id]) => id === view) ? view : "dashboard");
+  const internalNav = () => {
+    const tab = tabOf(state.view), current = (active) => active ? ` aria-current="page"` : "";
+    return `<nav class="financial-tabs-nav" aria-label="Seções do Financeiro">${TABS.map(([id, label]) => `<button type="button" data-financial-view="${id}"${current(id === tab)}>${label}</button>`).join("")}</nav>${SUBVIEWS[tab] ? `<nav class="financial-subtabs" aria-label="Dentro de ${TABS.find(([id]) => id === tab)[1]}">${SUBVIEWS[tab].map(([id, label]) => `<button type="button" data-financial-view="${id}"${current(id === state.view)}>${label}</button>`).join("")}</nav>` : ""}`;
+  };
 
   const cardScopeLabel = (card) => {
     const normalized = Engine.normalizeCreditCardAccess(card, card.cardHomeSpaceId || card.financialSpaceId), names = new Map(spaces().map((space) => [space.id, space.name]));
@@ -204,10 +209,6 @@ window.FinanceiroUI = (() => {
   const activeCardInvoices = (data = {}) => {
     const invoices = (data.creditCards || []).map((card) => card.currentInvoice).filter((invoice) => invoice && invoice.status !== "cancelled"), seen = new Set();
     return invoices.filter((invoice) => !seen.has(`${invoice.cardHomeSpaceId || ""}:${invoice.id}`) && seen.add(`${invoice.cardHomeSpaceId || ""}:${invoice.id}`));
-  };
-  const daysUntil = (value) => {
-    const target = Engine.localDay(value), today = Engine.localDay(new Date());
-    return target && today ? Math.ceil((target.getTime() - today.getTime()) / 86_400_000) : null;
   };
   const nearestOpenInvoice = (data = {}) => activeCardInvoices(data)
     .filter((invoice) => Number(invoice.remainingCents || 0) > 0)
@@ -271,42 +272,6 @@ window.FinanceiroUI = (() => {
     <span class="financial-institution-cta">Ver detalhes ${icon("arrow-right")}</span>
   </article>`;
 
-  function consolidatedSummaryMarkup(summary = {}) {
-    // Zero is not an alert: keep the color only for values that actually exist.
-    const zero = (cents) => Number(cents || 0) === 0 ? " is-zero" : "";
-    const resultClass = (Number(summary.resultCents || 0) < 0 ? "is-negative" : "is-positive") + zero(summary.resultCents);
-    return `<section class="financial-home-summary" data-tour="finance-summary"><header><h2>Resumo do mês</h2><small>${icon("circle-dot")} Atualizado agora</small></header><div>
-      <article>${icon("wallet")}<span><small>Saldo disponível</small><strong class="is-income">${money(summary.availableBalanceCents)}</strong><em>Contas e carteiras incluídas</em></span></article>
-      <article>${icon("credit-card")}<span><small>Faturas do mês</small><strong class="is-expense${zero(summary.invoiceTotalCents)}">${money(summary.invoiceTotalCents)}</strong><em>Compras no crédito</em></span></article>
-      <article>${icon("receipt-text")}<span><small>Contas a pagar</small><strong class="is-expense${zero(summary.pendingAccountsCents)}">${money(summary.pendingAccountsCents)}</strong><em>Sem repetir faturas</em></span></article>
-      <article>${icon("chart-no-axes-column-increasing")}<span><small>Resultado do mês</small><strong class="${resultClass}">${summary.resultCents >= 0 ? "+ " : "− "}${money(Math.abs(Number(summary.resultCents || 0)))}</strong><em>Entradas menos saídas</em></span></article>
-    </div></section>`;
-  }
-
-  function consolidatedPayablesMarkup(entries = []) {
-    if (!entries.length) return `<div class="financial-empty-inline">${icon("calendar-check")}<div><b>Nenhuma obrigação neste mês</b><span>Contas e faturas do período aparecerão aqui.</span></div></div>`;
-    return `<div class="financial-home-payables">${entries.map((entry) => {
-      const due = Engine.localDate(entry.dueAt), isInvoice = entry.entityType === "credit_card_invoice", iconName = isInvoice ? "credit-card" : entry.categoryIcon || "receipt-text";
-      return `<article ${isInvoice ? `data-financial-invoice-id="${esc(entry.creditCardInvoiceId)}" data-financial-invoice-home="${esc(entry.cardHomeSpaceId || entry.financialSpaceId)}" data-financial-target-space="${esc(entry.financialSpaceId)}"` : `data-financial-entry-id="${esc(entry.id)}"`}><time><b>${due ? String(due.getDate()).padStart(2, "0") : "—"}</b><small>${due ? due.toLocaleDateString("pt-BR", { month: "short" }).replace(".", "").toUpperCase() : ""}</small></time><span class="financial-row-icon">${icon(iconName)}</span><span><b>${esc(entry.description)}</b><small>${isInvoice ? "Fatura de cartão" : esc(entry.subcategoryName || entry.categoryName || "Conta")} · ${esc(spaceName(entry.financialSpaceId, entry.financialSpaceName))}</small></span><em>${money(entry.remainingCents ?? entry.amountCents)}</em>${icon("chevron-right")}</article>`;
-    }).join("")}</div>`;
-  }
-
-  function consolidatedSpacesMarkup(data = {}) {
-    const items = data.spaceSummaries || [];
-    return `<section class="financial-section financial-home-spaces" data-tour="financial-spaces"><header><h2>Seus espaços</h2><button type="button" data-financial-open-spaces>Ver espaços ${icon("arrow-right")}</button></header><div>${items.map((item) => `<button type="button" data-financial-space-detail="${esc(item.financialSpaceId)}"><span>${icon(item.financialSpaceIcon || "wallet")}</span><b>${esc(item.financialSpaceName)}</b><small>${money(item.resultCents || 0)}</small></button>`).join("")}</div></section>`;
-  }
-
-  function consolidatedHomeMarkup(data = {}) {
-    const groups = institutionGroups(data), summary = data.summary || {};
-    return `<div class="financial-consolidated-home"><section class="financial-home-intro"><div><h1>Financeiro</h1><p>Visão geral da sua vida financeira.</p></div>${compactContextMarkup()}</section>
-      ${consolidatedSummaryMarkup(summary)}
-      ${accountsCarouselMarkup(data)}
-      ${attentionMarkup(data)}
-      <section class="financial-section financial-home-upcoming"><header><h2>Próximas contas</h2><button type="button" data-financial-view="accounts">Ver todas ${icon("arrow-right")}</button></header>${consolidatedPayablesMarkup((data.payables || []).slice(0, 4))}</section>
-      ${consolidatedSpacesMarkup(data)}
-    </div>`;
-  }
-
   function accountsCarouselMarkup(data = {}) {
     const groups = institutionGroups(data).map(group => ({ ...group, canCustomize: canCustomizeGroup(group) }));
     return `<section class="financial-section financial-home-institutions" data-tour="financial-accounts"><header class="vac-section-head"><div><h2>Contas e cartões</h2><p>Visualize e gerencie suas contas e cartões em um só lugar.</p></div><div class="vac-section-actions">${groups.some(g => g.canCustomize) ? `<button type="button" data-vac-customize>${icon('settings-2')} Personalizar cartões</button>` : ''}<button type="button" data-financial-view="institutions">Ver todos ${icon("arrow-right")}</button></div></header>${window.FinancialAccountsCarousel?.render(groups, Engine) || `<div class="financial-institution-carousel">${groups.map((group) => institutionCardMarkup(group)).join("")}</div>`}</section>`;
@@ -330,7 +295,7 @@ window.FinanceiroUI = (() => {
       form.querySelector('.vac-appearance-preview').innerHTML = `<div class="veconi-accounts-carousel is-single">${Card.render({ ...group, cards, presentation, canCustomize: false }, Engine, 0, 1)}</div>`;
       form.querySelectorAll('[data-color]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.color === fields.color.value)));
       form.querySelectorAll('.vac-appearance-preview button').forEach(b => { b.tabIndex = -1; b.disabled = true; });
-      window.lucide?.createIcons();
+      paintIcons();
     }
     function fill(defaults = false) {
       const appearance = Card.appearance(defaults ? { ...group, presentation: {} } : group);
@@ -359,23 +324,6 @@ window.FinanceiroUI = (() => {
       try { await window.FinancialSpaceService.updateFinancialPresentation(input); closeModal(); Utils.toast('Aparência salva.'); await refresh(); }
       catch (error) { errorNode.textContent = error.code === 'permission-denied' ? 'Você não tem permissão para salvar a aparência destes recursos.' : error.message || 'Não foi possível salvar a aparência. Tente novamente.'; errorNode.hidden = false; busy = false; form.querySelectorAll('input,select,button').forEach(el => { el.disabled = false; }); }
     };
-  }
-
-  function attentionMarkup(data = {}) {
-    const dueSoon = (data.payables || []).filter((entry) => entry.entityType !== "credit_card_invoice" && ["pending", "overdue"].includes(Engine.effectiveStatus(entry)) && (daysUntil(entry.dueAt) ?? 99) <= 7),
-      overdue = dueSoon.filter((entry) => Engine.effectiveStatus(entry) === "overdue"), invoice = nearestOpenInvoice(data), invoiceDays = invoice ? daysUntil(invoice.dueDate) : null,
-      cards = [];
-    if (overdue.length) cards.push(`<button type="button" data-financial-view="accounts" class="is-danger">${icon("triangle-alert")}<span><b>${overdue.length} conta${overdue.length === 1 ? " vencida" : "s vencidas"}</b><small>${money(overdue.reduce((sum, item) => sum + Number(item.amountCents || 0), 0))}</small></span>${icon("chevron-right")}</button>`);
-    const upcoming = dueSoon.filter((entry) => Engine.effectiveStatus(entry) !== "overdue");
-    if (upcoming.length) cards.push(`<button type="button" data-financial-view="accounts">${icon("bell-ring")}<span><b>${upcoming.length} conta${upcoming.length === 1 ? " vence" : "s vencem"} em 7 dias</b><small>${money(upcoming.reduce((sum, item) => sum + Number(item.amountCents || 0), 0))}</small></span>${icon("chevron-right")}</button>`);
-    if (invoice && invoiceDays !== null && invoiceDays <= 7) cards.push(`<button type="button" data-financial-open-invoice="${esc(invoice.id)}" data-financial-invoice-home="${esc(invoice.cardHomeSpaceId || "")}" class="${invoiceDays < 0 ? "is-danger" : "is-invoice"}">${icon("credit-card")}<span><b>${invoiceDays < 0 ? "Fatura vencida" : `1 fatura vence em ${Math.max(0, invoiceDays)} dia${invoiceDays === 1 ? "" : "s"}`}</b><small>${money(invoice.remainingCents)}</small></span>${icon("chevron-right")}</button>`);
-    return cards.length ? `<section class="financial-section financial-attention"><header><h2>Atenção agora</h2><button type="button" data-financial-view="accounts">Ver todas</button></header><div>${cards.join("")}</div></section>` : "";
-  }
-
-  function compactCardsMarkup(data = {}) {
-    const invoices = activeCardInvoices(data), total = invoices.reduce((sum, invoice) => sum + Number(invoice.remainingCents || 0), 0), next = nearestOpenInvoice(data), nextDays = next ? daysUntil(next.dueDate) : null;
-    if (!(data.creditCards || []).length && !data.creditLoadError) return "";
-    return `<section class="financial-section financial-cards-compact"><header><h2>Cartões</h2><button type="button" data-financial-view="cards">Ver cartões</button></header><button type="button" data-financial-view="cards"><span>${icon("credit-card")}</span><div><small>Faturas abertas</small><strong>${money(total)}</strong><em>${(data.creditCards || []).length} ${(data.creditCards || []).length === 1 ? "cartão" : "cartões"}${nextDays === null ? "" : nextDays < 0 ? " · há fatura vencida" : ` · próxima vence em ${nextDays} dia${nextDays === 1 ? "" : "s"}`}</em></div>${icon("chevron-right")}</button></section>`;
   }
 
   const creditCardMarkup = (card) => {
@@ -409,23 +357,37 @@ window.FinanceiroUI = (() => {
       <section class="financial-section financial-subpage-card"><header><h2>Histórico de faturas</h2></header>${future.length ? `<div class="financial-invoice-list">${future.slice(0, 12).map((invoice) => `<button type="button" data-financial-open-invoice="${esc(invoice.id)}" data-financial-invoice-home="${esc(invoice.cardHomeSpaceId)}"><span>${icon("receipt-text")}<b>${esc(invoice.cardName || "Cartão")}</b><small>${monthLabel(invoice.referenceKey)} · vence ${dateLabel(invoice.dueDate)}</small></span><strong>${money(invoice.amountDueCents)}</strong><em class="financial-status is-${invoice.status === "overdue" ? "overdue" : invoice.status === "paid" ? "paid" : "pending"}">${esc(invoiceStatusLabel[invoice.status] || invoice.status)}</em>${icon("chevron-right")}</button>`).join("")}</div>` : `<div class="financial-empty-inline">${icon("calendar-check")}<div><b>Sem faturas neste período</b><span>Compras e parcelas aparecerão aqui.</span></div></div>`}</section>`;
   }
 
-  function dashboardMarkup(data) {
-    if (state.activeViewId === "all_spaces") return consolidatedHomeMarkup(data);
-    const summary = data.summary || {};
-    return `${selectorMarkup()}${metricMarkup(summary)}${internalNav()}
-      ${data.creditLoadError ? `<section class="financial-module-error">${icon("triangle-alert")}<span><b>Cartões temporariamente indisponíveis.</b><small>Entradas, saídas e contas foram carregadas normalmente.</small></span><button type="button" data-financial-retry-cards>Tentar novamente</button></section>` : ""}
-      <section class="financial-section"><header><h2>Ações rápidas</h2></header><div class="financial-quick-actions">
-        <button type="button" data-financial-new="income"><span>${icon("plus")}</span><b>Nova entrada</b></button>
-        <button type="button" data-financial-new="expense"><span>${icon("minus")}</span><b>Nova despesa</b></button>
-        <button type="button" data-financial-register-payment><span>${icon("receipt-text")}</span><b>Pagar conta</b></button>
-        <button type="button" data-financial-transfer><span>${icon("arrow-left-right")}</span><b>Transferir</b></button>
-        ${window.CashRegister ? `<button type="button" data-cash-open-panel data-cash-view="finance"><span>${icon("calculator")}</span><b>Caixas</b></button>` : ""}
-      </div></section>
-      ${attentionMarkup(data)}
-      <section class="financial-section"><header><h2>Próximas contas</h2><button type="button" data-financial-view="accounts">Ver todas</button></header>${payablesMarkup((data.payables || []).slice(0, 3))}</section>
-      ${accountsCarouselMarkup(data)}
-      <section class="financial-section"><header><h2>Categorias do mês</h2><button type="button" data-financial-view="categories">Ver relatório</button></header>${categoriesMarkup(summary.categories, summary.expensesTotalCents)}</section>
-      <section class="financial-section"><header><h2>Últimos lançamentos</h2><button type="button" data-financial-view="entries">Ver todos</button></header>${latestMarkup((data.latest || []).slice(0, 5))}</section>`;
+  // Converte só os ícones novos. Sem isto, cada atualização recriava todos os ícones do app.
+  function paintIcons() {
+    const icons = document.querySelectorAll("[data-lucide]:not(svg)");
+    if (!icons.length || !window.lucide?.createIcons) return;
+    icons.forEach((node) => node.setAttribute("data-finance-icon", node.getAttribute("data-lucide")));
+    window.lucide.createIcons({ nameAttr: "data-finance-icon" });
+    document.querySelectorAll("[data-finance-icon]").forEach((node) => node.removeAttribute("data-finance-icon"));
+  }
+  // O Resumo fica em financial-summary.js. Aqui só entram os dados da visão e as permissões.
+  const Summary = window.FinancialSummary;
+  const activeSpaces = () => state.activeSpaceIds.map((id) => spaces().find((space) => space.id === id)).filter(Boolean);
+  function summaryView() {
+    const now = new Date(), scope = activeSpaces(), key = state.period;
+    return Summary.model({
+      data: state.dashboard, key, now, engine: Engine, spaces: scope, consolidated: state.consolidated, creditPending: state.creditPending,
+      canProfit: window.TeamAccess?.has?.("profit.view") === true, staleSince: state.staleSince,
+      commercial: Summary.readCommercial({ spaces: scope, key, now, engine: Engine }), receivable: Summary.readReceivable(scope),
+    });
+  }
+  function paintSummary(page) {
+    const cards = state.creditPending && !(state.dashboard.creditCards || []).length ? `<p class="fsum-cards-wait" role="status">Carregando contas e cartões…</p>` : accountsCarouselMarkup(state.dashboard),
+      fresh = !Summary.mounted(page);
+    if (fresh) {
+      Summary.mount(page, { nav: internalNav(), context: compactContextMarkup(), cashRegister: Boolean(window.CashRegister), onChange: bindParts });
+    }
+    const changed = Summary.update(summaryView(), { nav: internalNav(), context: compactContextMarkup(), cards, scope: state.activeViewId });
+    bindParts(fresh ? [page] : changed);
+  }
+  function bindParts(parts) {
+    for (const part of parts) bindPage(part);
+    if (parts.length) paintIcons();
   }
 
   function institutionAccountMarkup(account) {
@@ -436,7 +398,7 @@ window.FinanceiroUI = (() => {
   function institutionsMarkup(data) {
     const groups = institutionGroups(data), summary = data.summary || {};
     return `<div class="financial-accounts-cards-page"><header class="financial-accounts-cards-head"><button type="button" data-financial-view="dashboard" aria-label="Voltar">${icon("arrow-left")}</button><div><h2>Contas e cartões</h2><p>Instituições consolidadas sem duplicar saldos ou faturas.</p></div><button type="button" data-financial-add-product data-tour="financial-add">${icon("plus")}<span>Adicionar</span></button></header>
-      ${compactContextMarkup()}
+      ${compactContextMarkup()}${internalNav()}
       <section class="financial-institution-summary"><article>${icon("wallet")}<span><small>Saldo disponível total</small><strong>${money(summary.availableBalanceCents)}</strong></span></article><article>${icon("credit-card")}<span><small>Faturas abertas</small><strong>${money(summary.invoiceTotalCents)}</strong></span></article></section>
       <aside class="financial-institution-note">${icon("info")}<span>Uma instituição pode conter conta, cartão, carteira ou investimento. Tudo consolidado em um único lugar.</span><button type="button" data-financial-dismiss-note aria-label="Ocultar aviso">${icon("x")}</button></aside>
       <section class="financial-section financial-subpage-card financial-institutions-page">${groups.length ? `<div>${groups.map((group) => institutionCardMarkup(group, true)).join("")}</div>` : `<div class="financial-empty-inline">${icon("landmark")}<div><b>Nenhuma instituição cadastrada</b><span>Use Adicionar para cadastrar a primeira conta ou cartão.</span></div></div>`}</section></div>`;
@@ -481,12 +443,12 @@ window.FinanceiroUI = (() => {
   }
 
   function categoriesPageMarkup(data) {
-    return `${subpageHeader("Categorias", `Gastos assumidos em ${monthLabel(state.period)}`, `<button class="btn btn-primary" type="button" data-financial-new-category>${icon("plus")} Categoria</button>`)}
+    return `${subpageHeader("Categorias", `Gastos assumidos em ${monthLabel(state.period)}`, `<button class="btn btn-primary" type="button" data-financial-new-category>${icon("plus")} Categoria</button>`)}${internalNav()}
       <section class="financial-section financial-subpage-card">${categoriesMarkup(data.summary?.categories || [], data.summary?.expensesTotalCents || 0)}</section>`;
   }
 
   function entriesPageMarkup(data) {
-    return `${subpageHeader("Últimos lançamentos", "Histórico realizado do espaço atual", `<button class="btn btn-primary" type="button" data-financial-new="income">${icon("plus")} Entrada</button>`)}
+    return `${subpageHeader("Últimos lançamentos", "Histórico realizado do espaço atual", `<button class="btn btn-primary" type="button" data-financial-new="income">${icon("plus")} Entrada</button>`)}${internalNav()}
       <section class="financial-section financial-subpage-card">${latestMarkup(data.entries || [], true)}</section>`;
   }
 
@@ -566,19 +528,23 @@ window.FinanceiroUI = (() => {
           console.warn("[FINANCE_RECONCILIATION_ERROR]", { code: error?.code || "unknown" });
           return [];
         });
-      const data = state.consolidated
-        ? await service.loadConsolidated(state.activeSpaceIds, state.period)
-        : await service.loadDashboard(state.selectedSpaceId, state.period, {
-          trace: financeTrace,
-          onCore: (core) => {
-            if (version !== state.requestVersion || !root()) return;
-            state.dashboard = core;
-            root().classList.remove("is-loading");
-            paint();
-          },
-        });
+      // Caixa, contas e saldos aparecem antes; faturas e cartões completam a mesma tela.
+      const onCore = (core) => {
+        if (version !== state.requestVersion || !root() || keepsFrame) return;
+        state.dashboard = core;
+        state.creditPending = true;
+        root().classList.remove("is-loading");
+        paint();
+      }, keepsFrame = Boolean(state.dashboard && Summary?.mounted(page) && state.shownScope === `${state.activeViewId}|${state.period}`),
+        data = state.consolidated
+        ? await service.loadConsolidated(state.activeSpaceIds, state.period, { onCore })
+        : await service.loadDashboard(state.selectedSpaceId, state.period, { trace: financeTrace, onCore });
       if (version !== state.requestVersion || !root()) return;
       state.dashboard = data;
+      state.creditPending = false;
+      state.staleSince = 0;
+      state.shownScope = `${state.activeViewId}|${state.period}`;
+      keepSnapshot(service);
       paint();
       financeTrace("FINANCE_INIT_DONE", { version, creditAvailable: !data.creditLoadError });
       reconciliationPromise.then(async (results) => {
@@ -589,6 +555,7 @@ window.FinanceiroUI = (() => {
           : await service.loadDashboard(state.selectedSpaceId, state.period);
         if (version !== state.requestVersion || !root()) return;
         state.dashboard = refreshed;
+        keepSnapshot(service);
         paint();
       }).catch((error) => console.warn("[FINANCE_RECONCILIATION_REFRESH_ERROR]", { code: error?.code || "unknown" }));
     } catch (error) {
@@ -598,6 +565,12 @@ window.FinanceiroUI = (() => {
         operation: error.financialContext?.operation || "load",
         path: error.financialContext?.path || "financialSpaces",
       });
+      if (error.code === "permission-denied") snapshot = null;
+      // Sem conexão, o Resumo já exibido continua na tela com o horário da última leitura.
+      else if (snapshot && state.dashboard === snapshot.dashboard && root() && version === state.requestVersion) {
+        state.staleSince = snapshot.at;
+        return paint();
+      }
       state.error = error.code === "permission-denied"
         ? "Não foi possível acessar este espaço financeiro."
         : "Não foi possível carregar seus dados financeiros agora.";
@@ -608,10 +581,21 @@ window.FinanceiroUI = (() => {
     } finally {
       state.loading = false;
       root()?.classList.remove("is-loading");
-      window.lucide?.createIcons();
+      paintIcons();
     }
   }
 
+  function keepSnapshot(service) {
+    const first = state.viewProfile?.views?.some((view) => view.id === "all_spaces") ? "all_spaces" : `space:${service.selectedSpaceId()}`;
+    if (state.activeViewId === first && !state.dashboard.creditLoadError) snapshot = { scope: snapshotScope(), at: Date.now(), period: state.period, view: state.activeViewId, spaceIds: [...state.activeSpaceIds], dashboard: state.dashboard };
+  }
+  function restoreSnapshot() {
+    if (!snapshot || !Summary || !window.FinancialSpaceService || snapshot.scope !== snapshotScope() || snapshot.period !== state.period || Date.now() - snapshot.at > SNAPSHOT_TTL_MS) { snapshot = null; return false; }
+    Object.assign(state, { dashboard: snapshot.dashboard, activeViewId: snapshot.view, activeSpaceIds: [...snapshot.spaceIds], selectedSpaceId: snapshot.spaceIds[0], consolidated: snapshot.spaceIds.length > 1, creditPending: false, staleSince: 0, view: "dashboard", shownScope: `${snapshot.view}|${snapshot.period}` });
+    if (activeSpaces().length !== snapshot.spaceIds.length) { snapshot = null; return false; }
+    paint();
+    return true;
+  }
   const financeAllowed = () => window.PlanLimitService?.canUseFeature('financeAdvanced').ok !== false;
   function showFinanceUpgrade() {
     destroy();
@@ -621,8 +605,16 @@ window.FinanceiroUI = (() => {
     const page = root();
     if (!page || !state.dashboard) return;
     if (!financeAllowed()) return showFinanceUpgrade();
+    const tab = tabOf(state.view), before = Number(page.dataset.financialTab ?? -1), position = TABS.findIndex(([id]) => id === tab);
+    page.dataset.financialView = state.view;
+    page.dataset.financialTab = position;
+    if (state.view === "dashboard") {
+      if (!Summary.mounted(page)) window.FinancialAccountsCarousel?.destroy();
+      paintSummary(page);
+      return arrive(page, before, position);
+    }
+    Summary?.destroy();
     const views = {
-      dashboard: dashboardMarkup,
       institutions: institutionsMarkup,
       institution: institutionDetailMarkup,
       accounts: accountsMarkup,
@@ -633,10 +625,24 @@ window.FinanceiroUI = (() => {
       entries: entriesPageMarkup,
     };
     window.FinancialAccountsCarousel?.destroy();
-    page.innerHTML = (views[state.view] || dashboardMarkup)(state.dashboard);
-    page.dataset.financialView = state.view;
+    page.innerHTML = (views[state.view] || cashflowMarkup)(state.dashboard);
     bindPage();
-    window.lucide?.createIcons();
+    paintIcons();
+    arrive(page, before, position);
+  }
+  // Troca de aba: o marcador desliza e o conteúdo entra pelo lado da aba escolhida.
+  function arrive(page, before, position) {
+    if (before < 0 || before === position) return;
+    const nav = page.querySelector(".financial-tabs-nav");
+    if (nav) {
+      nav.style.setProperty("--from", `${(before - position) * 139}%`);
+      nav.classList.add("is-arriving");
+      requestAnimationFrame(() => requestAnimationFrame(() => nav.classList.remove("is-arriving")));
+    }
+    page.classList.remove("is-entering-left", "is-entering-right");
+    void page.offsetWidth;
+    page.classList.add(before < position ? "is-entering-right" : "is-entering-left");
+    setTimeout(() => page.classList.remove("is-entering-left", "is-entering-right"), 260);
   }
 
   function closeModal() {
@@ -648,7 +654,7 @@ window.FinanceiroUI = (() => {
     modal().innerHTML = `<div class="modal-bg financial-modal-bg"><section class="modal-box financial-sheet ${className}" role="dialog" aria-modal="true">${content}</section></div>`;
     modal().querySelector(".financial-modal-bg").addEventListener("click", (event) => { if (event.target === event.currentTarget) closeModal(); });
     modal().querySelectorAll("[data-financial-close]").forEach((button) => button.onclick = closeModal);
-    window.lucide?.createIcons();
+    paintIcons();
   }
   const sheetHeader = (title, subtitle = "") => `<header class="modal-head"><div><h3>${esc(title)}</h3>${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div><button class="icon-btn" type="button" data-financial-close aria-label="Fechar">${icon("x")}</button></header>`;
 
@@ -916,7 +922,7 @@ window.FinanceiroUI = (() => {
         button.classList.toggle("active", active);
         button.querySelector("i,svg")?.setAttribute("data-lucide", active ? "square-check-big" : "square");
       });
-      window.lucide?.createIcons();
+      paintIcons();
     };
     form.querySelectorAll("[data-account-access]").forEach((button) => button.onclick = () => { accessMode = button.dataset.accountAccess; renderAccess(); });
     form.querySelectorAll("[data-account-space]").forEach((button) => button.onclick = () => { const id = button.dataset.accountSpace; selectedSpaces.has(id) ? selectedSpaces.delete(id) : selectedSpaces.add(id); renderAccess(); });
@@ -946,7 +952,7 @@ window.FinanceiroUI = (() => {
         sheet(`${sheetHeader("Conta parecida encontrada", "Evite repetir a mesma instituição e duplicar o saldo.")}<div class="modal-body"><div class="financial-account-duplicate-list">${error.matches.map((account) => `<article><span>${icon("landmark")}</span><div><b>${esc(account.name)}</b><small>${esc(account.institution || "Conta financeira")} · ${money(Engine.financialAccountBalance(account))} · ${esc(accountScopeLabel(account))}</small></div><button class="btn btn-primary" type="button" data-use-account="${esc(account.id)}" data-account-home="${esc(accountHomeSpaceId(account))}">Usar conta existente</button></article>`).join("")}</div><div class="financial-wizard-info">${icon("info")} Se for outra conta real da mesma instituição, você ainda pode cadastrá-la.</div></div><footer class="modal-foot"><button class="btn btn-light" type="button" data-financial-close>Cancelar</button><button class="btn btn-light" type="button" data-create-similar-account>Criar outra conta</button></footer>`);
         modal().querySelectorAll("[data-use-account]").forEach((button) => button.onclick = async () => { button.disabled = true; try { const account = await service.useExistingFinancialAccount(button.dataset.accountHome, button.dataset.useAccount, { ...payload, targetSpaceId }); closeModal(); Utils.toast("Recurso existente reutilizado sem duplicar o saldo."); if (onCreated) await onCreated(account); else await refresh(); } catch (useError) { Utils.toast(useError.message, true); button.disabled = false; } });
         modal().querySelector("[data-create-similar-account]").onclick = async (createButton) => { createButton.currentTarget.disabled = true; try { const account = await service.createFinancialAccount(targetSpaceId, { ...payload, allowSimilarAccount: true }); closeModal(); Utils.toast("Nova conta criada após confirmação."); if (onCreated) await onCreated(account); else await refresh(); } catch (createError) { Utils.toast(createError.message, true); createButton.currentTarget.disabled = false; } };
-        window.lucide?.createIcons();
+        paintIcons();
       }
     };
   }
@@ -1054,7 +1060,7 @@ window.FinanceiroUI = (() => {
         try { await finishCard(await service.createCreditCard(homeSpaceId, { ...payload, allowSimilarCard: true }), "Novo cartão criado."); }
         catch (createError) { Utils.toast(createError.message, true); event.currentTarget.disabled = false; }
       };
-      window.lucide?.createIcons();
+      paintIcons();
     }, renderCardWizard = () => {
       const accessLabel = draft.accessMode === "all_spaces" ? "Todos os meus espaços" : draft.accessMode === "selected_spaces"
         ? `${draft.allowedFinancialSpaceIds.length} espaços selecionados` : `Somente ${spaces().find((space) => space.id === draft.defaultFinancialSpaceId)?.name || "este espaço"}`;
@@ -1090,7 +1096,7 @@ window.FinanceiroUI = (() => {
           Utils.toast(error.message, true); event.currentTarget.disabled = false;
         }
       };
-      window.lucide?.createIcons();
+      paintIcons();
     };
     renderCardWizard();
   }
@@ -1426,7 +1432,7 @@ window.FinanceiroUI = (() => {
           await refresh();
         } catch (error) { Utils.toast(error.message, true); event.currentTarget.disabled = false; }
       };
-      window.lucide?.createIcons();
+      paintIcons();
     };
     renderWizard();
   }
@@ -1518,7 +1524,7 @@ window.FinanceiroUI = (() => {
           await refresh();
         } catch (error) { Utils.toast(error.message, true); event.currentTarget.disabled = false; }
       };
-      window.lucide?.createIcons();
+      paintIcons();
     };
     restore();
   }
@@ -1628,11 +1634,11 @@ window.FinanceiroUI = (() => {
     form.onsubmit = async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(form)), submit = form.querySelector("[type=submit]"), fromAccount = accountFromChoice(fromAccounts, values.fromFinancialAccountKey), destinationAccounts = await service.listFinancialAccounts(values.toSpaceId), toAccount = accountFromChoice(destinationAccounts, values.toFinancialAccountKey); submit.disabled = true; try { await service.createTransfer(state.selectedSpaceId, values.toSpaceId, { transferId, fromFinancialAccountId: fromAccount?.id, fromFinancialAccountHomeSpaceId: accountHomeSpaceId(fromAccount), toFinancialAccountId: toAccount?.id, toFinancialAccountHomeSpaceId: accountHomeSpaceId(toAccount), amountCents: Engine.moneyInputToCents(values.amount), occurredAt: new Date(`${values.occurredAt}T12:00:00`).toISOString(), description: values.description }); closeModal(); Utils.toast("Transferência registrada sem alterar o resultado."); await refresh(); } catch (error) { Utils.toast(error.message, true); submit.disabled = false; } };
   }
 
-  function bindPage() {
-    const page = root();
+  function bindPage(page = root()) {
     if (!page) return;
-    const context = window.BusinessContext?.get?.() || {};
-    window.FinancialAccountsCarousel?.mount(page.querySelector('.veconi-accounts-carousel'), {
+    const context = window.BusinessContext?.get?.() || {}, carousel = page.querySelector('.veconi-accounts-carousel');
+    // Ao atualizar só uma parte da tela, o carrossel que não mudou continua montado.
+    if (carousel || page === root()) window.FinancialAccountsCarousel?.mount(carousel, {
       scope: JSON.stringify([context.businessId, context.userProfile?.uid, context.business?.workspaceGeneration, state.activeViewId]),
       onDetails: (key) => { state.institutionKey = key; state.view = 'institution'; paint(); },
       onMenu: openInstitutionActions,
@@ -1702,15 +1708,18 @@ window.FinanceiroUI = (() => {
   function bind() {
     if (!financeAllowed()) return showFinanceUpgrade();
     bindPage();
-    refresh();
+    refresh({ silent: restoreSnapshot() });
   }
-  function destroy() { state.requestVersion += 1; state.viewInitialized = false; window.FinancialAccountsCarousel?.destroy(); closeModal(); }
+  function destroy() { state.requestVersion += 1; state.viewInitialized = false; window.FinancialAccountsCarousel?.destroy(); Summary?.destroy(); closeModal(); }
   function resume() { if (root()) refresh({ silent: true }); }
 
   addEventListener("financial-data-changed", () => { if (root() && !state.loading) refresh({ silent: true }); });
   addEventListener("financial-space-metadata-changed", () => { if (root() && !state.loading) refresh({ silent: true }); });
   addEventListener("financial-service-ready", () => { if (root() && !state.loading) refresh(); });
   addEventListener("app-resumed", () => { if (window.Router?.atual?.() === "financeiro") resume(); });
+  // Ajustes de troca confirmados mudam vendas e lucro: só esses indicadores são redesenhados.
+  addEventListener("sale-exchange-metrics-updated", () => { if (root() && state.view === "dashboard" && state.dashboard && Summary?.mounted(root())) paint(); });
+  addEventListener("firebase-session-cleared", () => { snapshot = null; });
   addEventListener("business-context-changed", () => { if(root() && !financeAllowed()) showFinanceUpgrade(); });
   return { render, bind, refresh, destroy, resume, state: () => structuredClone(state), openEntryForm, openSpaces };
 })();

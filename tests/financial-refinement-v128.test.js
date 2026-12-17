@@ -39,7 +39,7 @@ test("visões salvas são filtros pessoais com padrão, última visão e favorit
 });
 
 test("ações ambíguas saem do topo e ficam vinculadas ao cartão", () => {
-  const cardsMarkup = ui.slice(ui.indexOf("const creditCardMarkup"), ui.indexOf("function dashboardMarkup"));
+  const cardsMarkup = ui.slice(ui.indexOf("const creditCardMarkup"), ui.indexOf("function summaryView"));
   assert.doesNotMatch(cardsMarkup, /data-financial-adjust-any-invoice/);
   assert.doesNotMatch(cardsMarkup, /data-financial-pay-any-invoice/);
   assert.match(cardsMarkup, /data-financial-card-action="invoice"/);

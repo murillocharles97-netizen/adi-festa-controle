@@ -1,0 +1,291 @@
+/* Resumo do Financeiro. Carregado sob demanda com js/financial-summary.js.
+   Cores, raios e sombras vêm dos tokens --vf-*; só as barras do gráfico têm passos próprios,
+   escolhidos para continuarem distintas para quem não separa verde de vermelho. */
+.fsum {
+  --fsum-in: #5a9e2a; --fsum-out: #c4264a; --fsum-line: var(--vf-chart);
+  container: fsum / inline-size;
+  grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0;
+  color: var(--vf-text); font-size: 14px; line-height: 1.4;
+}
+html[data-theme="dark"] .fsum { --fsum-in: #72ad40; --fsum-out: #d4435a; }
+.financial-page[data-financial-view="dashboard"]:has(> .fsum) { max-width: 1480px; }
+.fsum :is(h2, h3, p, dl, dd, ul) { margin: 0; }
+.fsum :is(ul) { padding: 0; list-style: none; }
+.fsum h2 { color: var(--vf-ink); font-size: 16px; font-weight: 750; letter-spacing: -.01em; line-height: 1.3; }
+.fsum button { font: inherit; color: inherit; cursor: pointer; }
+.fsum svg[data-lucide], .fsum svg.lucide { width: 18px; height: 18px; flex: none; }
+.fsum :is(button, summary, .fsum-chart):focus-visible { outline: 2px solid var(--vf-brand-deep); outline-offset: 2px; }
+.fsum :is(.fsum-flow, .fsum-position, .fsum-cards, .fsum-day, .fsum-due, .fsum-others, .fsum-spaces, .fsum-kpis):not(:empty) { min-width: 0; border: 1px solid var(--vf-line); border-radius: var(--vf-radius-lg); background: var(--vf-surface); box-shadow: var(--vf-shadow-1); }
+.fsum [data-part]:empty { display: none; }
+.fsum header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fsum .is-negative { color: var(--vf-neg); }
+.fsum .is-warn { color: var(--vf-warn); }
+.fsum .fsum-link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin-block: -10px; padding: 0 2px; border: 0; background: none; color: var(--vf-accent-text); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.fsum-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.fsum-empty { padding: 14px 0 4px; color: var(--vf-text-2); font-size: 13px; }
+
+/* No celular os blocos seguem uma coluna só, na ordem definida no fim do arquivo. */
+.fsum :is(.fsum-body, .fsum-main, .fsum-side, .fsum-lists) { display: contents; }
+
+/* Cabeçalho: abas, Espaço, período e lançamento */
+.fsum-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: center; }
+.fsum-nav, .fsum-context { min-width: 0; }
+.fsum-context .financial-compact-context > button { min-height: 44px; border-color: var(--vf-line); background: var(--vf-surface); color: var(--vf-text); box-shadow: none; font-size: 13px; font-weight: 700; }
+.fsum-context .financial-compact-context > button > svg { color: var(--vf-accent-text); }
+.financial-compact-context .is-short { display: none; }
+@media (max-width: 520px) {
+  .financial-page .financial-compact-context { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+  .financial-compact-context .is-long { display: none; }
+  .financial-compact-context .is-short { display: inline; }
+}
+@media (max-width: 350px) { .fsum .financial-compact-context button > svg:last-child { display: none; } }
+.fsum-new { position: relative; display: none; }
+.fsum .fsum-new-button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px 0 14px; border: 0; border-radius: var(--vf-radius); background: var(--vf-brand); color: var(--vf-on-brand); font-weight: 750; }
+.fsum .fsum-new-button:hover { background: color-mix(in srgb, var(--vf-brand) 88%, var(--vf-ink)); }
+.fsum-menu { position: absolute; z-index: 30; right: 0; top: calc(100% + 6px); display: grid; width: 232px; padding: 6px; border: 1px solid var(--vf-line-strong); border-radius: var(--vf-radius); background: var(--vf-surface); box-shadow: var(--vf-shadow-2); transform-origin: 100% 0; animation: fsum-open 140ms var(--vf-ease); }
+.fsum-menu[hidden] { display: none; }
+.fsum-menu button { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--vf-radius-sm); background: none; text-align: left; }
+.fsum-menu button:is(:hover, :focus-visible) { background: var(--vf-surface-3); }
+.fsum-menu svg { color: var(--vf-accent-text); }
+.fsum-alert p { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 8px 14px; border: 1px solid var(--vf-warn-line); border-radius: var(--vf-radius); background: var(--vf-warn-soft); color: var(--vf-warn); font-size: 13px; }
+.fsum-alert span { flex: 1 1 220px; }
+
+/* Indicadores do período: uma faixa única, separada por linhas */
+.fsum-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: hidden; }
+.fsum-kpi { display: grid; grid-template-rows: auto auto 1fr; align-content: start; gap: 2px; min-width: 0; padding: 12px 14px 13px; border-top: 1px solid var(--vf-line); border-left: 1px solid var(--vf-line); margin: -1px 0 0 -1px; }
+.fsum-kpi h3 { color: var(--vf-text-2); font-size: 13px; font-weight: 600; line-height: 1.3; }
+.fsum-value { overflow-wrap: anywhere; color: var(--vf-ink); font-size: 20px; font-weight: 750; letter-spacing: -.025em; line-height: 1.25; }
+.fsum-value.is-text { font-size: 17px; letter-spacing: -.01em; }
+.fsum-kpi p { color: var(--vf-text-2); font-size: 12px; line-height: 1.35; }
+.fsum-kpi p b { font-weight: 750; }
+.fsum-kpi .is-up { color: var(--vf-pos); }
+.fsum-kpi .is-down { color: var(--vf-neg); }
+.fsum-value.is-changed { animation: fsum-flash 700ms var(--vf-ease); }
+.fsum .fsum-spark { display: none; width: 100%; height: 30px; overflow: visible; }
+.fsum-spark path { fill: none; stroke: var(--fsum-line); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.fsum-spark .is-before { stroke: var(--vf-line-strong); stroke-width: 1.5; }
+
+/* Movimentação: a maior área da tela */
+.fsum-flow { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px 14px 10px; }
+.fsum-flow > header { align-items: flex-end; flex-wrap: wrap; gap: 6px 24px; }
+.fsum-flow > header .fsum-value { font-size: 27px; }
+.fsum-flow > header dl { display: flex; gap: 20px; }
+.fsum-flow > header dt { display: flex; align-items: center; gap: 6px; color: var(--vf-text-2); font-size: 12px; }
+.fsum-flow > header dd { color: var(--vf-ink); font-size: 15px; font-weight: 700; }
+.fsum-modes { --at: 0; position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, auto)); padding: 3px; border-radius: 12px; background: var(--vf-surface-3); }
+.fsum-modes button { min-height: 44px; padding: 0 8px; border: 0; border-radius: 9px; background: none; color: var(--vf-text-2); font-size: 13px; font-weight: 700; white-space: nowrap; transition: background-color 180ms var(--vf-ease), color 180ms var(--vf-ease), box-shadow 180ms var(--vf-ease); }
+.fsum-modes button[aria-pressed="true"] { background: var(--vf-surface); color: var(--vf-ink); box-shadow: 0 1px 2px rgba(11, 39, 48, .12), 0 4px 10px -6px rgba(11, 39, 48, .3); }
+html[data-theme="dark"] .fsum-modes button[aria-pressed="true"] { background: color-mix(in srgb, var(--vf-brand) 20%, var(--vf-surface)); }
+.fsum-modes span { display: none; }
+.fsum-chart { position: relative; contain: layout style; height: 312px; border-radius: 10px; cursor: crosshair; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.fsum .fsum-chart > svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.fsum-chart text { fill: var(--vf-text-2); font-size: 12px; font-family: inherit; font-feature-settings: var(--vf-num); }
+.fsum-axes line { stroke: var(--vf-line); stroke-width: 1; shape-rendering: crispEdges; }
+.fsum-axes line.is-zero { stroke: var(--vf-line-strong); }
+.fsum-axes text { text-anchor: end; }
+.fsum-axes .fsum-axis-title { text-anchor: start; font-weight: 600; }
+.fsum-days text { text-anchor: middle; }
+.fsum-days .is-today { fill: var(--vf-ink); font-weight: 750; }
+.fsum-ahead { fill: var(--vf-surface-2); }
+html[data-theme="dark"] .fsum-ahead { fill: color-mix(in srgb, var(--vf-surface-3) 55%, transparent); }
+.fsum-guide { stroke: var(--vf-text-3); stroke-width: 1; shape-rendering: crispEdges; }
+.fsum-bars .is-in { fill: var(--fsum-in); }
+.fsum-bars .is-out { fill: var(--fsum-out); }
+.fsum-bars g { transition: opacity 140ms linear; }
+.fsum-bars .is-ahead .is-in { fill: color-mix(in srgb, var(--fsum-in) 26%, var(--vf-surface)); stroke: var(--fsum-in); stroke-width: 1; stroke-dasharray: 3 2; }
+.fsum-bars .is-ahead .is-out { fill: color-mix(in srgb, var(--fsum-out) 26%, var(--vf-surface)); stroke: var(--fsum-out); stroke-width: 1; stroke-dasharray: 3 2; }
+.fsum-chart:has(.fsum-tip.is-open) .fsum-bars g:not(.is-active) { opacity: .5; }
+.fsum-real, .fsum-dots { fill: none; stroke: var(--fsum-line); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fsum-dots { stroke-dasharray: 1 6; stroke-width: 2.5; }
+.fsum-area { fill: var(--fsum-line); opacity: .1; }
+.fsum-dot { fill: var(--fsum-line); stroke: var(--vf-surface); stroke-width: 2; }
+.fsum-dot.is-ahead { fill: var(--vf-surface); stroke: var(--fsum-line); }
+.fsum-tip { position: absolute; z-index: 2; top: 20px; left: 0; display: flex; gap: 8px; align-items: baseline; width: max-content; padding: 4px 10px; border-radius: 9px; background: var(--vf-tip-bg); color: var(--vf-tip-text); font-size: 12px; line-height: 1.4; pointer-events: none; white-space: nowrap; transition: transform 120ms var(--vf-ease); }
+.fsum-tip[hidden] { display: none; }
+.fsum-tip b { font-weight: 600; }
+.fsum-tip strong { font-weight: 750; font-feature-settings: var(--vf-num); }
+.fsum-tip.is-open { display: grid; gap: 5px; align-items: center; padding: 10px 12px; box-shadow: var(--vf-shadow-2); }
+.fsum-tip.is-open b { margin-bottom: 2px; }
+.fsum-tip.is-open span { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.fsum-tip small { color: inherit; font-size: 12px; opacity: .82; }
+.fsum-key { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--vf-text-3); }
+.fsum-key.is-in { background: var(--fsum-in); }
+.fsum-key.is-out { background: var(--fsum-out); }
+.fsum-key.is-line { height: 2px; width: 14px; border-radius: 2px; background: var(--fsum-line); }
+.fsum-key.is-dots { height: 0; width: 14px; border-radius: 0; border-top: 2px dotted var(--fsum-line); background: none; }
+.fsum-key.is-ahead { border: 1px dashed var(--vf-text-3); background: none; }
+.fsum-tip .fsum-key:is(.is-in, .is-out) { width: 3px; height: 12px; border-radius: 2px; justify-self: center; }
+.fsum-tip .fsum-key:is(.is-line, .is-dots) { width: 12px; }
+.fsum-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--vf-text-2); font-size: 12px; }
+.fsum-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.fsum-note { max-width: 76ch; color: var(--vf-text-2); font-size: 12px; line-height: 1.45; }
+.fsum-table { border-top: 1px solid var(--vf-line); }
+.fsum-table summary { display: flex; align-items: center; min-height: 44px; color: var(--vf-accent-text); font-size: 13px; font-weight: 700; cursor: pointer; }
+.fsum-table > div { overflow-x: auto; }
+.fsum-table table { width: 100%; border-collapse: collapse; font-size: 13px; font-feature-settings: var(--vf-num); }
+.fsum-table :is(th, td) { padding: 8px 10px; border-top: 1px solid var(--vf-line); text-align: right; white-space: nowrap; font-weight: 500; }
+.fsum-table th:first-child { text-align: left; padding-left: 0; }
+.fsum-table thead th { border: 0; color: var(--vf-text-2); font-weight: 600; font-size: 12px; }
+.fsum-table .is-ahead { color: var(--vf-text-2); }
+.fsum.is-calm .fsum-chart { height: 176px; }
+
+/* Ações rápidas (celular e tablet; no computador ficam em "+ Lançamento") */
+.fsum-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.fsum-actions button { display: grid; justify-items: center; align-content: center; gap: 5px; min-height: 64px; padding: 8px 4px; border: 1px solid var(--vf-line); border-radius: var(--vf-radius); background: var(--vf-surface); color: var(--vf-text); font-size: 12px; font-weight: 700; transition: transform 120ms var(--vf-ease), background-color 120ms linear; }
+.fsum-actions .is-wide { grid-column: 1 / -1; grid-auto-flow: column; justify-content: center; gap: 8px; min-height: 44px; }
+.fsum-actions button:active { transform: scale(.97); background: var(--vf-surface-3); }
+.fsum-actions svg { color: var(--vf-accent-text); }
+
+/* Posição financeira */
+.fsum-position, .fsum-others { display: grid; align-content: start; gap: 4px; padding: 16px; }
+.fsum-position > .fsum-value { font-size: 27px; }
+.fsum-position > p { color: var(--vf-text-2); font-size: 12px; }
+.fsum-position dl { margin-top: 8px; }
+.fsum-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 52px; padding: 8px 0; border-top: 1px solid var(--vf-line); }
+.fsum-row:last-child { padding-bottom: 0; }
+.fsum-row dt { min-width: 0; color: var(--vf-text); font-weight: 600; }
+.fsum-row small { display: block; color: var(--vf-text-2); font-size: 12px; font-weight: 500; }
+.fsum-row small.is-warn { color: var(--vf-warn); }
+.fsum-row dd { flex: none; font-weight: 750; }
+.fsum-row .fsum-value { font-size: 16px; letter-spacing: -.015em; }
+.fsum-wait { display: block; width: 76px; height: 14px; border-radius: 7px; background: linear-gradient(90deg, var(--vf-surface-3) 30%, var(--vf-line) 50%, var(--vf-surface-3) 70%) 0 0 / 240% 100%; animation: fsum-wait 1.2s linear infinite; }
+
+/* Contas e cartões: o carrossel existente, na largura da coluna */
+.fsum-cards:not(:empty) { overflow: hidden; }
+.fsum-cards .financial-home-institutions { margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0; background: none !important; box-shadow: none !important; }
+.fsum-cards .financial-home-institutions > .vac-section-head { flex-wrap: nowrap; align-items: center; margin: 0 !important; padding: 14px 16px 0; }
+.fsum-cards .vac-section-head > div:first-child { flex: 1 1 auto; }
+.fsum-cards .vac-section-head h2 { margin: 0; font-size: 16px; white-space: nowrap; }
+.fsum-cards .vac-section-head p { display: none; }
+.fsum-cards .vac-section-actions { flex: none; flex-wrap: nowrap; width: auto; gap: 4px; }
+.fsum-cards .vac-section-actions button { min-height: 44px; margin-block: -10px; padding: 0 6px; border: 0 !important; background: none !important; color: var(--vf-accent-text) !important; font-size: 13px !important; font-weight: 700; }
+.fsum-cards .vac-section-actions [data-vac-customize] { width: 44px; justify-content: center; padding: 0; font-size: 0 !important; gap: 0 !important; }
+.fsum-cards .vac-section-actions svg { width: 17px; height: 17px; }
+.fsum-cards .veconi-accounts-carousel .vac-pagination :is(span, small) { font-size: 12px; }
+.fsum-cards .veconi-accounts-carousel .vac-navigation > button { width: 44px; height: 44px; }
+.fsum-cards .veconi-accounts-carousel .vac-navigation { gap: 16px; }
+.fsum-cards .veconi-accounts-carousel { --vac-width: min(78cqi, 316px); margin-inline: 0; }
+.fsum-cards .veconi-accounts-carousel .vac-track { padding-block: 14px 16px; }
+.fsum-cards .veconi-accounts-carousel .vac-card { min-height: 268px; padding: 18px; }
+.fsum-cards .veconi-accounts-carousel .vac-primary { margin: 16px 0 12px; }
+.fsum-cards .veconi-accounts-carousel .vac-primary strong { font-size: 26px; }
+.fsum-cards .veconi-accounts-carousel .vac-watermark { top: 96px; }
+.fsum-cards-wait { display: grid; place-items: center; min-height: 300px; color: var(--vf-text-2); font-size: 13px; }
+
+/* Movimentações do dia e próximos compromissos */
+.fsum :is(.fsum-day, .fsum-due) { padding: 14px 16px 10px; }
+.fsum .fsum-day > header b { font-size: 15px; font-weight: 750; white-space: nowrap; }
+.fsum-list { margin-top: 8px !important; }
+.fsum-list li + li { border-top: 1px solid var(--vf-line); }
+.fsum-list button { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 8px 0; border: 0; border-radius: 8px; background: none; text-align: left; }
+.fsum-list button:hover b { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.fsum-list time { display: grid; justify-items: center; line-height: 1.1; }
+.fsum-list time b { color: var(--vf-ink); font-size: 18px; font-weight: 750; text-decoration: none !important; }
+.fsum-list time small { font-size: 12px; }
+.fsum-list span { min-width: 0; }
+/* Sem reticências: nome e vencimento quebram em duas linhas quando falta largura. */
+.fsum-list span > b { display: block; color: var(--vf-text); font-weight: 650; overflow-wrap: anywhere; }
+.fsum-list small { display: block; color: var(--vf-text-2); font-size: 12px; overflow-wrap: anywhere; }
+.fsum-list small.is-warn { color: var(--vf-warn); font-weight: 650; }
+.fsum .fsum-list small svg { display: inline-block; width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
+.fsum-list em { color: var(--vf-ink); font-style: normal; font-weight: 750; font-feature-settings: var(--vf-num); white-space: nowrap; }
+.fsum-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--vf-surface-3); color: var(--vf-text-2); }
+.fsum-mark.is-in { background: color-mix(in srgb, var(--fsum-in) 15%, var(--vf-surface)); color: color-mix(in srgb, var(--fsum-in) 78%, var(--vf-ink)); }
+.fsum-mark.is-out { background: color-mix(in srgb, var(--fsum-out) 13%, var(--vf-surface)); color: color-mix(in srgb, var(--fsum-out) 78%, var(--vf-ink)); }
+.fsum-day.is-swapped > * { animation: fsum-swap 200ms var(--vf-ease); }
+
+/* Espaços */
+.fsum .fsum-spaces { padding: 14px 16px 16px; }
+.fsum-spaces > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin-top: 10px; }
+.fsum-spaces > div button { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 56px; padding: 8px 14px; border: 1px solid var(--vf-line); border-radius: var(--vf-radius-sm); background: var(--vf-surface-2); text-align: left; }
+.fsum-spaces > div button:hover { border-color: var(--vf-brand-deep); }
+.fsum-spaces span { min-width: 0; }
+.fsum-spaces :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fsum-spaces b { font-weight: 650; }
+.fsum-spaces small { color: var(--vf-text-2); font-size: 13px; }
+.fsum-spaces svg { color: var(--vf-accent-text); }
+
+/* Abas do Financeiro (todas as telas) e atalhos dentro de cada aba */
+.financial-page .financial-tabs-nav { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; width: 100%; margin: 0; padding: 0; border: 0; border-bottom: 1px solid var(--vf-line); border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+.financial-page .financial-tabs-nav button { position: relative; min-height: 46px; padding: 0 10px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--vf-text-2); font-size: 14px; font-weight: 650; }
+.financial-page .financial-tabs-nav button:hover { color: var(--vf-ink); }
+.financial-page .financial-tabs-nav button[aria-current="page"] { color: var(--vf-ink); font-weight: 750; }
+.financial-page .financial-tabs-nav button::after { content: ""; position: absolute; right: 14%; bottom: -1px; left: 14%; height: 3px; border-radius: 3px 3px 0 0; background: var(--vf-brand-deep); opacity: 0; transform: translateX(var(--from, 0)) scaleX(.6); }
+.financial-page .financial-tabs-nav button[aria-current="page"]::after { opacity: 1; transform: none; transition: transform 240ms var(--vf-ease); }
+.financial-page .financial-tabs-nav.is-arriving button[aria-current="page"]::after { transform: translateX(var(--from, 0)); transition: none; }
+.financial-page .financial-subtabs { grid-column: 1 / -1; display: flex; gap: 8px; overflow-x: auto; padding: 2px; scrollbar-width: none; }
+.financial-page .financial-subtabs::-webkit-scrollbar { display: none; }
+.financial-page .financial-subtabs button { flex: none; min-height: 40px; padding: 0 14px; border: 1px solid var(--vf-line); border-radius: 20px; background: var(--vf-surface); color: var(--vf-text-2); font-size: 13px; font-weight: 650; }
+.financial-page .financial-subtabs button[aria-current="page"] { border-color: var(--vf-brand-deep); background: var(--vf-brand-soft); color: var(--vf-accent-text); }
+.financial-page > .financial-tabs-nav { grid-column: 1 / -1; }
+.financial-page.is-entering-right > :not(.financial-tabs-nav):not(.fsum), .financial-page.is-entering-right .fsum > :not(.fsum-bar) { animation: fsum-right 200ms var(--vf-ease); }
+.financial-page.is-entering-left > :not(.financial-tabs-nav):not(.fsum), .financial-page.is-entering-left .fsum > :not(.fsum-bar) { animation: fsum-left 200ms var(--vf-ease); }
+
+/* Entrada do gráfico: a linha se desenha e as barras crescem do zero, uma vez por período */
+.fsum-chart.is-entering .fsum-real { stroke-dasharray: 1; animation: fsum-draw 640ms var(--vf-ease) both; }
+.fsum-chart.is-entering .fsum-area, .fsum-chart.is-entering .fsum-dots, .fsum-chart.is-entering .fsum-dot { animation: fsum-show 320ms 420ms linear both; }
+.fsum-chart.is-entering .fsum-bars path { transform-box: fill-box; animation: fsum-grow 360ms calc(var(--i) * 10ms) var(--vf-ease) both; }
+.fsum-chart.is-entering .fsum-bars .is-in { transform-origin: 50% 100%; }
+.fsum-chart.is-entering .fsum-bars .is-out { transform-origin: 50% 0; }
+@keyframes fsum-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes fsum-grow { from { transform: scaleY(0); } }
+@keyframes fsum-show { from { opacity: 0; } }
+@keyframes fsum-open { from { opacity: 0; transform: scale(.96) translateY(-4px); } }
+@keyframes fsum-swap { from { opacity: 0; transform: translateY(5px); } }
+@keyframes fsum-right { from { opacity: 0; transform: translateX(14px); } }
+@keyframes fsum-left { from { opacity: 0; transform: translateX(-14px); } }
+@keyframes fsum-flash { 30% { color: var(--vf-accent-text); } }
+@keyframes fsum-wait { to { background-position: -140% 0; } }
+
+/* Celular: o fluxo vem primeiro, depois os indicadores comerciais */
+@container fsum (max-width: 639px) {
+  .fsum-bar { order: 0; } .fsum-alert { order: 1; } .fsum-flow { order: 2; } .fsum-kpis { order: 3; } .fsum-actions { order: 4; } .fsum-position { order: 5; }
+  .fsum-cards { order: 6; } .fsum-day { order: 7; } .fsum-due { order: 8; } .fsum-others { order: 9; } .fsum-spaces { order: 10; }
+  .fsum-kpis[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container fsum (min-width: 1000px) { .fsum-modes button { min-height: 38px; } }
+@container fsum (min-width: 480px) { .fsum-modes span { display: inline; } .fsum-modes { justify-self: start; } .fsum-modes button { padding-inline: 16px; } }
+@container fsum (min-width: 640px) {
+  .fsum-bar { grid-template-columns: minmax(0, 1fr) auto; }
+  .fsum-nav { grid-column: 1 / -1; }
+  .fsum-new { display: block; }
+  .fsum-actions { display: none; }
+  .fsum-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .fsum-kpis[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fsum-chart { height: 356px; }
+  .fsum-flow { padding: 18px 20px 10px; }
+  .fsum-position dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); column-gap: 24px; }
+  .fsum-cards .veconi-accounts-carousel { --vac-width: 316px; }
+  .fsum .fsum-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+}
+@container fsum (min-width: 640px) and (max-width: 999px) {
+  .fsum-bar { order: 0; } .fsum-alert { order: 1; } .fsum-kpis { order: 2; } .fsum-flow { order: 3; } .fsum-position { order: 4; } .fsum-cards { order: 5; } .fsum-lists { order: 6; } .fsum-others { order: 7; } .fsum-spaces { order: 8; }
+}
+@container fsum (min-width: 900px) {
+  .fsum-bar { grid-template-columns: minmax(320px, 440px) minmax(0, 1fr) auto; }
+  .fsum-nav { grid-column: auto; }
+  .fsum-context { justify-self: end; width: min(100%, 420px); }
+  .fsum-nav .financial-tabs-nav { border-bottom-color: transparent; }
+}
+/* Computador: gráfico ocupa a maior área; saldos, contas e cartões ficam ao lado */
+@container fsum (min-width: 1000px) {
+  .fsum .fsum-body { display: grid; grid-template-columns: minmax(0, 1fr) clamp(330px, 27cqi, 380px); gap: 14px; align-items: start; }
+  .fsum :is(.fsum-main, .fsum-side) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; min-width: 0; }
+  .fsum-kpi { padding: 14px 18px; }
+  .fsum-kpi .fsum-value { font-size: 23px; }
+  .fsum .fsum-spark { display: block; align-self: end; margin-top: 8px; }
+  .fsum-chart { height: 392px; }
+  .fsum-position dl { display: block; }
+  .fsum-cards .veconi-accounts-carousel { --vac-width: min(80cqi, 290px); }
+}
+@media (max-width: 780px) {
+  .fsum { gap: 12px; }
+  .financial-page .financial-tabs-nav button { padding: 0 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fsum *, .fsum *::before, .fsum *::after, .financial-page.is-entering-right > *, .financial-page.is-entering-left > * { animation: none !important; transition: none !important; }
+}
+@media (forced-colors: active) {
+  .fsum-bars :is(.is-in, .is-out) { forced-color-adjust: none; }
+  .fsum-key { forced-color-adjust: none; }
+}

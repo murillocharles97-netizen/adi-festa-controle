@@ -17,10 +17,11 @@ function engine() {
 test("Home inicia sempre consolidada e oferece quatro conceitos financeiros distintos", () => {
   assert.match(ui, /\? "all_spaces"/);
   assert.match(ui, /state\.view = "dashboard"/);
-  for (const label of ["Saldo disponível", "Faturas do mês", "Contas a pagar", "Resultado do mês"]) assert.match(ui, new RegExp(label));
-  assert.match(ui, /Sem repetir faturas/);
-  assert.match(ui, /if \(state\.activeViewId === "all_spaces"\) return consolidatedHomeMarkup/);
-  assert.doesNotMatch(ui.match(/function consolidatedHomeMarkup[\s\S]*?\n  }/)?.[0] || "", /financial-quick-actions/);
+  // Finance Fase 1: a Home virou o Resumo (js/financial-summary.js), com os mesmos conceitos separados.
+  const summary = read("js/financial-summary.js");
+  for (const label of ["Disponível agora", "A receber", "A pagar", "Fluxo de caixa realizado"]) assert.match(summary, new RegExp(label));
+  assert.match(summary, /Não inclui limite de cartão nem valores a receber/);
+  assert.match(ui, /if \(state\.view === "dashboard"\)/);
 });
 
 test("contas têm tipos formais, saldo projetado e investimentos podem ficar fora do disponível", () => {
@@ -113,7 +114,7 @@ test("contexto de visão e período permanece compacto no mobile", () => {
 
 test("próximas obrigações incluem faturas, não compras de cartão", () => {
   assert.match(ui, /entityType === "credit_card_invoice"/);
-  assert.match(ui, /Fatura de cartão/);
+  assert.match(read("js/financial-summary.js"), /entityType === "credit_card_invoice"/);
   assert.match(service, /pendingAccounts = payables\.filter\(\(entry\) => entry\.entityType !== "credit_card_invoice"\)/);
   assert.match(service, /invoiceTotalCents/);
   assert.match(service, /pendingAccountsCents/);

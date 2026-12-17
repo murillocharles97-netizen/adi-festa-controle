@@ -208,7 +208,7 @@ test("compra compartilhada preserva espaço da compra e home da fatura", () => {
 
 test("frontend, persistência e rules publicam o domínio V2 sem listener global", () => {
   const service = fs.readFileSync("js/firebase/financial-space-service.js", "utf8"),
-    ui = fs.readFileSync("js/financial-ui.js", "utf8"), rules = fs.readFileSync("firestore.rules", "utf8");
+    ui = fs.readFileSync("js/financial-ui.js", "utf8") + fs.readFileSync("js/financial-summary.js", "utf8"), rules = fs.readFileSync("firestore.rules", "utf8");
   for (const token of ["financialAccounts", "creditCards", "creditCardInvoices", "creditCardPurchases", "creditCardInvoicePayments", "creditCardAdjustments"])
     assert.match(service, new RegExp(token));
   assert.match(service, /cashFlowEffect:\s*false/);

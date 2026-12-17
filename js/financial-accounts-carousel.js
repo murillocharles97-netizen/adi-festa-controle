@@ -83,12 +83,24 @@
   const mod=(value,count)=>((value%count)+count)%count;
   function mount(root,{scope='',onDetails=()=>{},onMenu=()=>{},onAppearance=()=>{}}={}){
     dispose();if(!root)return;
-    const track=root.querySelector('.vac-track'),slides=[...root.querySelectorAll('.vac-slide')],abort=new AbortController(),signal=abort.signal;
+    const track=root.querySelector('.vac-track'),slides=[...root.querySelectorAll('.vac-slide')],cards=slides.map(s=>s.querySelector('.vac-card')||s),positions=[],abort=new AbortController(),signal=abort.signal;
     if(memory.scope!==scope){memory.scope=scope;memory.key='';}
     const count=Number(root.dataset.count),pad=Number(root.dataset.pad),logical=i=>mod(i-pad,count);
     let active=pad+Math.max(0,slides.slice(pad,pad+count).findIndex(s=>s.dataset.carouselKey===memory.key)),timer,frame,animation,rebaseFrame,drag=null,suppressUntil=0;
-    const centers=()=>slides.map(s=>s.offsetLeft+s.offsetWidth/2-track.clientWidth/2);
-    const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Medido uma vez por largura: rolar não força novo cálculo de layout a cada quadro.
+    let layout=null;const centers=()=>layout||=slides.map(s=>s.offsetLeft+s.offsetWidth/2-track.clientWidth/2);
+    const motion=matchMedia('(prefers-reduced-motion: reduce)'),reduced=()=>motion.matches;
+    // Profundidade contínua: escala, giro e opacidade seguem a posição do dedo, sem esperar o encaixe.
+    function depth(position=track.scrollLeft){
+      if(count===1||reduced())return root.classList.remove('has-depth');
+      const all=centers(),step=all[1]-all[0]||1;root.classList.add('has-depth');
+      slides.forEach((s,i)=>place(i,(all[i]-position)/step));
+    }
+    // No cartão, e não no slide: com @property sem herança, só ele é recalculado a cada quadro.
+    function place(i,value){
+      const p=Math.max(-1.4,Math.min(1.4,value)).toFixed(2);if(positions[i]===p)return;positions[i]=p;
+      cards[i].style.setProperty('--vac-p',p);cards[i].style.setProperty('--vac-d',Math.abs(p).toFixed(2));
+    }
     function update(index){
       active=index;memory.key=slides[index].dataset.carouselKey;
       slides.forEach((s,i)=>{s.classList.toggle('is-active',i===index);s.classList.toggle('is-neighbor',Math.abs(i-index)===1);s.setAttribute('aria-current',i===index?'true':'false');s.setAttribute('aria-hidden',i===index?'false':'true');s.tabIndex=i===index?0:-1;s.querySelectorAll('button').forEach(b=>b.tabIndex=i===index?0:-1);});
@@ -99,7 +111,7 @@
       if(!pad||active>=pad&&active<pad+count)return;
       const target=pad+logical(active),delta=centers()[target]-centers()[active];
       const focused=slides[active].contains(track.ownerDocument.activeElement);
-      track.classList.add('is-rebasing');update(target);track.scrollLeft+=delta;
+      track.classList.add('is-rebasing');update(target);track.scrollLeft+=delta;depth();
       if(drag)drag.left+=delta;
       if(focused)slides[active].focus({preventScroll:true});
       // Equivalent visual copies exchange places in the SAME paint. Disabling
@@ -112,13 +124,15 @@
       cancelAnimationFrame(animation);clearTimeout(timer);
       if(pad&&(index<3||index>slides.length-4)){const previous=active;rebase();index+=active-previous;}
       index=Math.max(0,Math.min(slides.length-1,index));
-      const from=track.scrollLeft,to=centers()[index];update(index);
-      if(!animate||reduced()||Math.abs(from-to)<1){track.classList.remove('is-moving');track.scrollLeft=to;rebase();return;}
+      // Ler e rolar antes de trocar classes: a página não é recalculada duas vezes.
+      const from=track.scrollLeft,to=centers()[index];
+      if(!animate||reduced()||Math.abs(from-to)<1){track.scrollLeft=to;track.classList.remove('is-moving');update(index);depth(to);rebase();return;}
+      update(index);
       track.classList.add('is-moving');const start=performance.now();
-      const tick=now=>{const t=Math.min(1,(now-start)/300);track.scrollLeft=from+(to-from)*easing(t);if(t<1)animation=requestAnimationFrame(tick);else{track.classList.remove('is-moving');track.scrollLeft=to;update(index);rebase();}};
+      const tick=now=>{const t=Math.min(1,(now-start)/300),left=from+(to-from)*easing(t);track.scrollLeft=left;depth(left);if(t<1)animation=requestAnimationFrame(tick);else{track.classList.remove('is-moving');track.scrollLeft=to;update(index);rebase();}};
       animation=requestAnimationFrame(tick);
     }
-    track.addEventListener('scroll',()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(!track.classList.contains('is-moving')){update(nearest(centers(),track.scrollLeft));if(pad&&(active<3||active>slides.length-4))rebase();}});clearTimeout(timer);timer=setTimeout(()=>{if(!drag&&!track.classList.contains('is-moving'))go(nearest(centers(),track.scrollLeft));},140);},{passive:true,signal});
+    track.addEventListener('scroll',()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(!track.classList.contains('is-moving')){const left=track.scrollLeft;depth(left);update(nearest(centers(),left));if(pad&&(active<3||active>slides.length-4))rebase();}});clearTimeout(timer);timer=setTimeout(()=>{if(!drag&&!track.classList.contains('is-moving'))go(nearest(centers(),track.scrollLeft));},140);},{passive:true,signal});
     root.addEventListener('click',e=>{const slide=e.target.closest('.vac-slide');if(performance.now()<suppressUntil){e.preventDefault();return;}if(slide){const i=slides.indexOf(slide);if(i!==active){e.preventDefault();go(i);return;}const action=e.target.closest('[data-vac-action]')?.dataset.vacAction;if(action==='details')onDetails(slide.dataset.carouselKey);if(action==='menu')onMenu(slide.dataset.carouselKey);if(action==='appearance')onAppearance(slide.dataset.carouselKey);return;}if(e.target.closest('[data-vac-prev]'))go(active-1);if(e.target.closest('[data-vac-next]'))go(active+1);const dot=e.target.closest('[data-vac-page]');if(dot)go(nearestLogical(Number(dot.dataset.vacPage)));},{signal});
     root.addEventListener('keydown',e=>{const index=({ArrowLeft:active-1,ArrowRight:active+1,Home:nearestLogical(0),End:nearestLogical(count-1)})[e.key];if(index!==undefined){e.preventDefault();go(index);slides[active].focus({preventScroll:true});}},{signal});
     track.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'||e.button!==0)return;cancelAnimationFrame(animation);track.classList.remove('is-moving');drag={id:e.pointerId,x:e.clientX,left:track.scrollLeft,moved:false};},{signal});
@@ -126,7 +140,10 @@
     const finish=()=>{if(!drag)return;const moved=drag.moved;drag=null;track.classList.remove('is-dragging');if(moved){suppressUntil=performance.now()+350;go(nearest(centers(),track.scrollLeft));}};
     track.addEventListener('pointerup',finish,{signal});track.addEventListener('pointercancel',finish,{signal});track.addEventListener('lostpointercapture',finish,{signal});
     track.ownerDocument.addEventListener('pointerup',finish,{signal});
-    const observer=new ResizeObserver(()=>go(active,false));observer.observe(track);go(active,false);
+    const observer=new ResizeObserver(()=>{layout=null;go(active,false);});update(active);
+    // A posição inicial é conhecida: um cartão por passo. Nada é medido antes do primeiro quadro.
+    if(count>1&&!reduced()){root.classList.add('has-depth');slides.forEach((_,i)=>place(i,i-active));}
+    observer.observe(track);
     dispose=()=>{abort.abort();observer.disconnect();clearTimeout(timer);cancelAnimationFrame(frame);cancelAnimationFrame(animation);cancelAnimationFrame(rebaseFrame);};
   }
   return{card:{present,render:cardMarkup,appearance,presets,contrast},carousel:{render,mount,destroy:()=>{dispose();dispose=()=>{};}},nearest,easing,mod};

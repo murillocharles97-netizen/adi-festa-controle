@@ -129,7 +129,8 @@ test("inicialização progressiva nunca prende o dashboard ao módulo de cartõe
   const ui = read("js/financial-ui.js");
   assert.match(ui, /waitForFinancialService/);
   assert.match(ui, /FINANCE_INIT_TIMEOUT_MS = 12_000/);
-  assert.match(ui, /onCore: \(core\)/);
+  assert.match(ui, /onCore = \(core\) =>/);
+  assert.match(ui, /loadConsolidated\(state\.activeSpaceIds, state\.period, \{ onCore \}\)/);
   assert.match(service, /Promise\.race\(\[/);
   assert.match(service, /FINANCE_CREDIT_ERROR/);
   assert.match(ui, /Não foi possível carregar cartões\./);

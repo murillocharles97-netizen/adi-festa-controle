@@ -73,7 +73,7 @@ test("definição mantém passos curtos e targets estáveis", () => {
   assert.deepEqual(Array.from(state.tutorial.steps, step => step.id), ["welcome", "main-menu", "daily-navigation", "module-guides", "complete"]);
   assert.deepEqual(Array.from(state.tutorial.steps[1].target()), ["main-menu", "sidebar-navigation"]);
   assert.equal(state.tutorial.steps[2].target, "bottom-navigation");
-  const financialMarkup = fs.readFileSync("js/financial-ui.js", "utf8");
+  const financialMarkup = fs.readFileSync("js/financial-ui.js", "utf8") + fs.readFileSync("js/financial-summary.js", "utf8");
   for (const target of ["finance-summary", "financial-spaces", "financial-accounts", "financial-add"]) {
     assert.match(financialMarkup, new RegExp(`data-tour="${target}"`));
   }
