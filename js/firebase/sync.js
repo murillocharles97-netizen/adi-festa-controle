@@ -4301,7 +4301,7 @@ async function verifySaleQueueCommit(item) {
     });
     acknowledged?.();
     if(result.data?.confirmed!==true)throw Object.assign(Error('Confirmação financeira pendente; operação preservada.'),{code:'sale-financial-ack-missing'});
-    return;
+    return snapshot;
   }
   const effect = await getDocFromServer(doc(db, "businesses", businessId,
     "balanceEvents", balanceEffectId("credit_sale", saleId)));
@@ -4640,7 +4640,7 @@ async function processSyncQueue(options = {}) {
         committed?.();
         assertSession();
         const verified = measuredSale ? monitor.begin("sale.queue.verify") : null;
-        await verifySaleQueueCommit(live[position]);
+        const verifiedSale = await verifySaleQueueCommit(live[position]);
         verified?.();
         assertSession();
         if(checkingPreviousAttempt){
@@ -4659,6 +4659,12 @@ async function processSyncQueue(options = {}) {
           (item) => item.queueId !== queued.queueId,
         );
         saveQueue(after);
+        // One checkout, one pass. Never retain a snapshot globally or across retries.
+        if (verifiedSale && options.creditProof && queue.length === 1 && !after.length &&
+            !checkingPreviousAttempt && !outcome?.replayed && !financialConflicts && !financialAdjustments &&
+            queued.operationId === options.creditProof.operationId && queued.businessId === businessId &&
+            queued.workspaceGeneration === DB.getWorkspaceGeneration?.() && queued.userId === uid)
+          options.creditProof.snapshot = verifiedSale;
         if (typeof operationStateHint === "function") operationStateHint(queued.operationId);
         if(state.syncFailure?.operationId===queued.operationId&&state.syncFailure.businessId===queued.businessId&&
           state.syncFailure.actorUid===queued.userId&&needsQueuedReceipt(beforeAttempt)&&
@@ -5108,12 +5114,42 @@ async function confirmCreditSale(sale) {
   if ((sale?.status !== "fiado" && sale?.formaPagamento !== "fiado") || !navigator.onLine) return sale;
   if (!currentUser || readOnlyMode)
     throw Error("A sincronização financeira não está pronta para confirmar a venda.");
+  const scope = captureCloudReadScope();
+  const creditProof = { operationId: sale.operationId };
   const pass = globalThis.window?.VeconiPerformance?.begin("sale.queue.pass");
-  await processSyncQueue({ force: true });
+  const result = await processSyncQueue({ force: true, creditProof });
   pass?.();
+  assertCloudReadScope(scope);
+  const proof = creditProof.snapshot, row = proof?.data();
+  if (result?.sent === 1 && !result.pending && !result.errors && !result.financialConflicts &&
+      proof?.metadata?.fromCache === false && proof.metadata.hasPendingWrites === false &&
+      sale.operationId && row.operationId === sale.operationId && proof.id === String(sale.id) &&
+      (!row.id || row.id === sale.id) && row.businessId === activeBusinessId() &&
+      sale.spaceId && row.spaceId === sale.spaceId && sale.clienteId && row.clienteId === sale.clienteId &&
+      row.financialAppliedAt && row.status === "fiado" && !row.deletedAt && !row.financialReversedAt &&
+      !row.cancelledAt && !row.canceledAt && !row.desfeita && !row.financialReversalEventId &&
+      !row.creditSettled && !row.creditPaidAmount && (row.workspaceGeneration ?? 0) === (DB.getWorkspaceGeneration?.() ?? 0) &&
+      Number.isSafeInteger(row.financialVersionAnterior) && row.financialVersionAnterior === sale.financialVersionAnterior &&
+      Number.isFinite(row.valorFinal) && row.valorFinal === sale.valorFinal && row.saldoAtual === sale.saldoAtual) {
+    const end = globalThis.window?.VeconiPerformance?.begin("sale.read.client");
+    const client = await readOperationalDocument('clients', String(sale.clienteId));
+    end?.();
+    assertCloudReadScope(scope);
+    const data = client.exists() && client.data();
+    if (data && client.id === String(sale.clienteId) && !data.customerDirectoryOnly &&
+        (!data.id || data.id === sale.clienteId) && (!data.businessId || data.businessId === row.businessId) &&
+        data.financialVersion === row.financialVersionAnterior + 1 &&
+        Number.isFinite(data.saldo) && data.saldo === row.saldoAtual && !readQueue().length) {
+      const confirmed = cleanCloudItem({ id: proof.id, ...row });
+      applyCloudCollection("sales", [confirmed], { authoritative: true });
+      applyCloudCollection("clients", [{ id: sale.clienteId, ...data }], { authoritative: true });
+      return { ...sale, ...confirmed, status: "fiado", formaPagamento: "fiado" };
+    }
+  }
   const saleRead = globalThis.window?.VeconiPerformance?.begin("sale.read.sale");
   const snapshot = await readOperationalDocument('sales',String(sale.id),{operationId:sale.operationId});
   saleRead?.();
+  assertCloudReadScope(scope);
   const confirmed = snapshot.exists() ? cleanCloudItem({ id: snapshot.id, ...snapshot.data() }) : null;
   if (!confirmed?.financialAppliedAt ||
     String(confirmed.operationId || "") !== String(sale.operationId || ""))
@@ -5122,6 +5158,7 @@ async function confirmCreditSale(sale) {
   const clientRead = globalThis.window?.VeconiPerformance?.begin("sale.read.client");
   const clientSnapshot = await readOperationalDocument('clients',String(sale.clienteId));
   clientRead?.();
+  assertCloudReadScope(scope);
   if (clientSnapshot.exists())
     applyCloudCollection("clients", [{ id: sale.clienteId, ...clientSnapshot.data() }], { authoritative: true });
   return { ...sale, ...confirmed, status: "fiado", formaPagamento: "fiado" };
