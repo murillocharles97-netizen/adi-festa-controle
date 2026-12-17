@@ -1633,23 +1633,24 @@
         financialModulePromise = (async () => {
           // Baixa tudo em paralelo; async=false mantém a ordem de execução.
           const service = document.createElement("link");
-          service.rel = "modulepreload"; service.href = "./js/firebase/financial-space-service.js?v=240";
+          service.rel = "modulepreload"; service.href = "./js/firebase/financial-space-service.js?v=24235-financeiro";
           const style = new Promise((resolve) => {
             if (document.querySelector("link[data-financial-summary]")) return resolve();
             const link = document.createElement("link");
-            link.rel = "stylesheet"; link.href = "./css/financial-summary.css?v=fase1-fin"; link.dataset.financialSummary = "";
+            link.rel = "stylesheet"; link.href = "./css/financial-summary.css?v=24235-financeiro"; link.dataset.financialSummary = "";
             link.onload = link.onerror = resolve;
             document.head.append(link);
           });
           document.head.append(service);
           await Promise.all([
             style,
-            window.FinancialEngine || loadScript("./js/financial-engine.js?v=fase1-fin"),
-            window.FinancialAccountsCarousel || loadScript("./js/financial-accounts-carousel.js?v=fase1-fin"),
-            window.FinancialSummary || loadScript("./js/financial-summary.js?v=fase1-fin"),
-            window.FinanceiroUI || loadScript("./js/financial-ui.js?v=fase1-fin"),
+            // Um motor antigo já carregado (cache de outra versão) não tem os indicadores: carrega o atual.
+            window.FinancialEngine?.indicators || loadScript("./js/financial-engine.js?v=24235-financeiro"),
+            window.FinancialAccountsCarousel || loadScript("./js/financial-accounts-carousel.js?v=24235-financeiro"),
+            window.FinancialSummary || loadScript("./js/financial-summary.js?v=24235-financeiro"),
+            window.FinanceiroUI || loadScript("./js/financial-ui.js?v=24235-financeiro"),
           ]);
-          if (!window.FinancialSpaceService) await import("./firebase/financial-space-service.js?v=240");
+          if (!window.FinancialSpaceService) await import("./firebase/financial-space-service.js?v=24235-financeiro");
         })().catch((error) => {
           financialModulePromise = null;
           throw error;

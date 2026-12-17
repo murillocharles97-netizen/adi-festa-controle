@@ -196,8 +196,8 @@
   async function financeService() {
     if (window.FinancialSpaceService) return window.FinancialSpaceService;
     const load = src => new Promise((resolve, reject) => { const s = document.createElement('script'); s.src = src; s.onload = resolve; s.onerror = () => reject(Error(`Falha ao carregar ${src}`)); document.head.append(s); });
-    if (!window.FinancialEngine) await load('./js/financial-engine.js?v=fase1-fin');
-    await import('./firebase/financial-space-service.js?v=240');
+    if (!window.FinancialEngine?.indicators) await load('./js/financial-engine.js?v=24235-financeiro');
+    await import('./firebase/financial-space-service.js?v=24235-financeiro');
     return window.FinancialSpaceService;
   }
   async function postToFinance(movement) {

@@ -1,6 +1,6 @@
 # VECONI Finance, Fase 1
 
-Base: V242.33 (`0f43691`). Branch `claude/veconi-finance-fase1`. Só implementação e validação local, com dados fictícios. Sem publicação, migração, regra nova ou ativação de funcionalidade.
+Feita sobre V242.33 (`0f43691`) e preparada como release V242.35 sobre V242.34 (`93922a3`). Branch `claude/veconi-finance-fase1`. Só implementação e validação local, com dados fictícios. Sem publicação, migração, regra nova ou ativação de funcionalidade.
 
 ## O que mudou
 
@@ -127,13 +127,19 @@ Capturas em `docs/screenshots/veconi-finance-fase1/`.
 
 `index.html` e `js/build-info.js` não foram alterados.
 
-## Para a release
+## Release V242.35
 
-1. Subir `APP_VERSION` e o nome do cache do Service Worker.
-2. Atualizar em `index.html` as versões de `performance-model`, `performance-dashboard`, `home-mobile`, `desktop-dashboard` e `app`, e repetir em `service-worker.js` as que estão lá.
-3. Atualizar a versão de `cash-register-ui.js` e trocar a marca provisória `fase1-fin` pela da release em `js/app.js` e `js/cash-register-ui.js`.
-4. Atualizar `financial-space-service.js?v=240` em `js/app.js`, `js/cash-register-ui.js` e `js/consignment-ui.js` juntos, para o módulo não ser carregado duas vezes, e o teste que fixa essa versão.
-5. Não há mudança de Functions, regras, índices ou dados. Reverter é voltar o site à versão anterior.
+Preparada sobre `93922a3` (V242.34). Cache `veconi-v24235-financeiro-v1`, marca `?v=24235-financeiro`.
+
+- `js/build-info.js`: `APP_VERSION` 242.35.
+- `index.html`: `build-info`, `auth`, `firebase-ui`, `app`, `performance-model`, `performance-dashboard`, `home-mobile`, `desktop-dashboard`, `consignment-ui` e o CSS do carrossel com a marca nova. `catalogo.html`: só `build-info`.
+- `service-worker.js`: cache novo e as mesmas marcas.
+- `financial-space-service.js` com a mesma marca em `js/app.js`, `js/cash-register-ui.js` e `js/consignment-ui.js`, para o módulo nunca ser carregado duas vezes.
+- Se um motor financeiro antigo já estiver na página, o Financeiro e o Controle de Caixa carregam o atual.
+
+Sem Functions, regras, índices, Storage, dados ou chaves. A publicação é só o site: envio por avanço direto para `main`, que dispara o GitHub Pages.
+
+Para voltar atrás: novo commit que restaura o site de `93922a3`, com um nome de cache novo. Não há dado a desfazer, porque o Resumo não grava nada.
 
 ## Próxima fase, se autorizada
 
