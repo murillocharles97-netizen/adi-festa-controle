@@ -7,7 +7,7 @@ const {assetServer, launch, setup, metrics, listen, save} = require('./performan
 
 const variants = new Map();
 for (const name of ['js/app.js','js/business-cache.js','js/cobrancas.js'])
-  variants.set('/'+name, execFileSync('git',['show','f24c386:'+name],{encoding:'utf8'}));
+  variants.set('/'+name, execFileSync('git',['show',(process.env.SOAK_REF || 'f24c386')+':'+name],{encoding:'utf8'}));
 let baseline = true;
 const server = assetServer((url,request) => {
   if (url === '/tests/soak.html') {
@@ -44,6 +44,8 @@ async function scenario(browser,base) {
           const done=new Promise(resolve=>addEventListener('hashchange',resolve,{once:true}));
           Router.ir(route);
           await done;
+          for (let frame=0; frame<120 && document.querySelector('#app')?.dataset.route!==route; frame++)
+            await new Promise(requestAnimationFrame);
           if (document.querySelector('#app')?.dataset.route!==route || document.querySelector('.boot-recovery'))
             throw Error('Falha ao montar '+route);
           await new Promise(requestAnimationFrame);
@@ -55,7 +57,7 @@ async function scenario(browser,base) {
       const after=await metrics(cdp);
       samples.push({writes:batch*16,observedMB:before.JSHeapUsedSize/1048576,
         retainedMB:after.JSHeapUsedSize/1048576,nodes:after.Nodes,listeners:after.JSEventListeners});
-      console.log(JSON.stringify({variant:baseline?'V242.13':'V242.14',...samples.at(-1)}));
+      console.log(JSON.stringify({variant:baseline?'base':'candidate',...samples.at(-1)}));
     }
     const durable=await page.evaluate(async()=>{
       await DB.businessCache.release();
@@ -77,6 +79,6 @@ async function scenario(browser,base) {
   try {
     const before=await scenario(browser,base);
     baseline=false;
-    save('v24214-release-soak.json',{before,after:await scenario(browser,base)});
+    save(process.env.SOAK_OUTPUT || 'v24214-release-soak.json',{before,after:await scenario(browser,base)});
   } finally {await browser.close();server.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -96,14 +96,35 @@
       if (!Object.hasOwn(right, key) || !sameSnapshot(left[key], right[key], depth + 1)) return false;
     return true;
   }
-  // Copy changed collections together. Reuse only detached arrays whose
-  // current contents match the preceding snapshot, including order.
+  // Large dense collections usually change at only a few positions. Keep
+  // detached rows by position, never by ID (duplicates are valid here).
+  // Sparse, decorated or heavily edited arrays use the full clone path.
+  function stageRows(value, saved) {
+    if (Object.keys(value).length !== value.length || Object.keys(saved).length !== saved.length) return null;
+    const positions = [], edits = [];
+    for (let i = 0; i < value.length; i++) {
+      if (!Object.hasOwn(value, i)) return null;
+      if (i < saved.length && Object.hasOwn(saved, i) && sameSnapshot(value[i], saved[i])) continue;
+      if (positions.length >= 32) return null;
+      positions.push(i);
+      edits.push(value[i]);
+    }
+    if (!positions.length && saved.length === value.length) return saved;
+    const rows = saved.slice(0, value.length), copies = clone(edits);
+    positions.forEach((position, i) => { rows[position] = copies[i]; });
+    return rows;
+  }
+
   function stageSnapshot(data, previous) {
     if (!data || !previous || Object.getPrototypeOf(data) !== Object.prototype) return clone(data);
     const parts = Object.entries(data), reused = new Map(), changed = [];
     for (const [field, value] of parts) {
       const saved = Object.hasOwn(previous, field) ? previous[field] : undefined;
-      if (Array.isArray(value) && value !== saved && sameSnapshot(value, saved))
+      if (Array.isArray(value) && value.length >= 128 && Array.isArray(saved) && value !== saved) {
+        const rows = stageRows(value, saved);
+        if (rows) reused.set(field, rows);
+        else changed.push([field, value]);
+      } else if (Array.isArray(value) && value !== saved && sameSnapshot(value, saved))
         reused.set(field, saved);
       else changed.push([field, value]);
     }
