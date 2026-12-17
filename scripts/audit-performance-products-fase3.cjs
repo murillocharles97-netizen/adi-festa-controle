@@ -166,8 +166,19 @@ async function verify(page) {
       search('');
       const sentinel = document.querySelector('#mobile-product-sentinel');
       if (!sentinel) throw Error('A limpeza da busca perdeu a rolagem incremental');
+      const initial = window.__productsLab.dom().cards;
       sentinel.scrollIntoView({block:'end'});
+      if (initial.length === 16) {
+        await waitFor('lote de 50', () => root().querySelectorAll('[data-product-card]').length === 50);
+        assertBatch(window.__productsLab.dom().cards);
+        sentinel.scrollIntoView({block:'end'});
+      }
+      function assertBatch(batch) {
+        if (new Set(batch.map(card => card[0])).size !== batch.length ||
+            JSON.stringify(batch.slice(0,initial.length)) !== JSON.stringify(initial)) throw Error('Lote inconsistente');
+      }
       await waitFor('rolagem após limpar a busca', () => root().querySelectorAll('[data-product-card]').length > 50);
+      assertBatch(window.__productsLab.dom().cards);
     }
     return { variant, scoped, other, edited, reopen };
   }, checkScroll);
@@ -214,7 +225,15 @@ async function main() {
       } finally { await context.close(); }
       if (cases.length === 2 && rows.length % 2 === 0) {
         const [left,right] = rows.slice(-2);
-        for (const name of Object.keys(left.phases)) assert.deepEqual(left.phases[name].view, right.phases[name].view, name);
+        for (const name of Object.keys(left.phases)) {
+          if (process.env.PERF_PRODUCTS_PROGRESSIVE !== '0') {
+            const a = rows.slice(-2).find(r => r.kind === 'base').phases[name].view;
+            const b = rows.slice(-2).find(r => r.kind === 'candidate').phases[name].view;
+            assert.deepEqual(b.cards, a.cards.slice(0,16), name);
+            assert.deepEqual(b.counts,a.counts);
+            assert.equal(b.empty,a.empty);
+          } else assert.deepEqual(left.phases[name].view, right.phases[name].view, name);
+        }
         assert.deepEqual(left.smoke, right.smoke);
       }
     }

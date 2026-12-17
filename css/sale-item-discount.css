@@ -336,3 +336,31 @@
 @media (prefers-reduced-motion: reduce) {
   .mobile-sale-page .sale-cart-card { transition: none; }
 }
+
+/* Resposta imediata no toque. Só o retorno à posição de repouso é animado. */
+#app[data-route="vender"] {
+  --pos-motion-release: 140ms cubic-bezier(.2,.8,.2,1);
+  --pos-motion-enter: 160ms ease-out;
+}
+#app[data-route="vender"] :is(#open-sale-summary, #cart button):enabled:is(:active, [data-pos-touch]) {
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #app[data-route="vender"] :is(#open-sale-summary, #cart button):enabled {
+    transition: scale var(--pos-motion-release);
+  }
+  #app[data-route="vender"] :is(#open-sale-summary, #cart button):enabled:is(:active, [data-pos-touch]) {
+    transition-duration: 0s;
+    scale: .96;
+  }
+  #app[data-route="vender"] #cart .sale-item-discount-editor {
+    animation: pos-editor-enter var(--pos-motion-enter);
+  }
+  @keyframes pos-editor-enter {
+    from { transform: translateY(-4px); }
+    to { transform: translateY(0); }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #app[data-route="vender"] .pos-product:active { transform: none; }
+}

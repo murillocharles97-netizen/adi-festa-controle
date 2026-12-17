@@ -84,6 +84,17 @@
     const state = { api, editor: null, trigger: null, key: null };
     bindings.set(host, state);
 
+    // Touch browsers may defer :active until the gesture has ended.
+    // Never capture the pointer or prevent scrolling, clicks or cancellation.
+    function touchFeedback(event) {
+      if (event.pointerType !== "touch" || !event.isPrimary) return;
+      const button = event.target.closest?.("button:enabled");
+      if (button && host.contains(button))
+        button.toggleAttribute("data-pos-touch", event.type === "pointerdown");
+    }
+    for (const type of ["pointerdown", "pointerup", "pointercancel", "lostpointercapture"])
+      host.addEventListener(type, touchFeedback, { passive: true });
+
     function close(focus = true) {
       const trigger = state.trigger;
       state.editor?.remove();

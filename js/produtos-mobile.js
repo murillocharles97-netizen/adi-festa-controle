@@ -10,13 +10,14 @@
       return {};
     }
   })();
+  const initialBatch = 16;
   const state = {
     query: "",
     filter: "todos",
     sort: localStorage.getItem("productSortMode") || saved.sort || "nomeAsc",
     view: localStorage.getItem("productViewMode") || saved.view || "grid",
     category: "todos",
-    limit: 50,
+    limit: initialBatch,
     menuId: null,
     filtersOpen: false,
   };
@@ -215,6 +216,13 @@
       : `Estoque: ${productStock(product)}${type === "baixo" ? " · baixo" : ""}`;
     return `<div class="mobile-product-stock mobile-card-stock ${type} ${service ? "service" : recurring ? "recurring" : ""}"><em>${icon(service ? "briefcase-business" : recurring ? "calendar-clock" : "box")}${esc(text)}</em></div>`;
   }
+  // Keep only the first batch signature while the list is eligible for the fast append.
+  let firstBatchMarkup = "";
+  function cards(shown) {
+    const html = shown.map(card).join("");
+    firstBatchMarkup = shown.length === initialBatch ? html : "";
+    return html;
+  }
   function card(product, index) {
     const type = status(product),
       color =
@@ -288,11 +296,11 @@
     const c = counts(),
       list = filtered(),
       shown = list.slice(0, state.limit);
-    return `<section class="products-mobile-page">${window.SpaceContext?.renderBar?.("products")||""}<div class="mobile-product-search"><label>${icon("search")}<input id="mobile-product-search" value="${esc(state.query)}" placeholder="Buscar produto" aria-label="Buscar produto ou serviço por nome, código de barras ou categoria" autocomplete="off"></label><button id="mobile-product-open-filters" aria-label="Filtrar itens">${icon("list-filter")}<span>Filtros</span></button>${actions()}</div><div class="product-filter-scroll">${chip("todos", "Todos", c.all)}${chip("favoritos", "Favoritos", c.favorites, "star")}${chip("disponivel", "Disponíveis", c.available, "package-check")}</div><div class="mobile-product-sort-view"><label><span>Ordenar por</span><select id="mobile-product-sort" aria-label="Ordenar produtos"><option value="favoritos">Favoritos primeiro</option><option value="nomeAsc">Nome A–Z</option><option value="nomeDesc">Nome Z–A</option><option value="menorEstoque">Menor estoque</option><option value="maiorEstoque">Maior estoque</option><option value="menorPreco">Menor preço</option><option value="maiorPreco">Maior preço</option><option value="alteracao">Última alteração</option><option value="vendidos">Mais vendidos</option></select></label><div class="product-view-toggle"><button class="${state.view === "list" ? "active" : ""}" data-product-view="list">${icon("list")} Lista</button><button class="${state.view === "grid" ? "active" : ""}" data-product-view="grid">${icon("grid-2x2")} Grade</button></div></div><div class="mobile-products ${state.view}" id="mobile-products">${shown.map(card).join("")}${empty(list)}</div>${shown.length < list.length ? moreProductsMarkup : ""}${filtersSheet(c)}${menuSheet()}<div class="mobile-product-legacy" aria-hidden="true"><button id="new-product"></button><input id="search"><div id="entity-list"></div></div></section>`;
+    return `<section class="products-mobile-page">${window.SpaceContext?.renderBar?.("products")||""}<div class="mobile-product-search"><label>${icon("search")}<input id="mobile-product-search" value="${esc(state.query)}" placeholder="Buscar produto" aria-label="Buscar produto ou serviço por nome, código de barras ou categoria" autocomplete="off"></label><button id="mobile-product-open-filters" aria-label="Filtrar itens">${icon("list-filter")}<span>Filtros</span></button>${actions()}</div><div class="product-filter-scroll">${chip("todos", "Todos", c.all)}${chip("favoritos", "Favoritos", c.favorites, "star")}${chip("disponivel", "Disponíveis", c.available, "package-check")}</div><div class="mobile-product-sort-view"><label><span>Ordenar por</span><select id="mobile-product-sort" aria-label="Ordenar produtos"><option value="favoritos">Favoritos primeiro</option><option value="nomeAsc">Nome A–Z</option><option value="nomeDesc">Nome Z–A</option><option value="menorEstoque">Menor estoque</option><option value="maiorEstoque">Maior estoque</option><option value="menorPreco">Menor preço</option><option value="maiorPreco">Maior preço</option><option value="alteracao">Última alteração</option><option value="vendidos">Mais vendidos</option></select></label><div class="product-view-toggle"><button class="${state.view === "list" ? "active" : ""}" data-product-view="list">${icon("list")} Lista</button><button class="${state.view === "grid" ? "active" : ""}" data-product-view="grid">${icon("grid-2x2")} Grade</button></div></div><div class="mobile-products ${state.view}" id="mobile-products">${cards(shown)}${empty(list)}</div>${shown.length < list.length ? moreProductsMarkup : ""}${filtersSheet(c)}${menuSheet()}<div class="mobile-product-legacy" aria-hidden="true"><button id="new-product"></button><input id="search"><div id="entity-list"></div></div></section>`;
   }
   function refresh(reset = false) {
     dataCache = null;
-    if (reset) state.limit = 50;
+    if (reset) state.limit = initialBatch;
     const app = $("#app");
     if (!app) return;
     const scroll = scrollY;
@@ -816,6 +824,7 @@
     );
   }
   function updateFavoriteCards(event) {
+    firstBatchMarkup = "";
     const grid = $("#mobile-products");
     if (!grid || !mq.matches || Router.atual() !== "produtos") return;
     dataCache = null;
@@ -870,8 +879,28 @@
     if (!sentinel) return;
     observer = new IntersectionObserver(entries=>{
       if (sentinel.isConnected && entries[0].isIntersecting) {
-        state.limit += 50;
-        refresh();
+        const grid = $("#mobile-products");
+        if (state.limit !== initialBatch || !firstBatchMarkup || !grid) {
+          state.limit += 50;
+          return refresh();
+        }
+        dataCache = null;
+        const list = filtered();
+        state.limit = 50;
+        if (list.slice(0, initialBatch).map(card).join("") !== firstBatchMarkup ||
+            grid.children.length !== initialBatch) return refresh();
+        firstBatchMarkup = "";
+        const more = list.slice(initialBatch, state.limit);
+        grid.insertAdjacentHTML("beforeend", more.map((product, i) => card(product, i + initialBatch)).join(""));
+        Array.from(grid.children).slice(initialBatch).forEach(bindSwipe);
+        paintIcons(grid);
+        if (list.length <= state.limit) {
+          observer.disconnect();
+          sentinel.remove();
+        } else {
+          // A second immediate scroll may skip the non-intersecting frame.
+          bindProductSentinel();
+        }
       }
     },{rootMargin:"220px"});
     observer.observe(sentinel);
@@ -1152,7 +1181,12 @@
   addEventListener("hashchange", updateFab);
   new MutationObserver(() => {
     const page = $("#app .products-mobile-page");
-    if (page && !page.dataset.productsBound) {
+    if (!page) {
+      firstBatchMarkup = "";
+      observer?.disconnect();
+      return;
+    }
+    if (!page.dataset.productsBound) {
       page.dataset.productsBound = "true";
       queueMicrotask(bind);
     }
@@ -1161,7 +1195,7 @@
     state.filter = filter;
     state.sort = sort;
     state.query = "";
-    state.limit = 50;
+    state.limit = initialBatch;
     state.menuId = null;
     state.filtersOpen = false;
     dataCache = null;
@@ -1172,13 +1206,13 @@
     if (!root) return;
     const end = window.VeconiPerformance?.begin("products.search");
     state.query = query;
-    state.limit = 50;
+    state.limit = initialBatch;
     dataCache = null;
     observer?.disconnect();
     $("#mobile-product-sentinel")?.remove();
     const list = filtered(),
       shown = list.slice(0, state.limit);
-    root.innerHTML = shown.map(card).join("") + empty(list);
+    root.innerHTML = cards(shown) + empty(list);
     $$("[data-product-shell]", root).forEach(bindSwipe);
     $("[data-clear-product-filters]", root)?.addEventListener("click", clearFilters);
     $("[data-product-new]", root)?.addEventListener("click", () => productForm());
