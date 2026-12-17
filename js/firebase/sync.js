@@ -3490,6 +3490,11 @@ async function commitQueueItem(item, { checkingPreviousAttempt = false } = {}) {
       if(result.data.replayed&&await readQueuedOperationStatus(item)!=='applied')throw queuedReceiptReview();
     }
     if (typeof keepPaymentConfirmation === "function") keepPaymentConfirmation(item, result.data);
+    // Only a fresh matching acknowledgement can skip the checkout reread.
+    if (result.data?.replayed === false && result.data.operationId === item.operationId &&
+        item.payload?.writes?.some(write => write.entityType === "sales" && write.operation === "create" &&
+          (write.data?.status === "fiado" || write.data?.formaPagamento === "fiado")))
+      return { ...result.data.outcome, freshOperationId: item.operationId };
     return result.data?.outcome || null;
   }
   const businessId = activeBusinessId(),
@@ -4661,7 +4666,7 @@ async function processSyncQueue(options = {}) {
         saveQueue(after);
         // One checkout, one pass. Never retain a snapshot globally or across retries.
         if (verifiedSale && options.creditProof && queue.length === 1 && !after.length &&
-            !checkingPreviousAttempt && !outcome?.replayed && !financialConflicts && !financialAdjustments &&
+            !checkingPreviousAttempt && outcome?.freshOperationId === queued.operationId && !financialConflicts && !financialAdjustments &&
             queued.operationId === options.creditProof.operationId && queued.businessId === businessId &&
             queued.workspaceGeneration === DB.getWorkspaceGeneration?.() && queued.userId === uid)
           options.creditProof.snapshot = verifiedSale;

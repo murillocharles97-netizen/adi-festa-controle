@@ -7,7 +7,10 @@ function fixture(change={}) {
   item.payload.writes[0].data=sale;
   const h=queueRuntime(new Map([['qa-owner:qa-shop',JSON.stringify([item])]]),{server:async()=>({data:{confirmed:true}})});
   const c=h.context,reads=[],writes=[];
-  c.commitQueueItem=async()=>({status:'applied'});
+  const finish=section('    // Only a fresh matching acknowledgement','    return result.data?.outcome || null;') + 'return result.data?.outcome || null;';
+  c.commitQueueItem=async()=>vm.runInNewContext('(function(result,item){'+finish+'})(result,item)',{
+    result:{data:{operationId:'op',outcome:null,replayed:false,...change.ack}},item
+  });
   c.cleanCloudItem=x=>x;
   c.applyCloudCollection=name=>writes.push(name);
   c.readOperationalDocument=async(name,id)=>{
@@ -45,3 +48,11 @@ test('Fiado: projeção sem versão não dispensa a leitura autorizada',async()=
   await f.run();
   assert.deepEqual(f.reads,['sales','sales','clients']);
 });
+
+for (const ack of [{replayed:true},{replayed:undefined},{operationId:'different'}])
+  test('Fiado: releitura completa sem confirmação inédita ' + JSON.stringify(ack),async()=>{
+    const f=fixture({ack});
+    await f.run();
+    assert.deepEqual(f.reads,['sales','sales','clients']);
+    assert.deepEqual(f.writes,['sales','clients']);
+  });
