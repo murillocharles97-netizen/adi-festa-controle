@@ -301,6 +301,7 @@
         entrada_estorno_resgate_campanha: "Devolução de resgate ao estoque",
         entrada_manual: "Entrada de estoque",
         ajuste_manual: "Estoque ajustado",
+        ajuste_venda_sem_saldo: "Estoque completado por venda sem saldo na nuvem — confira",
       },
       title =
         labels[item.tipo] ||

@@ -69,7 +69,7 @@ function queueRuntime(){
  // acknowledgements before sending. This old harness omitted both globals.
  s.window=s;s.refreshRecoveryResolutions=async()=>{};
  s.needsQueuedReceipt=()=>false;s.renewableExhaustedOperation=()=>false;s.hasUnconfirmedPredecessor=()=>false;s.favoriteWriteHasPredecessor=()=>false;
- s.classifyQueueOperation=()=>({replayBlocked:false});s.paymentQueueRequiresReview=()=>false;s.paymentQueueDependsOnReview=()=>false;vm.createContext(s);vm.runInContext(source.slice(source.indexOf('async function processSyncQueue('),source.indexOf('function pendingIds(')),s);
+ s.classifyQueueOperation=()=>({replayBlocked:false});s.stockShortfallAutoRetry=()=>false;s.paymentQueueRequiresReview=()=>false;s.paymentQueueDependsOnReview=()=>false;vm.createContext(s);vm.runInContext(source.slice(source.indexOf('async function processSyncQueue('),source.indexOf('function pendingIds(')),s);
  return{s,queues,entered:enteredPromise,finish:()=>complete({})};
 }
 test('Sync response after account switch cannot acknowledge, remove or change any queue in the new identity',async()=>{

@@ -18,7 +18,7 @@ import {
 } from "./firestore-utils.js";
 import { setUsageScreen, usageCounters, usageSnapshot } from "./usage-monitor.js";
 import '../integrity.js?v=233';
-import '../sync-findings.js?v=24236-sync';
+import '../sync-findings.js?v=24237-estoque';
 import '../export-center.js?v=24210-estab';
 import {prepareProductImportFence} from './product-import-fence.js';
 
@@ -929,6 +929,15 @@ const definitiveServerRejection = item => item?.status === 'error' && item.lastE
 const permanentServerRejection = item => definitiveServerRejection(item) &&
   ['invalid-argument', 'failed-precondition'].includes(String(item.lastErrorCode || '').replace(/^(?:functions|firestore)\//, '')) &&
   globalThis.VeconiSyncRejection?.ofItem?.(item)?.category !== 'version' && !brandRejectedItem(item);
+// V242.37: a counter sale refused only because the cloud stock was short goes once more on its own. The
+// server accepts such a sale from V242.37 on (published before this site): the missing units become an
+// automatic entry before it. Same operationId, so no duplicate; if it is refused again it stays a refusal.
+const STOCK_SHORTFALL_REFUSAL = 'Estoque insuficiente ou reservado.';
+const stockShortfallAutoRetry = item => item?.status === 'error' && !item.stockShortfallRetriedAt &&
+  permanentServerRejection(item) &&
+  String(item.lastErrorCode || '').replace(/^(?:functions|firestore)\//, '') === 'failed-precondition' &&
+  String(item.lastErrorMessage || '').trim() === STOCK_SHORTFALL_REFUSAL && item.payload?.eventKind === 'sale' &&
+  Array.isArray(item.payload?.writes) && item.payload.writes.some(write => write.entityType === 'sales' && write.operation === 'create');
 const isFavoriteProductWrite = (write) =>
   (QUEUE_ENTITY_ALIASES[write.entityType] || write.entityType) === "products" &&
   Object.hasOwn(write.data || {}, "favorito");
@@ -993,7 +1002,7 @@ const canAttempt = (item, force = false, manualRetry = false) =>
     ['create','update'].includes(item.payload.writes[0].operation) && window.TeamAccess?.has?.(item.payload.writes[0].operation==='create'?'customers.create':window.VeconiPermissionPolicy?.customerPermission(item.payload.writes[0])||'customers.edit')===false) &&
   !(Array.isArray(item.payload?.writes) && item.payload.writes.some(write => write.entityType === "settings") &&
     !canWriteSharedSettings()) &&
-  (manualRetry || item.status !== "error") &&
+  (manualRetry || item.status !== "error" || stockShortfallAutoRetry(item)) &&
   (force || !item.lastAttemptAt ||
     Date.now() - new Date(item.lastAttemptAt).getTime() >= queueRetryDelay(item));
 function paymentQueueRequiresReview(item) {
@@ -4634,6 +4643,7 @@ async function processSyncQueue(options = {}) {
       const dispatchReady = measuredSale ? monitor.begin("sale.queue.persist") : null;
       live[position] = {
         ...beforeAttempt,
+        ...(stockShortfallAutoRetry(beforeAttempt) ? {stockShortfallRetriedAt: now()} : {}),
         status: "syncing",
         lastAttemptAt: now(),
       };

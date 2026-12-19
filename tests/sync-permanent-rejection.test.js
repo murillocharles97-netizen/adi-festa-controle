@@ -74,7 +74,8 @@ test('as regras da fila não mudam: nada novo bloqueia outras vendas, o original
   assert.equal(state.replayBlocked, false);
   assert.equal(state.canRetry, true);
   assert.equal(state.reviewReason, null);
-  assert.ok(sync.includes('(manualRetry || item.status !== "error")'), 'erro só é reenviado em ação manual');
+  // V242.37: the only automatic exception is one resend of a stock refusal (sync-stock-shortfall-retry).
+  assert.ok(sync.includes('(manualRetry || item.status !== "error" || stockShortfallAutoRetry(item))'), 'erro só é reenviado em ação manual');
 });
 
 test('outras recusas continuam no caminho que já tinham', () => {

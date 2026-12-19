@@ -616,6 +616,7 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
    byMovement.set(k,(byMovement.get(k)||0)+m.quantidade);
   }
   if(canonical([...byMovement].sort())!==canonical([...deltas].sort()))fail('Movimentos não correspondem integralmente à operação.');
+  const counterSale=requiredKind==='sale'&&createSales.length===1&&!cancels.length&&!sale?.onlineOrderId&&!engagement?.redemption,variantParents=new Set();
   for(const [key,delta]of deltas){
    const [pid,vid]=key.split(':'),col=vid?'productVariants':'products',id=vid||pid,value=await old(col,id),patch=planned(col,id),field=vid?'stock':'estoqueAtual';
    if(!value||!patch||!numeric(value[field])||!numeric(patch[field])||!same(patch[field]-value[field],delta))fail('Estoque deve ser alterado pelo delta autorizado.');
@@ -637,20 +638,43 @@ function operationalCommitService(db,{now=()=>new Date(),nativeAccountScope=unde
     }
    }
    const held=(await tx.get(ref(c.bid,'onlineStockReservations',stockKey({productId:pid,variantId:vid||null})))).data(),reserved=Number(held?.quantity||0),claim=sale?.onlineOrderId?await old('catalogOrders',sale.onlineOrderId):null,own=Number(claim?.reservedQuantities?.[vid?'v_'+vid:'p_'+pid]||0);
-   if(!same(reserved,Number(value.onlineReservedStock||0))||patch[field]<reserved-own&&!value.allowNegativeStock)fail('Estoque insuficiente ou reservado.','failed-precondition');
+   const parent=await old('products',pid);if(vid&&value.parentProductId!==pid)fail('Variação de outro produto.');
+   if(!same(reserved,Number(value.onlineReservedStock||0)))fail('Estoque insuficiente ou reservado.','failed-precondition');
+   // V242.37: a counter sale already happened on a device that still had the
+   // unit. When the cloud no longer covers it, the money is not refused: the
+   // missing units become an automatic, auditable entry right before the sale.
+   // Stock never goes negative and online reservations stay whole. Anything
+   // other than the sale's own exit keeps the refusal.
+   const missing=value.allowNegativeStock?0:Math.max(0,reserved-own-patch[field]),
+    soldHere=(saleMovements.get(key)||[]).reduce((n,m)=>n+m.quantidade,0);
+   if(missing>0.000001&&!(counterSale&&delta<0&&missing<=-delta+0.000001&&same(soldHere,delta)))fail('Estoque insuficiente ou reservado.','failed-precondition');
+   if(missing>0.000001){
+    patch[field]+=missing;
+    if(!vid){for(const alias of ['estoque','totalStock'])if(Object.hasOwn(patch,alias))patch[alias]=patch[field];}
+    else{const parentPatch=planned('products',pid);if(!parentPatch)fail('Agregado das variações divergente.');for(const f of ['estoqueAtual','estoque','totalStock'])if(numeric(parentPatch[f]))parentPatch[f]+=missing;}
+    const mid='shortfall_'+digest([item.operationId,col,id]).slice(0,40),mref=ref(c.bid,'stockMovements',mid);
+    if((await get(mref)).exists())fail('Ajuste da venda já existe.');
+    plan.set(mref.path,{ref:mref,data:{id:mid,businessId:c.bid,spaceId,workspaceGeneration:gen(c.business),operationId:item.operationId,
+     produtoId:pid,variantId:vid||null,produtoNome:String(parent?.nome||value.nome||''),tipo:'ajuste_venda_sem_saldo',quantidade:missing,
+     estoqueAnterior:value[field],estoqueNovo:value[field]+missing,relatedSaleId:primary.entityId,
+     observacao:'Venda registrada sem saldo suficiente na nuvem. Confira o estoque deste produto.',
+     data:String((saleMovements.get(key)||[])[0]?.data||new Date().toISOString()),actorUid:c.uid,
+     createdAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()}});
+   }
    // The request expresses a delta against the device's stock. Record the
    // before/after values against the same server snapshot used for the write.
-   let running=value[field];
+   let running=value[field]+missing;
    for(const movement of saleMovements.get(key)||[]){
     movement.estoqueAnterior=running;
     running+=movement.quantidade;
     movement.estoqueNovo=running;
    }
-   const parent=await old('products',pid);if(vid&&value.parentProductId!==pid)fail('Variação de outro produto.');
-   if(hasVariants(parent)){
-    const sum=await variantTotal(pid),parentPatch=planned('products',pid);
-    if(!parentPatch||!same(parentPatch.totalStock??parentPatch.estoqueAtual,sum))fail('Agregado das variações divergente.');
-   }
+   if(hasVariants(parent))variantParents.add(pid);
+  }
+  // Checked after every line so one parent sees all of its adjusted variants.
+  for(const pid of variantParents){
+   const sum=await variantTotal(pid),parentPatch=planned('products',pid);
+   if(!parentPatch||!same(parentPatch.totalStock??parentPatch.estoqueAtual,sum))fail('Agregado das variações divergente.');
   }
   const expectedEvent=credit?'credit_sale'+(cancels.length?'_reversal':''):payment?'payment_received':adjust?'balance_adjustment':null;
   for(const p of plan.values()){
