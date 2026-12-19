@@ -1,4 +1,4 @@
-import './sync.js?v=24235-financeiro';
+import './sync.js?v=24236-sync';
 import '../sale-recovery-client.js?v=236.2';
 import '../sale-recovery-ui.js?v=24210-estab';
 import '../sale-monetary-analysis-ui.js?v=215';
@@ -316,7 +316,9 @@ function findingRowHtml(finding){
   else if(finding.action==='refresh')action='<button class="btn btn-light btn-sm" type="button" data-finding-refresh>Atualizar da nuvem</button>';
   else if(finding.action==='open_blocked')action='<button class="btn btn-light btn-sm" type="button" data-open-blocked>Ver detalhes</button>';
   else if(finding.action==='export_recovery')action='<button class="btn btn-light btn-sm" type="button" data-export-recovery>Exportar original</button>';
-  return '<li data-finding="'+escape(finding.key)+'"><span>'+escape(facts.join(' · ')||finding.entityLabel||'Registro')+'</span>'+action+'</li>';
+  // V242.36: the server's own reason for a definitive refusal, as stored on this device.
+  const reason=finding.serverMessage?'<small class="sync-finding-reason">Motivo informado pelo servidor: '+escape(finding.serverMessage)+'</small>':'';
+  return '<li data-finding="'+escape(finding.key)+'"><span>'+escape(facts.join(' · ')||finding.entityLabel||'Registro')+reason+'</span>'+action+'</li>';
 }
 function findingGroupHtml(group,limit=6){
   const rows=group.rows.slice(0,limit).map(findingRowHtml).join(''),more=group.rows.length>limit?'<li class="is-more">e mais '+escape(group.rows.length-limit)+'</li>':'';

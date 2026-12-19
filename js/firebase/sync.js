@@ -18,7 +18,7 @@ import {
 } from "./firestore-utils.js";
 import { setUsageScreen, usageCounters, usageSnapshot } from "./usage-monitor.js";
 import '../integrity.js?v=233';
-import '../sync-findings.js?v=24211-fiado';
+import '../sync-findings.js?v=24236-sync';
 import '../export-center.js?v=24210-estab';
 import {prepareProductImportFence} from './product-import-fence.js';
 
@@ -832,6 +832,7 @@ const queueDiagnostics = () =>
     retryCount: Number(item.retryCount || item.attempts || 0),
     errorCode: item.lastErrorCode || "",
     errorMessage: item.lastErrorMessage || "",
+    permanentServerRejection: permanentServerRejection(item),
     ...globalThis.VeconiSyncRejection?.diagnosticFields?.(item, classification.reviewReason),
     diagnostic: queueSettingsDiagnostic(item),
     originalErrorPath: item.lastErrorPath || null,
@@ -920,6 +921,14 @@ function renewableExhaustedOperation(item, {manualRetry = false} = {}) {
 const definitiveServerRejection = item => item?.status === 'error' && item.lastErrorOutcome === 'rejected' &&
   item.lastErrorStage === 'server_operational_commit' &&
   !['sync-retry-exhausted', 'sync-receipt-review-required'].includes(String(item.lastErrorCode || ''));
+// V242.36: a 400-class answer of the operational commit (invalid content or a failed server
+// precondition, such as stock) repeats on every resend until its cause is corrected. It is shown
+// as a server refusal with the server's own reason, never as a temporary failure. The queue rules
+// do not change: nothing is resent automatically and the original stays on this device. Version
+// refusals (fixed by updating) and the Brand flow keep their own paths.
+const permanentServerRejection = item => definitiveServerRejection(item) &&
+  ['invalid-argument', 'failed-precondition'].includes(String(item.lastErrorCode || '').replace(/^(?:functions|firestore)\//, '')) &&
+  globalThis.VeconiSyncRejection?.ofItem?.(item)?.category !== 'version' && !brandRejectedItem(item);
 const isFavoriteProductWrite = (write) =>
   (QUEUE_ENTITY_ALIASES[write.entityType] || write.entityType) === "products" &&
   Object.hasOwn(write.data || {}, "favorito");

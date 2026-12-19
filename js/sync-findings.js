@@ -36,6 +36,8 @@
     permission_review: {kind: 'blocked', action: 'export_recovery', title: 'Recusada por permissão', text: 'Precisa de revisão supervisionada. O arquivo de recuperação preserva o original sem reenviar.'},
     manual_review: {kind: 'blocked', action: 'open_blocked', title: 'Operação em revisão manual', text: 'Não será reenviada automaticamente. Confira os detalhes técnicos.'},
     rejected: {kind: 'blocked', action: 'open_blocked', title: 'Recusada pela nuvem', text: 'A nuvem recusou esta operação. Ela está preservada e bloqueada para reenvio.'},
+    // V242.36: a definitive server refusal (HTTP 400) is never a temporary failure.
+    server_rejected: {kind: 'blocked', action: 'open_blocked', title: 'Recusada pelo servidor', text: 'O servidor recusou o conteúdo e nada foi gravado na nuvem. Ela não é reenviada sozinha e o original continua neste aparelho. Reenviar sem corrigir o motivo repete a mesma recusa.'},
     cloud_only: {kind: 'attention', action: 'refresh', title: 'Existe na nuvem e não neste aparelho', text: 'Atualize os dados da nuvem. Se continuar, exporte o relatório de divergências.'},
     inactive_client_balance: {kind: 'attention', title: 'Cliente inativo com saldo na nuvem', text: 'O cadastro está inativo, mas a nuvem registra saldo. Reative o cliente para cobrar ou regularize o saldo no Espaço correto.'},
     divergent: {kind: 'attention', title: 'Dados diferentes entre aparelho e nuvem', text: 'Nenhum envio pendente explica a diferença. Atualize da nuvem; se continuar, exporte o relatório.'},
@@ -46,6 +48,8 @@
   const str = value => String(value ?? '');
   const money = value => Math.round(Number(value || 0) * 100) / 100;
   const reasonOf = key => REASONS[key] || REASONS.rejected;
+  // The server's own refusal text (generic, no customer data) for a definitive refusal.
+  const serverMessageOf = (reason, row) => reason === 'server_rejected' ? str(row?.errorMessage).slice(0, 240) : '';
 
   function blockedReason(row) {
     const reason = str(row.reviewReason);
@@ -61,7 +65,8 @@
       case 'resolved': case 'archived': return null;
       case 'processing': case 'preparing': return 'processing';
       case 'pending': return row.syncConfirmationPending || row.awaitingReceipt ? 'awaiting_receipt' : 'queued';
-      case 'error': return row.canRetry === true && !row.replayBlocked ? 'retry_temporary' : blockedReason(row);
+      case 'error': return row.permanentServerRejection === true && !row.reviewReason ? 'server_rejected'
+        : row.canRetry === true && !row.replayBlocked ? 'retry_temporary' : blockedReason(row);
       case 'manual_review': case 'quarantined': return blockedReason(row);
       default: return row.activeError ? blockedReason(row) : 'queued';
     }
@@ -96,7 +101,7 @@
           // A blocked original stays blocked even when the sale report says it could be
           // recovered: recovering is the owner's decision, offered on that row only.
           add(reason, {key: `op:${row.queueOperationId || row.documentId}`, entity, documentId: row.documentId, operationId: row.queueOperationId || row.operationId,
-            extra: {recoveryMode: sale?.recoveryMode || '', amount: sale ? money(sale.amount) : null, customerId: sale?.customerId || '', saleClassification: sale?.classification || '', reasonDetail: sale?.reason || '', createdAt: queued?.createdAt || sale?.date || row.createdAt || ''}});
+            extra: {recoveryMode: sale?.recoveryMode || '', amount: sale ? money(sale.amount) : null, customerId: sale?.customerId || '', saleClassification: sale?.classification || '', reasonDetail: sale?.reason || '', createdAt: queued?.createdAt || sale?.date || row.createdAt || '', serverMessage: serverMessageOf(reason, queued)}});
           continue;
         }
         if (fromSale) { add(fromSale, {entity, documentId: row.documentId, operationId: row.operationId, extra: {recoveryMode: sale.recoveryMode || '', amount: money(sale.amount), customerId: sale.customerId || '', reasonDetail: sale.reason || ''}}); continue; }
@@ -133,7 +138,7 @@
     for (const row of queue) {
       if (linkedOps.has(str(row.operationId))) continue;
       const reason = queueReason(row); if (!reason) continue;
-      add(reason, {key: `op:${row.operationId}`, entity: row.collection || row.entityType, documentId: row.documentId, operationId: row.operationId, extra: {createdAt: row.createdAt || '', errorCode: row.errorCode || ''}});
+      add(reason, {key: `op:${row.operationId}`, entity: row.collection || row.entityType, documentId: row.documentId, operationId: row.operationId, extra: {createdAt: row.createdAt || '', errorCode: row.errorCode || '', serverMessage: serverMessageOf(reason, row)}});
     }
     const balance = audit?.financial?.balanceScope;
     if (balance && balance.operationalMatches === false && !retained.some(r => r.blockedOnly && r.difference)) add('balance_total', {key: 'balance_total', entity: 'clients'});
