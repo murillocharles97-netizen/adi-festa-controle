@@ -158,7 +158,7 @@ async function scenario({name, profile = 'rapida', unstable = false, seed = 4242
   vm.runInContext(section("let verifiedProtocolSession=''", 'const queuedReceiptReview'), ctx);
   vm.runInContext(section('function financialDiagnosticFields(', 'function saleQueueRequiresReview('), ctx);
   vm.runInContext(section('async function commitQueueItem(', 'async function verifySaleQueueCommit('), ctx);
-  vm.runInContext(section('function automaticSync() {', 'function startAutoSync() {'), ctx);
+  vm.runInContext(section('function automaticSync(', 'function startAutoSync() {'), ctx);
   const tracksDelivery = syncSource.includes('function receiptDeliveryState(');
   if (tracksDelivery) vm.runInContext(section('function operationStateHint(', 'function markLocalPaymentConfirmed('), ctx);
   vm.runInContext(`var queuedReceiptReview=()=>Object.assign(Error('review'),{code:'sync-receipt-review-required'});

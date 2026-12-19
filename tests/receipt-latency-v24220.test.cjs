@@ -162,7 +162,7 @@ test('sincronização automática pedida durante outra passada roda logo em segu
     setTimeout: (fn, ms) => { scheduled.push(ms); return 1; }, clearTimeout() {},
     runAutomaticSync: () => new Promise(resolve => { release = resolve; })};
   vm.createContext(c);
-  vm.runInContext(section('function automaticSync() {', 'function startAutoSync() {'), c);
+  vm.runInContext(section('function automaticSync(', 'function startAutoSync() {'), c);
   const first = c.automaticSync();
   c.automaticSync(); c.automaticSync();
   release(); await first; await new Promise(resolve => setImmediate(resolve));

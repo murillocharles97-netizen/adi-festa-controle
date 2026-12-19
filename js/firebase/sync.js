@@ -912,6 +912,8 @@ function renewableExhaustedOperation(item, {manualRetry = false} = {}) {
   if (!Array.isArray(writes) || !writes.length || writes.some(write => !write || write.entityType === 'payments')) return false;
   const classification = classifyQueueOperation(item);
   if (classification.category !== 'error' || classification.reviewReason !== 'sync_receipt_review_required') return false;
+  // One additional automatic dispatch at most. Manual review remains possible.
+  if (!manualRetry && item.saleRetryCause && item.exhaustedRenewals) return false;
   const last = Date.parse(item.lastAttemptAt);
   return manualRetry === true || !Number.isFinite(last) || last <= connectionRestoredAt || Date.now() - last >= EXHAUSTED_RENEWAL_MS;
 }
@@ -4545,6 +4547,10 @@ async function processSyncQueue(options = {}) {
       assertSession();
       // Access ended during this pass: keep the rest queued instead of collecting refusals.
       if (readOnlyMode) break;
+      const target = options.saleWake;
+      if (target && (queued.queueId !== target.queueId || queued.operationId !== target.operationId ||
+          queued.lastAttemptAt !== target.lastAttemptAt || JSON.stringify(queued.payload) !== target.payload ||
+          !eligibleSaleWake(queued, queue) || !renewableExhaustedOperation(queued))) continue;
       if (renewableExhaustedOperation(queued, {manualRetry})) {
         const live = readQueue(), at = live.findIndex(item => item.queueId === queued.queueId);
         if (at >= 0 && live[at].operationId === queued.operationId && JSON.stringify(live[at].payload) === JSON.stringify(queued.payload)) {
@@ -4759,8 +4765,15 @@ async function processSyncQueue(options = {}) {
           const attempts = Number(failed[failedIndex].attempts || 0) + (serverUnreachable ? 0 : 1),
             temporary = unknownOutcome,
             retryable = temporary && (state.operationalProtocol?.queueRecoveryVersion===1?attempts<=retryBudget(failed[failedIndex]):attempts<6);
+          const saleRetry = errorCode(error) === 'sync-retry-exhausted' &&
+            beforeAttempt.payload?.eventKind === 'sale' && !beforeAttempt.exhaustedRenewals &&
+            !beforeAttempt.payload.writes.some(w => w.entityType === 'payments') &&
+            beforeAttempt.payload.writes.some(w => w.entityType === 'sales' && w.operation === 'create' &&
+              w.data?.operationId === beforeAttempt.operationId) &&
+            ['unavailable','network-request-failed','deadline-exceeded','aborted'].includes(beforeAttempt.lastErrorCode);
           failed[failedIndex] = {
             ...failed[failedIndex],
+            ...(saleRetry ? {saleRetryCause:beforeAttempt.lastErrorCode} : {}),
             attempts,
             retryCount: attempts,
             status: retryable ? "pending" : "error",
@@ -4770,7 +4783,11 @@ async function processSyncQueue(options = {}) {
             ...(favoriteRejectedOnFirstAttempt(beforeAttempt,error) ? {favoriteRejectedWithoutEffect:true} : {}),
             lastAttemptAt: now(),
             lastErrorCode: errorCode(error) || "unknown",
-            lastErrorMessage: String(error?.message || friendlyError(error)).slice(0,800),
+            lastErrorMessage: saleRetry
+              ? 'Venda salva neste aparelho. Mantenha a VECONI aberta e conectada para nova conferência automática após 15 minutos. Não registre a venda novamente.'
+              : beforeAttempt.saleRetryCause && errorCode(error)==='sync-retry-exhausted'
+                ? 'Venda ainda sem confirmação. Confira o recibo na nuvem e use Sincronizar após restabelecer a conexão. Não registre outra venda.'
+                : String(error?.message || friendlyError(error)).slice(0,800),
             lastErrorReason: undefined, lastErrorCategory: undefined, lastErrorReasonSource: undefined,
             ...globalThis.VeconiSyncRejection?.queueFields?.({code: errorCode(error), message: error?.message, details: error?.details}),
             lastErrorPath: error.syncDetail?.path ?? (currentPath || null),
@@ -4834,6 +4851,20 @@ async function processSyncQueue(options = {}) {
     if(processingPromise===task){processingPromise=null;scheduleQueueRetry();if(writeMark()!==passSequence)scheduleImmediate(0);}
   }
 }
+// Never infer transient failure from an old error. This extra wake is only for
+// a new sale with an absent receipt after the original transport retry budget.
+function eligibleSaleWake(item, queue) {
+  if (item.status !== 'error' || !item.saleRetryCause || item.exhaustedRenewals ||
+      !['unavailable','network-request-failed','deadline-exceeded','aborted'].includes(item.saleRetryCause) ||
+      item.payload?.eventKind !== 'sale' || !item.operationId || !item.queueId ||
+      item.businessId !== activeBusinessId() || item.userId !== currentUser?.uid ||
+      (item.workspaceGeneration ?? 0) !== (DB.getWorkspaceGeneration?.() ?? 0) ||
+      !renewableExhaustedOperation(item,{manualRetry:true})) return false;
+  const sales = item.payload.writes.filter(w => w.entityType === 'sales');
+  return sales.length === 1 && sales[0].operation === 'create' && sales[0].data?.operationId === item.operationId &&
+    !saleQueueRequiresReview(item) && !paymentQueueDependsOnReview(item,queue) &&
+    !hasUnconfirmedPredecessor(item,queue) && queuePreflight(item).ok;
+}
 function scheduleQueueRetry(){
   if(state.operationalProtocol?.queueRecoveryVersion!==1)return;
   clearTimeout(queueRetryTimer);
@@ -4841,12 +4872,13 @@ function scheduleQueueRetry(){
   if(!currentUser||cloudPaused||readOnlyMode||!navigator.onLine)return;
   const queue=readQueue(),present=new Set(queue.map(item=>item.queueId));
   for(const id of queueRetryWakes.keys())if(!present.has(id))queueRetryWakes.delete(id);
-  const next=queue.filter(item=>item.status==='pending'&&needsQueuedReceipt(item)&&item.syncProtocolVersion===1&&
+  const next=queue.filter(item=>(eligibleSaleWake(item,queue) ||
+    item.status==='pending'&&needsQueuedReceipt(item)&&item.syncProtocolVersion===1&&
     item.businessId===activeBusinessId()&&item.userId===currentUser.uid&&
     (item.workspaceGeneration??0)===(DB.getWorkspaceGeneration?.()??0)&&
-    !classifyQueueOperation(item).replayBlocked&&!favoriteWriteHasPredecessor(item,queue)&&!hasUnconfirmedPredecessor(item,queue)&&
+    !classifyQueueOperation(item).replayBlocked&&!favoriteWriteHasPredecessor(item,queue)&&!hasUnconfirmedPredecessor(item,queue))&&
     queueRetryWakes.get(item.queueId)!==item.lastAttemptAt)
-    .map(item=>({item,at:Date.parse(item.lastAttemptAt)+queueRetryDelay(item)}))
+    .map(item=>({item,at:Date.parse(item.lastAttemptAt)+(item.status==='error'?EXHAUSTED_RENEWAL_MS:queueRetryDelay(item))}))
     .filter(entry=>Number.isFinite(entry.at)).sort((a,b)=>a.at-b.at)[0];
   if(!next)return;
   const scope=captureCloudReadScope(false);
@@ -4856,7 +4888,16 @@ function scheduleQueueRetry(){
     if(!current())return;
     try{await (manualSyncPromise||automaticSyncPromise||processingPromise);}catch{/* The active pass reports its own failures. */}
     if(!current())return;
-    const live=readQueue().find(item=>item.queueId===next.item.queueId);
+    const latest=readQueue(),live=latest.find(item=>item.queueId===next.item.queueId);
+    if(next.item.status==='error'){
+      if (!live || live.operationId!==next.item.operationId || live.lastAttemptAt!==next.item.lastAttemptAt ||
+          !eligibleSaleWake(live,latest) || queueRetryWakes.get(live.queueId)===live.lastAttemptAt ||
+          JSON.stringify(live.payload)!==JSON.stringify(next.item.payload)) return;
+      if(Date.now()<next.at)return scheduleQueueRetry();
+      queueRetryWakes.set(live.queueId,live.lastAttemptAt);
+      return automaticSync({queueId:live.queueId,operationId:live.operationId,
+        lastAttemptAt:live.lastAttemptAt,payload:JSON.stringify(live.payload)});
+    }
     if(live?.status==='pending'&&live.lastAttemptAt===next.item.lastAttemptAt&&queueRetryWakes.get(live.queueId)!==live.lastAttemptAt){
       queueRetryWakes.set(live.queueId,live.lastAttemptAt);
       return automaticSync();
@@ -7629,7 +7670,7 @@ async function runManualSync({manualRetry = false} = {}) {
   }
   return result;
 }
-async function runAutomaticSync() {
+async function runAutomaticSync(saleWake) {
   quickTimer = null;
   if (!currentUser || !navigator.onLine || processingPromise || manualSyncPromise || cloudPaused)
     return;
@@ -7638,7 +7679,7 @@ async function runAutomaticSync() {
   try {
     if (!state.testPassed) await testFirestoreConnection({reportFailure:false});
     assertCloudReadScope(readScopeToken);
-    const push = await syncStep("automatic_upload", () => processSyncQueue());
+    const push = await syncStep("automatic_upload", () => processSyncQueue(saleWake ? {saleWake} : {}));
     assertCloudReadScope(readScopeToken);
     if(push.quotaBackoff)return;
     const projection =
@@ -7706,9 +7747,9 @@ async function runAutomaticSync() {
     reportError(error, "Automatic sync");
   }
 }
-function automaticSync() {
+function automaticSync(saleWake) {
   if (automaticSyncPromise) { automaticSyncPromise.rerun = true; return automaticSyncPromise; }
-  const task = runAutomaticSync().finally(() => {
+  const task = runAutomaticSync(saleWake).finally(() => {
     if(automaticSyncPromise===task)automaticSyncPromise = null;
     // V242.20: a write queued during this pass (for example during the pull) runs next, not at the next trigger.
     if(task.rerun)scheduleImmediate(0);

@@ -116,3 +116,133 @@ test('recusa definitiva do servidor é resultado conhecido: não retém as venda
   assert.equal(h.queue().length, 1, 'só o Desfazer recusado fica para revisão');
   assert.equal(server.server.applied.size, 6);
 });
+
+async function stalledSale() {
+  const server = flakyServer(), original = sale('original','qa-client');
+  const stores = new Map([[uid+':'+businessId,JSON.stringify([original])]]);
+  const h = queueRuntime(stores,{server});
+  await h.run();
+  for(let i=0;i<6;i++) await h.advance();
+  assert.equal(commits(h).length,6);
+  assert.equal(h.queue()[0].lastErrorCode,'sync-retry-exhausted');
+  assert.equal(h.timers.size,1);
+  assert.equal([...h.timers.values()][0].at-Date.parse(h.queue()[0].lastAttemptAt),15*MIN);
+  return {h,server,original,setQueue:q=>stores.set(uid+':'+businessId,JSON.stringify(q))};
+}
+
+test('venda sem novo gatilho: aguarda 15 min, consulta recibo e usa o mesmo pacote uma vez',async()=>{
+  const {h,server,original,setQueue}=await stalledSale();
+  const other={...sale('other','qa-other'),status:'error',lastErrorCode:'failed-precondition'};
+  setQueue([...h.queue(),other]);
+  server.up();
+  const n=h.calls.length;
+  await h.advance();
+  assert.deepEqual(h.calls.slice(n).map(c=>c.name),['getOperationalSyncReceipt','commitOperationalSync']);
+  assert.deepEqual(commits(h).at(-1).request.item.payload,original.payload);
+  assert.equal(commits(h).at(-1).request.item.operationId,original.operationId);
+  assert.equal(server.server.applied.size,1);
+  assert.deepEqual(h.queue(),[other]);
+});
+
+test('a venda já chegou: recibo existente dispensa o sétimo envio',async()=>{
+  const {h,server,original}=await stalledSale();
+  await server.server('commitOperationalSync',{businessId,item:original},h.context);
+  server.up();
+  await h.advance();
+  assert.equal(commits(h).length,6);
+  assert.equal(server.server.applied.size,1);
+  assert.deepEqual(h.queue(),[]);
+});
+
+test('resposta perdida na renovação não reaplica a venda',async()=>{
+  const {h,server}=await stalledSale();
+  server.up();
+  server.server.loseNextResponses();
+  await h.advance();
+  await h.advance();
+  assert.equal(commits(h).length,7);
+  assert.equal(server.server.applied.size,1);
+  assert.deepEqual(h.queue(),[]);
+});
+
+test('nova indisponibilidade encerra a renovação automática e mantém conferência manual',async()=>{
+  const {h,server}=await stalledSale();
+  await h.advance();
+  await h.advance();
+  h.tick(60*MIN);
+  h.context.__d3.setRestored(h.clock());
+  await h.run();
+  assert.equal(commits(h).length,7);
+  assert.equal(h.timers.size,0);
+  assert.equal(h.queue()[0].status,'error');
+  server.up();
+  await h.context.processSyncQueue({force:true,manualRetry:true});
+  assert.equal(server.server.applied.size,1);
+  assert.deepEqual(h.queue(),[]);
+});
+
+for(const reason of ['offline','session','blocked','changed','payment','generation','preflight','legacy']){
+  test('descarta alarme de venda inválido: '+reason,async()=>{
+    const {h,server,setQueue}=await stalledSale();
+    server.up();
+    const q=h.queue(),item=q[0];
+    if(reason==='offline')h.context.navigator.onLine=false;
+    if(reason==='session')h.context.syncSessionGeneration++;
+    if(reason==='blocked')h.context.readOnlyMode=true;
+    if(reason==='changed')item.payload.writes[0].data.status='fiado';
+    if(reason==='payment')item.payload.writes.push({entityType:'payments',operation:'create'});
+    if(reason==='generation')item.workspaceGeneration++;
+    if(reason==='preflight')h.context.queuePreflight=()=>({ok:false});
+    if(reason==='legacy')delete item.saleRetryCause;
+    setQueue(q);
+    const n=h.calls.length;
+    await h.advance();
+    assert.equal(h.calls.length,n);
+    assert.deepEqual(h.queue(),q);
+  });
+}
+
+test('reabrir depois de 10 minutos recompõe os 5 minutos restantes e aciona o fluxo automático real',async()=>{
+  const {h,server}=await stalledSale();
+  server.up();
+  const {section}=require('./helpers/sync-queue-runtime.cjs');
+  const reopened=queueRuntime(new Map([[uid+':'+businessId,JSON.stringify(h.queue())]]),{server,start:h.clock()+10*MIN});
+  const c=reopened.context;
+  Object.assign(c,{quickTimer:null,syncConnectionAttempts:0,document:{visibilityState:'hidden'},
+    syncStep:async (_,run)=>run(),safePublishSyncSignal:async()=>{},writeSyncTime(){},
+    lastAttemptKey:()=>'',lastSyncKey:()=>'',lastCompleteKey:()=>'',preservedQueueMessage:()=>'',describeSyncResult:()=>''});
+  c.state.testPassed=true;
+  require('node:vm').runInContext(section('async function runAutomaticSync(', 'function startAutoSync('), c);
+  await reopened.run();
+  assert.equal(commits(reopened).length,0);
+  const remaining=[...reopened.timers.values()][0].at-reopened.clock();
+  assert.ok(remaining>5*MIN-100 && remaining<=5*MIN);
+  await reopened.advance();
+  assert.deepEqual(reopened.errors,[]);
+  assert.deepEqual(reopened.queue(),[]);
+  assert.equal(server.server.applied.size,1);
+});
+
+test('recusa definitiva de estoque durante a renovação não entra em novo ciclo',async()=>{
+  const {h,server}=await stalledSale();
+  server.up();
+  server.server.reject('failed-precondition','Estoque insuficiente');
+  await h.advance();
+  assert.equal(h.queue()[0].lastErrorCode,'failed-precondition');
+  assert.equal(h.timers.size,0);
+  assert.equal(server.server.applied.size,0);
+});
+test('sem leitura do recibo, preserva o pacote e não dispara a venda às cegas',async()=>{
+  const {h,server,original}=await stalledSale();
+  server.up();
+  server.server.network='timeout';
+  await h.advance();
+  assert.equal(commits(h).length,6);
+  assert.deepEqual(h.queue()[0].payload,original.payload);
+  assert.equal(server.server.applied.size,0);
+  server.server.network='up';
+  await h.advance();
+  assert.equal(commits(h).length,7);
+  assert.equal(server.server.applied.size,1);
+  assert.deepEqual(h.queue(),[]);
+});

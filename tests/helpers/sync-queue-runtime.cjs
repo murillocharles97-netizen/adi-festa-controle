@@ -45,7 +45,7 @@ function queueRuntime(stores, { uid = 'qa-owner', businessId = 'qa-shop', versio
     CLOUD_NAMES: ['sales', 'payments', 'products', 'clients', 'stockMovements'], QUEUE_ENTITY_ALIASES: {},
     verifySaleQueueCommit: async () => {}, markLocalSaleConfirmed: (item) => marked.push(item.operationId),
     markLocalPaymentConfirmed: (item) => { if (item.payload?.writes?.some((w) => w.entityType === 'payments')) marked.push(item.operationId); },
-    automaticSync: () => context.processSyncQueue(),
+    automaticSync: saleWake => context.processSyncQueue({saleWake}),
   });
   context.captureCloudReadScope = () => `${context.currentUser.uid}:${context.activeBusinessId()}:${context.syncSessionGeneration}`;
   context.assertCloudReadScope = (scope) => {
