@@ -291,3 +291,19 @@ html[data-theme="dark"] #modal .sync-queue-panel .btn-primary:not(:disabled) { b
   color: var(--vf-text-3);
   opacity: 1;
 }
+
+.topbar .local-badge[data-sale-attention] { position:relative; display:inline-flex; overflow:visible; }
+.local-badge[data-sale-attention]::after {
+  content:attr(data-sale-attention); position:absolute; left:-4px; top:-5px;
+  color:#322100; background:#ffc864; border-radius:1rem; font:700 12px/18px system-ui;
+  min-width:18px; text-align:center; padding:0 2px;
+}
+#modal :is(.sync-sale-help,.sync-sale-notice) {
+  display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:14px; margin-bottom:12px;
+  border:1px solid #bf8a3277; border-radius:14px; background:#ebad3210; overflow-wrap:anywhere;
+}
+#modal .sync-sale-notice strong, #modal .sync-sale-help > :is(h4,p,article) { flex:1 1 100%; min-width:0; margin:0; }
+#modal .sync-sale-help article { border-top:1px solid #bf8a3255; padding-top:10px; }
+#modal .sync-sale-help small { display:block; margin-top:4px; }
+#modal .sync-sale-help p { margin:8px 0; line-height:1.45; }
+#modal :is(.sync-sale-help,.sync-sale-notice) .btn { min-height:44px; height:auto; white-space:normal; max-width:100%; }

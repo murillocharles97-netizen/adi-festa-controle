@@ -246,3 +246,63 @@ test('sem leitura do recibo, preserva o pacote e não dispara a venda às cegas'
   assert.equal(server.server.applied.size,1);
   assert.deepEqual(h.queue(),[]);
 });
+
+async function assistedFixture(){
+  const fixture=await stalledSale(),{h,setQueue}=fixture;
+  await h.advance();
+  await h.advance();
+  const q=h.queue(), c=h.context;
+  Object.assign(q[0].payload.writes[0].data,{spaceId:'qa-space',valorFinal:32.75});
+  setQueue(q);
+  c.safePublishSyncSignal=async()=>{ c.signals=(c.signals||0)+1; };
+  Object.assign(c.window,{TeamAccess:{has:()=>true},BusinessContext:{canAccessSpace:()=>true},SpaceContext:{salesId:()=> 'qa-space'}});
+  return fixture;
+}
+
+test('lojista confere apenas a venda escolhida, sem tocar na outra venda pendente',async()=>{
+  const {h,server,setQueue}=await assistedFixture();
+  const other=sale('untouched','qa-other');
+  other.payload.writes[0].data.itens[0].produtoId='qa-other';
+  other.payload.writes[1].data.produtoId='qa-other';
+  setQueue([...h.queue(),other]);
+  server.up();
+  const [row]=h.context.saleAssistance();
+  assert.equal(row.total,32.75);
+  assert.equal(row.reason,'retry');
+  const n=h.calls.length;
+  assert.equal(await row.retry(),'confirmed');
+  assert.equal(h.context.signals,1);
+  assert.deepEqual(h.calls.slice(n).map(c=>c.name),['getOperationalSyncReceipt','commitOperationalSync']);
+  assert.deepEqual(h.queue(),[other]);
+  assert.equal(await row.retry(),'review');
+  assert.equal(server.server.applied.size,1);
+});
+
+for(const scenario of ['offline','session','space','permissions','payload','busy','receipt','generation','stock']){
+  test('assistente não força envio nem anuncia sucesso: '+scenario,async()=>{
+    const {h,server,setQueue}=await assistedFixture(), c=h.context;
+    server.up();
+    const [row]=c.saleAssistance(),q=h.queue();
+    if(scenario==='offline')c.navigator.onLine=false;
+    if(scenario==='session')c.syncSessionGeneration++;
+    if(scenario==='space')c.window.SpaceContext.salesId=()=> 'another';
+    if(scenario==='permissions')c.window.TeamAccess.has=()=>false;
+    if(scenario==='busy')c.processingPromise=Promise.resolve();
+    if(scenario==='payload')q[0].payload.writes[0].data.valorFinal=99;
+    if(scenario==='generation')q[0].workspaceGeneration++;
+    if(scenario==='receipt')server.server.network='timeout';
+    if(scenario==='stock')Object.assign(q[0],{lastErrorCode:'failed-precondition',lastErrorMessage:'Estoque insuficiente ou reservado.'});
+    setQueue(q);
+    if(scenario==='stock'){
+      const [blocked]=c.saleAssistance();
+      assert.equal(blocked.reason,'stock');
+      assert.equal(blocked.retry,null);
+    }
+    if(['permissions','space','generation'].includes(scenario))assert.equal(c.saleAssistance().length,0);
+    const n=commits(h).length;
+    assert.notEqual(await row.retry(),'confirmed');
+    assert.equal(commits(h).length,n);
+    assert.equal(server.server.applied.size,0);
+    assert.deepEqual(h.queue()[0].payload,q[0].payload);
+  });
+}

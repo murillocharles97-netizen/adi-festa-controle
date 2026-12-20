@@ -412,6 +412,77 @@ function retainedBalancesHtml(rows=[]){
       escape(plural(row.operations.length,'operação bloqueada','operações bloqueadas')+(row.operations[0]?.createdAt?', desde '+shortTime(row.operations[0].createdAt):'')+'. Nenhuma correção automática.')+'</small></article>').join('')+'</section>';
 }
 
+const saleAdvice = {
+  scheduled:'A conferência automática está programada. Mantenha o app aberto e conectado.',
+  retry:'As tentativas automáticas terminaram. Vamos consultar o recibo e reenviar a mesma venda somente se ela estiver ausente.',
+  stock:'Confira o produto, a quantidade e o estoque reservado em Produtos. Peça ao responsável para conferir a divergência antes de corrigir o estoque.',
+  permission:'Peça ao responsável pela empresa para conferir seu acesso a vendas neste Espaço.',
+  login:'Entre novamente com a mesma conta pelo menu do perfil e volte à sincronização.',
+  access:'Envio indisponível em modo de leitura. Peça ao responsável para conferir o acesso da empresa.',
+  review:'Precisamos conferir esta venda. Consulte os detalhes da fila ou compartilhe o diagnóstico com o suporte.'
+};
+function saleHelpRows(countOnly=false){
+  try { return window.SyncFirebase?.saleAssistance?.(countOnly) || []; } catch { return []; }
+}
+function showSaleHelp(root, rows){
+  const body=root.querySelector('.modal-body');
+  if(!rows.length || !body)return;
+  const section=document.createElement('section');
+  section.className='sync-sale-help';
+  section.innerHTML='<h4>Vendas neste Espaço</h4><p>Sem confirmação da nuvem. Não registre a mesma venda novamente.</p>'+
+    rows.map((row,i)=>`<article><strong>Venda ${row.total===null?'':escape(money(row.total))}</strong>
+      <small>${escape([row.date && formattedTime(row.date),row.payment].filter(Boolean).join(' · '))}</small>
+      <p role="status">${escape(saleAdvice[row.reason])}</p>
+      ${row.retry?'<button type="button" class="btn btn-primary" data-check-sale="'+i+'">Conferir e tentar novamente</button>':''}</article>`).join('');
+  body.prepend(section);
+  const bulk=root.querySelector('[data-retry-all]');
+  if(bulk?.disabled && rows.some(row=>row.retry))bulk.textContent='Confira cada venda acima';
+  const support=root.querySelector('[data-export-kind="diagnostic"]');
+  if(support){
+    const link=document.createElement('button');
+    link.type='button'; link.className='btn btn-light'; link.textContent='Diagnóstico para suporte';
+    link.onclick=()=>{support.focus();support.scrollIntoView({block:'center'});};
+    section.append(link);
+  }
+  for(const button of section.querySelectorAll('[data-check-sale]'))button.onclick=async()=>{
+    const status=button.parentElement.querySelector('p');
+    button.disabled=true; status.textContent='Conferindo o recibo na nuvem…';
+    let result;
+    try { result=await rows[button.dataset.checkSale].retry(); } catch { result='review'; }
+    if(!section.isConnected)return;
+    if(result==='offline'||result==='busy'){
+      status.textContent=result==='offline'?'Conecte-se à internet e tente novamente.':'Sincronização em andamento. Aguarde e tente novamente.';
+      button.disabled=false;return;
+    }
+    button.remove();
+    status.textContent=result==='confirmed'?'Venda confirmada na nuvem.':'Sem confirmação. Reabra os detalhes para conferir a situação atual. Não repita a venda.';
+  };
+}
+function saleHelpNotice(state){
+  const panel=document.querySelector('#cloud-sync-panel .modal-body'), badge=document.querySelector('.local-badge');
+  const count=(state?.errors || state?.manualReviewPending || state?.details?.queueErrors?.length) ? saleHelpRows(true).length : 0;
+  if(badge){
+    if(count){
+      if(!badge.dataset.saleAttention) notify('Há venda sem confirmação. Toque na nuvem para conferir. Não repita a venda.');
+      badge.dataset.saleAttention=String(count);
+      badge.setAttribute('aria-label','Sincronização. Vendas para conferir: '+count);
+    }else if(badge.dataset.saleAttention){
+      delete badge.dataset.saleAttention;
+      badge.setAttribute('aria-label','Sincronização');
+    }
+  }
+  if(!panel)return;
+  let notice=panel.querySelector('.sync-sale-notice');
+  if(!count){notice?.remove();return;}
+  if(!notice){
+    notice=document.createElement('div');notice.className='sync-sale-notice';
+    notice.innerHTML='<strong role="status"></strong><button class="btn btn-primary" type="button">Resolver agora</button><button class="btn btn-light" type="button">Mais tarde</button>';
+    notice.querySelector('.btn-primary').onclick=()=>openQueueDetails();
+    notice.querySelector('.btn-light').onclick=()=>document.querySelector('#cloud-sync-panel .close')?.click();
+    panel.prepend(notice);
+  }
+  notice.querySelector('strong').textContent=count===1?'Uma venda precisa de conferência':count+' vendas precisam de conferência';
+}
 function openQueueDetails(filter={}){
   const state=window.SyncFirebase.refreshQueueStatus?.()||lastState||{},details=state.details||{},items=window.SyncFirebase.getQueueDiagnostics?.()||[],view=syncPanelView(state,items),errors=items.filter(item=>!isHistoricalServiceRejection(item)&&(item.activeError===true||item.activeError===undefined&&item.status==='error'&&!item.reviewRequired)),processing=items.filter(item=>item.status==='syncing').length,root=document.querySelector('#modal'),overview=syncOverview(state,items,view);
   root.innerHTML=`<div class="modal-bg viewport-modal"><section class="modal-box modal-wide sync-diagnostics-modal sync-queue-panel viewport-dialog" role="dialog" aria-modal="true" aria-labelledby="sync-queue-title"><header class="modal-head"><h3 id="sync-queue-title">Sincronização dos dados</h3><button class="icon-btn close" type="button" aria-label="Fechar"><i data-lucide="x"></i></button></header><div class="modal-body viewport-scroll">${syncOverviewHtml(overview)}<details class="sync-technical-summary"><summary>Detalhes técnicos da fila</summary><div class="firebase-sync-grid"><span>Pendências enviáveis</span><strong>${escape(view.pending)}</strong><span>Erros que exigem atenção</span><strong>${escape(view.errors)}</strong><span>Histórico bloqueado</span><strong>${view.historical.length}</strong><span>Processando</span><strong>${escape(processing)}</strong><span>Última tentativa</span><strong>${escape(formattedTime(details.lastAttemptAt))}</strong><span>Última sincronização completa</span><strong>${escape(formattedTime(details.lastCompleteSyncAt||state.lastSync))}</strong><span>Listener remoto</span><strong>${details.listenerConnected?'Ativo':'Inativo'}</strong><span>BusinessId</span><strong>${escape(details.userBusinessId||'—')}</strong><span>Build</span><strong>${escape(window.AdiFestaBuild?.shortCommit||'local')}</strong><span>Projeto</span><strong>${escape(details.projectId||'—')}</strong></div></details><section class="sync-error-list sync-active-errors"><h4>Erros que exigem atenção</h4>${errors.length?errors.slice(0,50).map(item=>`<article><b>${escape(item.entityType)} · ${escape(item.action)}</b><small>${escape(formattedTime(item.createdAt))}</small><p>${escape(item.errorCode||'erro')}: ${escape(item.errorMessage||'A operação precisa de atenção.')}</p><code>${escape(item.operationId.slice(0,10))}… · ${escape(item.origin)}</code></article>`).join(''):'<p>Nenhum erro ativo exige atenção na fila.</p>'}</section></div><footer class="modal-foot"><button class="btn btn-light close" type="button">Fechar</button><button class="btn btn-light" type="button" data-open-technical>Ver diagnóstico técnico</button><button class="btn btn-primary" type="button" data-retry-all disabled>Nenhuma operação enviável</button></footer></section></div>`;
@@ -472,6 +543,7 @@ function openQueueDetails(filter={}){
   if(items.some(item=>item.canRetry===true)){retryAll.disabled=false;retryAll.textContent=errors.some(item=>item.canRetry)?'Reprocessar erros elegíveis':'Sincronizar pendentes';retryAll.onclick=async()=>{await manualSync();openQueueDetails(filter)}}
   else{retryAll.disabled=true;retryAll.textContent=view.errors?'Reenvio bloqueado — conferir evidências':manual.length?'Aguardando revisão':'Nenhuma operação enviável';retryAll.onclick=null;}
   mountSyncFindings(root,overview,filter);
+  if(!filter.saleId && !filter.customerId)showSaleHelp(root,saleHelpRows());
   root.querySelector('[data-export-diagnostic]')?.addEventListener('click',exportDiagnostic);
   const compareButton=root.querySelector('[data-compare-cloud]');if(compareButton)compareButton.onclick=event=>compareCloudData(event.currentTarget);
   root.querySelectorAll('[data-open-blocked]').forEach(button=>button.addEventListener('click',()=>{const target=root.querySelector('.sync-blocked-history')||root.querySelector('.sync-active-errors');if(!target)return;for(let node=target;node&&node!==root;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;target.scrollIntoView?.({block:'start'});(target.querySelector('summary')||target).focus?.();}));
@@ -513,13 +585,13 @@ function recoveryCounters(state){
   setText(panel.querySelector('[data-cloud-manual]'),state.manualReviewPending||0);
   setText(panel.querySelector('[data-cloud-resolved]'),state.archivedOccurrences||0);
 }
-function renderState(state){lastState=state;window.SyncFirebaseState=state;const view=syncPanelView(state),last=formattedTime(state.lastSync),status=document.querySelector('#firebase-status');if(status){const className=`firebase-status is-${view.status}`;if(status.className!==className)status.className=className;setText(status,view.message);setText(document.querySelector('#firebase-last-sync'),last);setText(document.querySelector('#firebase-pending'),state.pending);setText(document.querySelector('#firebase-errors'),view.errors);setText(document.querySelector('#firebase-orphans'),state.orphanOperations||0);setText(document.querySelector('#mobile-sync-pending'),state.pending);setText(document.querySelector('#mobile-sync-last'),last)}setHtml(document.querySelector('#firebase-details'),technicalDetails({...state.details,lastSyncAt:state.lastSync}));const modal=document.querySelector('#cloud-sync-panel');if(modal){setText(modal.querySelector('[data-cloud-status]'),view.message);setText(modal.querySelector('[data-cloud-last]'),last);setText(modal.querySelector('[data-cloud-pending]'),state.pending);setText(modal.querySelector('[data-cloud-errors]'),view.errors);setText(modal.querySelector('[data-cloud-orphans]'),state.orphanOperations||0);const icon=modal.querySelector('.cloud-panel-icon');if(icon)icon.className='cloud-panel-icon is-'+view.status;}recoveryCounters(state)}
+function renderState(state){lastState=state;window.SyncFirebaseState=state;const view=syncPanelView(state),last=formattedTime(state.lastSync),status=document.querySelector('#firebase-status');if(status){const className=`firebase-status is-${view.status}`;if(status.className!==className)status.className=className;setText(status,view.message);setText(document.querySelector('#firebase-last-sync'),last);setText(document.querySelector('#firebase-pending'),state.pending);setText(document.querySelector('#firebase-errors'),view.errors);setText(document.querySelector('#firebase-orphans'),state.orphanOperations||0);setText(document.querySelector('#mobile-sync-pending'),state.pending);setText(document.querySelector('#mobile-sync-last'),last)}setHtml(document.querySelector('#firebase-details'),technicalDetails({...state.details,lastSyncAt:state.lastSync}));const modal=document.querySelector('#cloud-sync-panel');if(modal){setText(modal.querySelector('[data-cloud-status]'),view.message);setText(modal.querySelector('[data-cloud-last]'),last);setText(modal.querySelector('[data-cloud-pending]'),state.pending);setText(modal.querySelector('[data-cloud-errors]'),view.errors);setText(modal.querySelector('[data-cloud-orphans]'),state.orphanOperations||0);const icon=modal.querySelector('.cloud-panel-icon');if(icon)icon.className='cloud-panel-icon is-'+view.status;}recoveryCounters(state);saleHelpNotice(state)}
 
 function openHeaderPanel(){
   const state=window.SyncFirebase.refreshQueueStatus?.()||lastState;if(!state)return;
   const view=syncPanelView(state),financial=state.details?.dataAudit?.financial;
   document.querySelector('#modal').innerHTML=`<div class="modal-bg viewport-modal"><section class="modal-box cloud-panel sync-queue-panel viewport-dialog" id="cloud-sync-panel" role="dialog" aria-modal="true" aria-labelledby="cloud-sync-title"><header class="modal-head"><h3 id="cloud-sync-title">Sincronização</h3><button class="icon-btn close" type="button" aria-label="Fechar"><i data-lucide="x"></i></button></header><div class="modal-body viewport-scroll"><div class="cloud-panel-icon is-${escape(view.status)}"><i data-lucide="cloud"></i></div><h3 data-cloud-status>${escape(view.message)}</h3><div class="firebase-sync-grid"><span>Conexão</span><strong>${navigator.onLine?'Online':'Offline'}</strong><span>Última sincronização</span><strong data-cloud-last>${escape(formattedTime(state.lastSync))}</strong><span>Pendências</span><strong data-cloud-pending>${view.pending}</strong><span>Erros</span><strong data-cloud-errors>${view.errors}</strong><span>Pendências comprovadas / somente locais</span><strong data-cloud-orphans>${escape(state.orphanOperations||0)}</strong></div>${fiadoScopeHtml(financial?.balanceScope,financial?.balanceAudit)}${operationConfirmationHtml(state.details)}</div><footer class="modal-foot"><button class="btn btn-light close" type="button">Fechar</button><button class="btn btn-light" id="cloud-panel-details" type="button">Ver detalhes</button><button class="btn btn-primary" id="cloud-panel-sync" type="button">Sincronizar agora</button></footer></section></div>`;
-  recoveryCounters(state);
+  recoveryCounters(state);saleHelpNotice(state);
   document.querySelectorAll('#cloud-sync-panel .close').forEach(button=>button.onclick=()=>document.querySelector('#modal').innerHTML='');document.querySelector('#cloud-panel-details').onclick=openQueueDetails;document.querySelector('#cloud-panel-sync').onclick=manualSync;window.lucide?.createIcons();
 }
 
@@ -527,3 +599,9 @@ function bindHeader(){const badge=document.querySelector('.local-badge');if(!bad
 function mount(){bindHeader();if(location.hash.includes('configuracoes'))queueMicrotask(()=>{settingsPanel();ensureDetailsButton();if(lastState)renderState(lastState)})}
 addEventListener('resolve-sale-conflict',async event=>{const filter={customerId:String(event.detail?.customerId||''),saleId:String(event.detail?.saleId||''),fromCart:true};try{await window.SyncFirebase.compareDeviceWithCloud();const sale=(window.SyncFirebase.onlyLocalSaleReport?.()||[]).find(item=>item.saleId===filter.saleId)||(window.SyncFirebase.onlyLocalSaleReport?.()||[]).find(item=>item.customerId===filter.customerId&&!item.resolved);if(sale)openOnlyLocalSaleDetails(sale.saleId,filter);else openQueueDetails(filter)}catch(error){notify(error.message||'Não foi possível comparar com a nuvem. O carrinho foi preservado.',true);openQueueDetails(filter)}});
 addEventListener('hashchange',mount);addEventListener('firebase-auth-ready',()=>{unsubscribe?.();unsubscribe=window.SyncFirebase.subscribe(renderState);mount()});new MutationObserver(mount).observe(document.querySelector('main')||document.body,{childList:true,subtree:true});mount();
+
+for(const event of ['veconi-space-context-changed','business-context-changed','firebase-auth-ready'])
+  addEventListener(event,()=>{
+    document.querySelector('.sync-sale-help')?.remove();
+    saleHelpNotice(lastState);
+  });

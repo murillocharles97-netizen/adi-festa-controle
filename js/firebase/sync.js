@@ -4533,7 +4533,7 @@ async function processSyncQueue(options = {}) {
     if(!force&&state.operationalProtocol?.queueRecoveryVersion===1&&readQueue().some(item=>item.status==='pending'&&
       item.lastErrorCode==='resource-exhausted'&&Date.parse(item.lastAttemptAt)+retryDelay(item.attempts||0,item.lastErrorCode)>Date.now()))
       return {sent:0,collections:[],quotaBackoff:true};
-    await refreshRecoveryResolutions(current,{force:manualRetry});
+    await refreshRecoveryResolutions(current,{force:manualRetry && !options.saleWake});
     assertSession();
     let sent = 0,
       reviewHeld = 0,
@@ -4550,7 +4550,8 @@ async function processSyncQueue(options = {}) {
       const target = options.saleWake;
       if (target && (queued.queueId !== target.queueId || queued.operationId !== target.operationId ||
           queued.lastAttemptAt !== target.lastAttemptAt || JSON.stringify(queued.payload) !== target.payload ||
-          !eligibleSaleWake(queued, queue) || !renewableExhaustedOperation(queued))) continue;
+          !eligibleSaleWake(queued, queue, manualRetry) || !renewableExhaustedOperation(queued,{manualRetry}) ||
+          (manualRetry && (target.scope !== captureCloudReadScope() || !assistedSale(queued) || cloudPaused)))) continue;
       if (renewableExhaustedOperation(queued, {manualRetry})) {
         const live = readQueue(), at = live.findIndex(item => item.queueId === queued.queueId);
         if (at >= 0 && live[at].operationId === queued.operationId && JSON.stringify(live[at].payload) === JSON.stringify(queued.payload)) {
@@ -4635,7 +4636,7 @@ async function processSyncQueue(options = {}) {
       }
       const checkingPreviousAttempt=needsQueuedReceipt(queued);
       if(checkingPreviousAttempt&&state.operationalProtocol?.queueRecoveryVersion!==1)continue;
-      if (!canAttempt(queued, force, manualRetry)) continue;
+      if (!canAttempt(queued, force || Boolean(target && manualRetry), manualRetry)) continue;
       const live = readQueue(),
         position = live.findIndex((item) => item.queueId === queued.queueId);
       // Resolve earlier uncertain commits first so an offline retry cannot supersede a newer favorite.
@@ -4658,7 +4659,7 @@ async function processSyncQueue(options = {}) {
       dispatchReady?.();
       assertSession();
       if (typeof operationStateHint === "function") operationStateHint(queued.operationId);
-      emit({
+      if (!(target && manualRetry)) emit({
         status: "syncing",
         message: `Sincronizando ${index + 1} de ${queue.length}…`,
         progress: Math.round(((index + 1) / Math.max(1, queue.length)) * 100),
@@ -4691,6 +4692,8 @@ async function processSyncQueue(options = {}) {
           (item) => item.queueId !== queued.queueId,
         );
         saveQueue(after);
+        if (target && manualRetry && checkingPreviousAttempt && !String(outcome?.status || '').startsWith('financial_'))
+          target.verified = true;
         // One checkout, one pass. Never retain a snapshot globally or across retries.
         if (verifiedSale && options.creditProof && queue.length === 1 && !after.length &&
             !checkingPreviousAttempt && outcome?.freshOperationId === queued.operationId && !financialConflicts && !financialAdjustments &&
@@ -4851,10 +4854,62 @@ async function processSyncQueue(options = {}) {
     if(processingPromise===task){processingPromise=null;scheduleQueueRetry();if(writeMark()!==passSequence)scheduleImmediate(0);}
   }
 }
-// Never infer transient failure from an old error. This extra wake is only for
-// a new sale with an absent receipt after the original transport retry budget.
-function eligibleSaleWake(item, queue) {
-  if (item.status !== 'error' || !item.saleRetryCause || item.exhaustedRenewals ||
+function assistedSale(item) {
+  if (!currentUser?.uid || currentUser.uid !== auth.currentUser?.uid || item.userId !== currentUser.uid ||
+      item.businessId !== activeBusinessId() || (item.workspaceGeneration ?? 0) !== DB.getWorkspaceGeneration?.() ||
+      item.status !== 'error' || item.payload?.eventKind !== 'sale' || !Array.isArray(item.payload.writes) ||
+      !window.TeamAccess?.has?.('sales.create')) return null;
+  const sales = item.payload.writes.filter(w => w?.entityType === 'sales');
+  const sale = sales[0]?.data;
+  if (sales.length !== 1 || sales[0].operation !== 'create' || !item.operationId || sale?.operationId !== item.operationId ||
+      !sale.spaceId || !window.BusinessContext?.canAccessSpace?.(sale.spaceId) ||
+      sale.spaceId !== window.SpaceContext?.salesId?.()) return null;
+  const c = classifyQueueOperation(item);
+  if (!['error','manual_review'].includes(c.category) || c.reviewReason === 'service_configuration_missing') return null;
+  return sale;
+}
+
+// The view receives a scoped action, never the queued writes or a caller-supplied replacement.
+function saleAssistance(countOnly = false) {
+  const queue = readQueue(), scope = captureCloudReadScope(), rows = [];
+  for (const item of queue) {
+    const sale = assistedSale(item);
+    if (!sale) continue;
+    if (countOnly) { rows.push(true); continue; }
+    const code = item.lastErrorCode;
+    const scheduled = code === 'sync-retry-exhausted' && eligibleSaleWake(item,queue);
+    const retry = !scheduled && eligibleSaleWake(item,queue,true) && !readOnlyMode && !cloudPaused;
+    const stock = item.lastErrorReason === 'stock_insufficient' || /estoque insuficiente|estoque indisponível|sem estoque|saldo de estoque insuficiente/i.test(item.lastErrorMessage || '') ||
+      classifyQueueOperation(item).reviewReason === 'product_stock_dependency';
+    const reason = readOnlyMode ? 'access' : code === 'unauthenticated' ? 'login' :
+      code === 'permission-denied' ? 'permission' : stock ? 'stock' : scheduled ? 'scheduled' :
+      retry ? 'retry' : 'review';
+    const original = retry ? JSON.stringify(item.payload) : null;
+    rows.push({reason, date:sale.data || item.createdAtLocal || item.createdAt,
+      total: Number.isFinite(sale.valorFinal ?? sale.valorTotal) ? (sale.valorFinal ?? sale.valorTotal) : null, payment:sale.formaPagamento,
+      retry: !retry ? null : async () => {
+        if (!navigator.onLine) return 'offline';
+        if (processingPromise || automaticSyncPromise || manualSyncPromise) return 'busy';
+        if (scope !== captureCloudReadScope() || cloudPaused || readOnlyMode || !assistedSale(item) ||
+            typeof window.FirebaseCallable !== 'function') return 'review';
+        const saleWake = {scope, queueId:item.queueId, operationId:item.operationId,
+          lastAttemptAt:item.lastAttemptAt, payload:original};
+        let push;
+        try { push = await processSyncQueue({saleWake,manualRetry:true}); }
+        finally { if (scope === captureCloudReadScope()) updateQueueState(); }
+        if (scope === captureCloudReadScope() && saleWake.verified && push.sent)
+          await safePublishSyncSignal(push.collections, push.errors ? 'error' : 'ok');
+        if (scope !== captureCloudReadScope()) return 'review';
+        return saleWake.verified && !readQueueStrict({readOnly:true}).some(q=>q.operationId===item.operationId)
+          ? 'confirmed' : 'review';
+      }});
+  }
+  return rows;
+}
+// Never infer transient failure from an old error or renew an unmarked packet.
+function eligibleSaleWake(item, queue, manual = false) {
+  if (item.status !== 'error' || !item.saleRetryCause || (!manual && item.exhaustedRenewals) ||
+      typeof window.FirebaseCallable !== 'function' ||
       !['unavailable','network-request-failed','deadline-exceeded','aborted'].includes(item.saleRetryCause) ||
       item.payload?.eventKind !== 'sale' || !item.operationId || !item.queueId ||
       item.businessId !== activeBusinessId() || item.userId !== currentUser?.uid ||
@@ -8304,6 +8359,7 @@ window.SyncFirebase = {
   runFirebaseDiagnostic,
   getFirebaseDiagnostic: diagnostic,
   getQueueDiagnostics: queueDiagnostics,
+  saleAssistance,
   exportPreservedPayment,
   reviewPreservedPayment,
   recognizePreservedPayment,
