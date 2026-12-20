@@ -974,3 +974,8 @@
 .plan-legacy-notice h3{margin:0 0 8px;font-size:1.1rem}.plan-legacy-notice p{line-height:1.5;font-size:.9rem;margin:8px 0}.plan-legacy-notice button{margin-top:8px;max-width:100%}
 .plan-comparison-table.has-legacy header,.plan-comparison-table.has-legacy p{grid-template-columns:minmax(150px,2fr) repeat(4,minmax(90px,1fr))}.plan-comparison-table.has-legacy{min-width:540px}.plan-comparison-sheet .modal-body{overflow-x:auto}
 .sidebar [data-route="financeiro"][hidden], [data-route="financeiro"][hidden] { display: none !important; }
+/* V242.38: lembrete de renovação antecipada e de tolerância (somente para o dono). */
+.plan-renewal-notice{border-color:#f0c66a;background:#fff8e8;color:#4a3608}
+.plan-renewal-notice.is-overdue{border-color:#eea2a2;background:#fff1f1;color:#5b1c1c}
+.plan-renewal-notice .plan-manage-button{display:inline-block;margin:8px 8px 0 0}
+.plan-renewal-hint{display:flex;gap:8px;align-items:center;margin:4px 0;font-size:.9rem;opacity:.85}

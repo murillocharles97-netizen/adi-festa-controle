@@ -317,6 +317,43 @@
       typeof value.toDate === "function" ? value.toDate() : new Date(value);
     return Number.isNaN(date.getTime()) ? null : date;
   }
+  // V242.38: the same plan paid by hand (Pix or monthly card) can be renewed from 7 days before
+  // the due date. The server opens the same window (EARLY_RENEWAL_MS) and starts the new period
+  // at the due date. During an administrative tolerance the due date has passed but access
+  // remains, so payment stays open until the access ends.
+  const RENEWAL_WINDOW_DAYS = 7,
+    spDay = (ms) => new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }),
+    renewalDate = (ms, withTime = false) => new Date(ms).toLocaleString("pt-BR", withTime
+      ? { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }
+      : { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric" });
+  function renewalState(subscription, nowMs = Date.now()) {
+    const s = subscription || {}, method = s.paymentMethodType;
+    if (!["pix_monthly", "card_monthly"].includes(method) || s.hasPaidSubscription !== true || s.cancelAtPeriodEnd ||
+      String(s.status || s.subscriptionStatus || "").toLowerCase() !== "active" ||
+      globalThis.VeconiPlanCatalog?.legacyState?.(s)?.legacy || !plans().some((plan) => plan.id === s.planId)) return null;
+    const due = toDate(s.currentPeriodEnd || s.expiresAt)?.getTime(), accessEnd = toDate(s.expiresAt)?.getTime();
+    if (!Number.isFinite(due)) return null;
+    const base = { planId: s.planId, billingCycle: s.billingCycle || "monthly", method, due,
+      pending: Boolean(s.pendingCheckoutAttemptId || s.pendingPaymentMethodType) };
+    if (due > nowMs) {
+      const opensAt = due - RENEWAL_WINDOW_DAYS * DAY;
+      return { ...base, phase: nowMs >= opensAt ? "due_soon" : "scheduled", opensAt,
+        days: Math.round((Date.parse(spDay(due)) - Date.parse(spDay(nowMs))) / DAY) };
+    }
+    return Number.isFinite(accessEnd) && accessEnd > nowMs ? { ...base, phase: "tolerance", accessEnd } : null;
+  }
+  const renewalOpen = (renewal) => renewal?.phase === "due_soon" || renewal?.phase === "tolerance",
+    renewalDueLabel = (renewal) => renewal.days <= 0 ? "vence hoje" : renewal.days === 1 ? "vence amanhã" : `vence em ${renewal.days} dias`,
+    renewalButton = (renewal) => renewalOpen(renewal)
+      ? `<button type="button" class="plan-manage-button plan-verify-payment plan-renew-button" data-renew-now>${icon(renewal.pending ? "qr-code" : "refresh-cw")} ${renewal.pending ? "Ver pagamento pendente" : "Pagar agora"}</button>`
+      : "";
+  // Opens the usual payment sheet; nothing is charged until the owner confirms it there.
+  function startRenewal() {
+    const renewal = renewalState(context().subscription);
+    if (!renewalOpen(renewal)) return window.Utils?.toast?.("A renovação antecipada abre 7 dias antes do vencimento.", true);
+    if (renewal.pending) return manageSubscription();
+    openPaymentMethodModal({ planId: renewal.planId, billingCycle: renewal.billingCycle, quote: null, initialPaymentMethod: renewal.method });
+  }
   const dateLabel = (value) =>
     toDate(value)?.toLocaleDateString("pt-BR", {
       day: "2-digit",
@@ -435,7 +472,14 @@
             : "state-pending";
     const paymentMethod=s.paymentMethodType||s.pendingPaymentMethodType,
       paymentLabel=paymentMethod==="pix_monthly"?"Pix mensal":paymentMethod==="card_monthly"?"Cartão mensal":paymentMethod==="card"?"Cartão automático":"Mercado Pago";
-    return `<section class="plan-state-hero ${tone}"><span class="plan-state-badge">${icon(ctx.status === "active" ? "badge-check" : danger ? "circle-alert" : "clock-3")} ${esc(statusLabel)}</span><div class="plan-state-main"><i>${icon(ctx.status === "active" ? "gem" : danger ? "lock-keyhole" : "credit-card")}</i><div><h2>${ctx.status === "active" ? `${esc(current?.name || s.planId || "Plano")} está ativo` : esc(statusLabel)}</h2><p>${ctx.status === "active" ? (period ? `Próximo período em ${period}.` : "O acesso está liberado conforme o status confirmado no Firebase.") : paymentMethod==="pix_monthly"?"Estamos aguardando a confirmação oficial do Mercado Pago.":"Seus dados permanecem preservados e disponíveis para consulta."}</p>${paymentMethod?`<small class="plan-payment-method">Pagamento: <b>${esc(paymentLabel)}</b></small>`:""}</div></div>${s.cancelAtPeriodEnd && period ? `<div class="plan-state-note warning">${icon("calendar-x")} Cancelamento agendado para ${period}.</div>` : ctx.access.readOnly ? `<div class="plan-state-note warning">${icon("eye")} O app está em modo leitura. Regularize ou escolha um plano para voltar a criar dados.</div>` : ctx.status==="pending" ? `<div class="plan-state-note warning">${icon("clock-3")} Confirme o pagamento ou cancele esta tentativa antes de iniciar outra.</div>` : `<div class="plan-state-note">${icon("circle-check")} Status confirmado pela assinatura da empresa.</div>`}${verifyPaymentButton(s)}${changePayerEmailButton(s)}<button type="button" class="plan-manage-button" data-manage-plan>${icon("settings-2")} Gerenciar assinatura</button></section>`;
+    const renewal=ctx.status==="active"?renewalState(s):null,
+      overdue=renewal?.phase==="tolerance",
+      planName=esc(current?.name || s.planId || "Plano"),
+      heroTitle=overdue?`${planName} venceu em ${esc(renewalDate(renewal.due))}`:renewal?.phase==="due_soon"?`${planName} ${renewalDueLabel(renewal)}`:`${planName} está ativo`,
+      heroText=overdue?`Acesso liberado até ${esc(renewalDate(renewal.accessEnd,true))}. Pague agora para o app não ser bloqueado.`
+        :renewal?.phase==="due_soon"?`Pague agora e o novo período começa em ${esc(renewalDate(renewal.due))}, sem perder nenhum dia.`
+        :period?`Próximo período em ${period}.${renewal?.phase==="scheduled"?` Renovação antecipada a partir de ${esc(renewalDate(renewal.opensAt))}.`:""}`:"O acesso está liberado conforme o status confirmado no Firebase.";
+    return `<section class="plan-state-hero ${overdue?"state-pending":tone}"><span class="plan-state-badge">${icon(overdue ? "clock-3" : ctx.status === "active" ? "badge-check" : danger ? "circle-alert" : "clock-3")} ${esc(overdue?"Pagamento em atraso":renewal?.phase==="due_soon"?"Renovação aberta":statusLabel)}</span><div class="plan-state-main"><i>${icon(ctx.status === "active" ? "gem" : danger ? "lock-keyhole" : "credit-card")}</i><div><h2>${ctx.status === "active" ? heroTitle : esc(statusLabel)}</h2><p>${ctx.status === "active" ? heroText : paymentMethod==="pix_monthly"?"Estamos aguardando a confirmação oficial do Mercado Pago.":"Seus dados permanecem preservados e disponíveis para consulta."}</p>${paymentMethod?`<small class="plan-payment-method">Pagamento: <b>${esc(paymentLabel)}</b></small>`:""}</div></div>${s.cancelAtPeriodEnd && period ? `<div class="plan-state-note warning">${icon("calendar-x")} Cancelamento agendado para ${period}.</div>` : ctx.access.readOnly ? `<div class="plan-state-note warning">${icon("eye")} O app está em modo leitura. Regularize ou escolha um plano para voltar a criar dados.</div>` : ctx.status==="pending" ? `<div class="plan-state-note warning">${icon("clock-3")} Confirme o pagamento ou cancele esta tentativa antes de iniciar outra.</div>` : `<div class="plan-state-note">${icon("circle-check")} Status confirmado pela assinatura da empresa.</div>`}${renewalButton(renewal)}${verifyPaymentButton(s)}${changePayerEmailButton(s)}<button type="button" class="plan-manage-button" data-manage-plan>${icon("settings-2")} Gerenciar assinatura</button></section>`;
   }
   let billingPeriod = 'monthly';
   const priceFrames = new WeakMap();
@@ -445,9 +489,10 @@
     return (plan.id==='professional'?'<li class="plan-inherits">Tudo do Essencial, mais:</li>':plan.id==='premium'?'<li class="plan-inherits">Tudo do Gestão, mais:</li>':'')+keys.map(key=>'<li>'+icon('circle-check')+' '+esc(catalog?.labels[key]||featureLabels[key]||key)+'</li>').join('')+(plan.id==='essential'?'<li class="plan-exclusion">Sem acesso ao módulo Financeiro. Disponível no Gestão e Pro.</li>':'');
   }
   function planCard(plan, ctx, publicMode) {
-    const current=ctx.status==='active'&&ctx.subscription.planId===plan.id&&!globalThis.VeconiPlanCatalog?.legacyState?.(ctx.subscription)?.legacy;
+    const current=ctx.status==='active'&&ctx.subscription.planId===plan.id&&!globalThis.VeconiPlanCatalog?.legacyState?.(ctx.subscription)?.legacy,
+      renew=current&&!publicMode&&!ctx.internal&&renewalOpen(renewalState(ctx.subscription));
     const value=billingPeriod==='yearly'?plan.yearlyPrice/12:plan.monthlyPrice;
-    return `<article class="plan-offer ${current?'is-current':''} ${plan.recommended?'is-popular':''}" data-plan-card="${esc(plan.id)}" aria-label="${esc(plan.name)}">${plan.recommended?'<span class="plan-popular">Mais escolhido</span>':''}<header><i>${icon(plan.id==='essential'?'store':plan.id==='professional'?'gem':'crown')}</i><div><h2>${esc(plan.name)}</h2><p>${esc(plan.summary)}</p></div></header><div class="plan-offer-price"><small>R$</small><b data-price-value data-value="${value}">${value.toFixed(2).replace('.',',')}</b><span>/mês</span></div><small class="plan-year-price" data-period-note>${billingPeriod==='yearly'?'Cobrado '+money(plan.yearlyPrice)+'/ano':'Cobrança mensal'}</small>${current?'<em class="plan-current">Plano atual · preço contratado preservado</em>':''}<ul>${planFeatures(plan)}</ul>${plan.id==='premium'?'<p class="plan-future-note">Terminal de teste disponível em ambientes autorizados. Cielo e emissão fiscal/SEFAZ: em breve, não incluídas como serviço já ativo.</p>':''}<button type="button" class="plan-select ${plan.recommended?'primary':''}" ${ctx.internal?'disabled':current?'data-manage-plan':'data-plan-cta="'+esc(plan.id)+'"'}>${ctx.internal?'Conta isenta de cobrança':publicMode?'Criar minha conta':current?'Gerenciar assinatura':'Escolher '+esc(plan.name)}</button></article>`;
+    return `<article class="plan-offer ${current?'is-current':''} ${plan.recommended?'is-popular':''}" data-plan-card="${esc(plan.id)}" aria-label="${esc(plan.name)}">${plan.recommended?'<span class="plan-popular">Mais escolhido</span>':''}<header><i>${icon(plan.id==='essential'?'store':plan.id==='professional'?'gem':'crown')}</i><div><h2>${esc(plan.name)}</h2><p>${esc(plan.summary)}</p></div></header><div class="plan-offer-price"><small>R$</small><b data-price-value data-value="${value}">${value.toFixed(2).replace('.',',')}</b><span>/mês</span></div><small class="plan-year-price" data-period-note>${billingPeriod==='yearly'?'Cobrado '+money(plan.yearlyPrice)+'/ano':'Cobrança mensal'}</small>${current?'<em class="plan-current">Plano atual · preço contratado preservado</em>':''}<ul>${planFeatures(plan)}</ul>${plan.id==='premium'?'<p class="plan-future-note">Terminal de teste disponível em ambientes autorizados. Cielo e emissão fiscal/SEFAZ: em breve, não incluídas como serviço já ativo.</p>':''}<button type="button" class="plan-select ${plan.recommended?'primary':''}" ${ctx.internal?'disabled':renew?'data-renew-now':current?'data-manage-plan':'data-plan-cta="'+esc(plan.id)+'"'}>${ctx.internal?'Conta isenta de cobrança':publicMode?'Criar minha conta':renew?'Renovar agora':current?'Gerenciar assinatura':'Escolher '+esc(plan.name)}</button></article>`;
   }
   function setBillingPeriod(period, scope) {
     billingPeriod=period==='yearly'?'yearly':'monthly';couponQuote=null;
@@ -530,11 +575,11 @@
   function manageSubscription() {
     const ctx = context(),
       subscription=ctx.subscription||{},
-      pixActive=subscription.paymentMethodType==="pix_monthly"&&ctx.status==="active",
+      renewal=ctx.status==="active"?renewalState(subscription):null,
       pendingPixId=subscription.pendingPaymentMethodType==="pix_monthly"?subscription.pendingCheckoutAttemptId:null,
       root = $("#modal");
     if (!root) return;
-    root.innerHTML = `<div class="modal-bg"><section class="modal-box mobile-modal plan-manage-sheet"><header class="modal-head"><div><h3>Gerenciar assinatura</h3><small>Status: ${esc(ctx.status)}</small></div><button class="icon-btn mobile-icon-button" data-close-billing>${icon("x")}</button></header><div class="modal-body">${pendingPixId?`<button type="button" data-view-pending-pix>${icon("qr-code")} Ver Pix aguardando pagamento</button>`:""}${subscription.pendingPaymentMethodType==="card"&&subscription.pendingPlanId?`<button type="button" data-manage-change-payer>${icon("mail")} Alterar e-mail do pagador</button><button type="button" data-cancel-pending-card>${icon("x-circle")} Cancelar tentativa de cartão</button>`:""}${pixActive?`<button type="button" data-renew-pix>${icon("refresh-cw")} Renovar agora por Pix</button>`:""}<button type="button" data-resume-checkout>${icon("credit-card")} Retomar pagamento</button><button type="button" data-refresh-subscription>${icon("refresh-cw")} Atualizar do Firebase</button><button type="button" data-reconcile-subscription>${icon("cloud-cog")} Conferir com Mercado Pago</button>${!ctx.internal && ctx.status === "active"&&subscription.paymentMethodType==="card" ? `<button type="button" class="danger" data-cancel-subscription>${icon("calendar-x")} Solicitar cancelamento</button>` : ""}</div></section></div>`;
+    root.innerHTML = `<div class="modal-bg"><section class="modal-box mobile-modal plan-manage-sheet"><header class="modal-head"><div><h3>Gerenciar assinatura</h3><small>Status: ${esc(ctx.status)}</small></div><button class="icon-btn mobile-icon-button" data-close-billing>${icon("x")}</button></header><div class="modal-body">${pendingPixId?`<button type="button" data-view-pending-pix>${icon("qr-code")} Ver Pix aguardando pagamento</button>`:""}${subscription.pendingPaymentMethodType==="card"&&subscription.pendingPlanId?`<button type="button" data-manage-change-payer>${icon("mail")} Alterar e-mail do pagador</button><button type="button" data-cancel-pending-card>${icon("x-circle")} Cancelar tentativa de cartão</button>`:""}${renewalOpen(renewal)&&!renewal.pending?`<button type="button" data-renew-pix>${icon("refresh-cw")} Renovar agora por ${renewal.method==="card_monthly"?"cartão":"Pix"}</button>`:renewal?.phase==="scheduled"?`<p class="plan-renewal-hint">${icon("calendar-clock")} Renovação antecipada a partir de ${esc(renewalDate(renewal.opensAt))}.</p>`:""}<button type="button" data-resume-checkout>${icon("credit-card")} Retomar pagamento</button><button type="button" data-refresh-subscription>${icon("refresh-cw")} Atualizar do Firebase</button><button type="button" data-reconcile-subscription>${icon("cloud-cog")} Conferir com Mercado Pago</button>${!ctx.internal && ctx.status === "active"&&subscription.paymentMethodType==="card" ? `<button type="button" class="danger" data-cancel-subscription>${icon("calendar-x")} Solicitar cancelamento</button>` : ""}</div></section></div>`;
     $$("[data-close-billing]", root).forEach(
       (button) => (button.onclick = () => (root.innerHTML = "")),
     );
@@ -577,7 +622,7 @@
     $("[data-cancel-subscription]", root)?.addEventListener("click", () =>
       confirmCancellation(root),
     );
-    $('[data-renew-pix]',root)?.addEventListener('click',()=>{root.innerHTML="";openPaymentMethodModal({planId:subscription.planId,billingCycle:subscription.billingCycle||'monthly',quote:null,initialPaymentMethod:'pix_monthly'})});
+    $('[data-renew-pix]',root)?.addEventListener('click',()=>{root.innerHTML="";startRenewal();});
     $('[data-manage-change-payer]',root)?.addEventListener('click',()=>changePendingPayerEmail());
     $('[data-cancel-pending-card]',root)?.addEventListener('click',event=>runSubscriptionAction(event.currentTarget,()=>window.SubscriptionService.cancelPendingBillingAttempt(),'Tentativa cancelada com segurança.',root));
     const panel=root.querySelector('.plan-manage-sheet'),origin=window.TeamAccess?.captureSession?.();
@@ -757,6 +802,7 @@
     $$("[data-manage-plan]", scope).forEach(
       (button) => (button.onclick = manageSubscription),
     );
+    $$("[data-renew-now]", scope).forEach((button) => (button.onclick = startRenewal));
     $$("[data-change-payer-email]", scope).forEach(
       (button) => (button.onclick = () => changePendingPayerEmail()),
     );
@@ -1125,6 +1171,9 @@
     if(!uid||stateContext.loading||stateContext.error||stateContext.role!=='owner'||current.business.ownerId!==uid||stateContext.userProfile?.uid!==uid||stateContext.userProfile?.active!==true||stateContext.userProfile?.businessId!==stateContext.businessId||member&&(member.role!=='owner'||member.status!=='active'))return '';
     const subscription=current.subscription,migration=subscription?.legacyMigration;
     if(migration?.activatedAt&&migration.status==='cancellation_pending')return '<section class="plan-legacy-notice" role="status"><h3>Novo plano ativo</h3><p>Seu acesso ao novo plano já está liberado. O encerramento da recorrência anterior ainda está pendente; não contrate outra assinatura. Estamos tentando concluir esta etapa.</p><button type="button" class="btn btn-primary" data-legacy-plans>Ver assinatura</button></section>';
+    // On Planos the page itself shows the renewal; elsewhere the owner gets this reminder.
+    const dueRenewal=renewalState(subscription);
+    if(renewalOpen(dueRenewal))return force?'':renewalNotice(dueRenewal);
     const grant=subscription?.administrativeAccess,end=globalThis.VeconiPlanCatalog?.dateMs?.(grant?.endsAt);
     if(grant?.financialConfirmation===false&&Number.isFinite(end)&&end>Date.now()&&grant.status!=='superseded_by_paid_migration')return '<section class="plan-legacy-notice" role="status"><h3>Regularize seu plano com o acesso preservado</h3><p>Liberação administrativa até '+esc(new Date(end).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}))+'. A assinatura continua pendente; esta tolerância não é pagamento. Tentativas pendentes ou recusadas não encerram essa liberação antes do prazo.</p><p>Confira a situação da contratação anterior. Depois, escolha o Pro, revise a cotação oficial e confirme Pix ou cartão no checkout. Nenhuma cobrança será criada por este aviso.</p><button type="button" class="plan-manage-button" data-legacy-plans>Ver planos e assinatura</button><button type="button" class="plan-manage-button" data-check-migration>Consultar migração</button><p data-migration-status role="status"></p></section>';
     const state=globalThis.VeconiPlanCatalog?.legacyState?.(subscription);
@@ -1137,6 +1186,14 @@
     const renewal=state.renewalStopped?'A renovação automática anterior está desativada.':state.needsReview?'A data do período pago está em verificação. Nenhuma nova cobrança pode ser iniciada.':'A recorrência anterior só será encerrada depois da ativação do novo plano.';
     return '<section class="plan-legacy-notice" role="status"><h3>'+title+'</h3><p>'+esc(message)+'</p><p>'+esc(renewal)+'</p><button type="button" class="btn btn-primary" data-legacy-plans>Conhecer novos planos</button></section>';
   }
+  function renewalNotice(renewal){
+    const name=plans().find(plan=>plan.id===renewal.planId)?.name||'Seu plano',overdue=renewal.phase==='tolerance';
+    const title=overdue?'Sua assinatura venceu em '+renewalDate(renewal.due):'Sua assinatura '+renewalDueLabel(renewal);
+    const text=renewal.pending?'Já existe um pagamento aguardando confirmação. Abra-o para concluir; não é preciso gerar outro.'
+      :overdue?'O acesso ao '+name+' está liberado até '+renewalDate(renewal.accessEnd,true)+'. Pague agora para o app não ser bloqueado.'
+      :'Pague agora o '+name+' por '+(renewal.method==='card_monthly'?'cartão':'Pix')+'. O novo período começa em '+renewalDate(renewal.due)+', sem perder nenhum dia.';
+    return '<section class="plan-legacy-notice plan-renewal-notice'+(overdue?' is-overdue':'')+'" role="status"><h3>'+esc(title)+'</h3><p>'+esc(text)+'</p>'+renewalButton(renewal)+'<button type="button" class="plan-manage-button" data-legacy-plans>Ver assinatura</button></section>';
+  }
   let legacyNoticeTimer=null;
   function syncLegacyNotice(){
     clearTimeout(legacyNoticeTimer);
@@ -1145,12 +1202,17 @@
     if(legacy?.legacy&&legacy.paidThrough&&!legacy.expired){
       const end=Date.parse(legacy.paidThrough),boundary=legacy.showNotice?end:end-7*86400000;
       legacyNoticeTimer=setTimeout(()=>{const state=window.BusinessContext?.get?.();if(state?.business&&state?.userProfile)window.BusinessContext.set({business:state.business,userProfile:state.userProfile,member:state.member});syncLegacyNotice();},Math.max(1000,Math.min(86400000,boundary-Date.now()+50)));
+    }else{
+      // Re-check when the renewal window opens, at the due date and when access ends; the day count refreshes within 6 hours.
+      const renewal=renewalState(current.subscription),next=[renewal?.opensAt,renewal?.due,renewal?.accessEnd].filter(at=>Number.isFinite(at)&&at>Date.now());
+      if(renewal)legacyNoticeTimer=setTimeout(syncLegacyNotice,Math.max(1000,Math.min(6*3600000,...next.map(at=>at-Date.now()+50))));
     }
     document.getElementById('legacy-plan-notice')?.remove();
     const markup=legacyNotice(window.Router?.atual?.()==='planos');
     const app=document.getElementById('app');if(!markup||!app)return;
     const notice=document.createElement('div');notice.id='legacy-plan-notice';notice.innerHTML=markup;
     notice.querySelector('[data-legacy-plans]').onclick=()=>{if(window.Router?.ir)window.Router.ir('planos');else location.hash='#/planos';};
+    notice.querySelector('[data-renew-now]')?.addEventListener('click',startRenewal);
     const check=notice.querySelector('[data-check-migration]');
     if(check)check.onclick=async()=>{
       if(check.disabled)return;const origin=scope(),status=notice.querySelector('[data-migration-status]');check.disabled=true;notice.querySelector('[data-migration-offer]')?.remove();status.textContent='Consultando a contratação anterior. Nenhuma cobrança será criada.';
@@ -1232,6 +1294,7 @@
     openUpgradeRequiredModal: openProModal,
     syncNavigation,
     syncLegacyNotice,
+    renewalState,
     guardRoute,
     routeFeatures,
     canUseFeature: canUse,

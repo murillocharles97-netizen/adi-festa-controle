@@ -18,7 +18,7 @@ import {
 } from "./firestore-utils.js";
 import { setUsageScreen, usageCounters, usageSnapshot } from "./usage-monitor.js";
 import '../integrity.js?v=233';
-import '../sync-findings.js?v=24237-estoque';
+import '../sync-findings.js?v=24238-renovacao';
 import '../export-center.js?v=24210-estab';
 import {prepareProductImportFence} from './product-import-fence.js';
 

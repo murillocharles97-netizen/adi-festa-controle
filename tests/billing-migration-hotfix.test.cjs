@@ -43,7 +43,7 @@ function manage(){
  const source=fs.readFileSync('js/plans.js','utf8'),a=source.indexOf('  function manageSubscription()'),b=source.indexOf('\n  ',source.indexOf('\n  }',a)+5);let depth=0,from=source.indexOf('{',a),end=from;for(;end<source.length;end++){if(source[end]==='{')depth++;if(source[end]==='}'&&--depth===0)break;}
  // Extract through the next declaration; template literal braces are balanced here.
  const next=source.indexOf('  async function ',a+5),syncNext=source.indexOf('  function ',a+5),stop=Math.min(...[next,syncNext].filter(n=>n>a));
- const c={window:w,document:w.document,context:()=>({businessId:'qa-A',subscription:{},status:'pending'}),$: (s,r=w.document)=>r.querySelector(s),$$:(s,r=w.document)=>[...r.querySelectorAll(s)],esc:String,icon:()=>'',runSubscriptionAction(){},confirmCancellation(){},openPaymentMethodModal(){},changePendingPayerEmail(){}};vm.createContext(c);vm.runInContext(source.slice(a,stop),c);c.manageSubscription();
+ const c={window:w,document:w.document,context:()=>({businessId:'qa-A',subscription:{},status:'pending'}),$: (s,r=w.document)=>r.querySelector(s),$$:(s,r=w.document)=>[...r.querySelectorAll(s)],esc:String,icon:()=>'',runSubscriptionAction(){},confirmCancellation(){},openPaymentMethodModal(){},changePendingPayerEmail(){},renewalState:()=>null,renewalOpen:()=>false,renewalDate:String,startRenewal(){}};vm.createContext(c);vm.runInContext(source.slice(a,stop),c);c.manageSubscription();
  return{w,calls,ready:()=>new Promise(setImmediate),setConfirm:x=>confirm=x,setSession:x=>session=x,close:()=>w.close()};
 }
 test('recovery UI requires a separate confirmation and never sends plan/payment creation data',async()=>{

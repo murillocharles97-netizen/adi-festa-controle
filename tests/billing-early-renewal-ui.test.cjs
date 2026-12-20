@@ -1,0 +1,39 @@
+'use strict';
+// V242.38: a manual Pix/card plan can be paid from 7 days before the due date and during a tolerance.
+// The reminder only opens the usual payment sheet; nothing is charged until the owner confirms there.
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{JSDOM}=require('jsdom');
+const DUE='2027-03-16T12:30:00Z';
+function fixture({now='2027-03-13T15:00:00Z',subscription={},role='owner',route='inicio'}={}){
+ const d=new JSDOM('<main id="app"><form><input name="preserved" value="QA cart retained"></form></main><div id="modal"></div>',{url:'http://127.0.0.1/qa',runScripts:'outside-only'}),w=d.window,calls=[],routes=[];
+ w.Date.now=()=>Date.parse(now);
+ const sub={planId:'premium',status:'active',subscriptionStatus:'active',billingCycle:'monthly',paymentMethodType:'pix_monthly',hasPaidSubscription:true,catalogVersion:2,legacyPlan:false,currentPeriodEnd:DUE,expiresAt:DUE,...subscription};
+ const context={businessId:'qa-A',role,loading:false,error:null,business:{id:'qa-A',ownerId:'qa-owner'},userProfile:{uid:'qa-owner',businessId:'qa-A',role,active:true},member:{uid:'qa-owner',role,status:'active'},subscription:sub,access:{canMutate:true,readOnly:false}};
+ w.FirebaseSession={user:{uid:'qa-owner'},businessId:'qa-A'};w.BusinessContext={get:()=>context};w.TeamAccess={captureSession:()=>'qa-session'};w.Router={atual:()=>route,ir:r=>routes.push(r)};
+ w.Utils={escapar:v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),toast:m=>calls.push({toast:m})};w.lucide={createIcons(){}};w.requestAnimationFrame=()=>0;w.cancelAnimationFrame=()=>{};w.matchMedia=()=>({matches:true,addEventListener(){},removeEventListener(){}});
+ w.FirebaseCallable=async name=>{calls.push({name});assert.fail('No callable may run from the reminder: '+name);};
+ w.eval(fs.readFileSync('functions/src/shared/plan-catalog.js','utf8'));
+ w.SubscriptionService={getPlans:()=>Object.values(w.VeconiPlanCatalog.plans),getBillingCheckoutConfig:async()=>{calls.push({name:'config'});return{};},requestUpgrade:()=>assert.fail('No checkout may start without confirmation')};
+ w.eval(fs.readFileSync('js/plans.js','utf8'));
+ return{w,calls,routes,q:s=>w.document.querySelector(s),notice:()=>w.document.querySelector('#legacy-plan-notice'),sync:()=>w.PlansUI.syncLegacyNotice(),page:()=>{const host=w.document.createElement('div');host.innerHTML=w.PlansUI.render();w.document.body.append(host);w.PlansUI.bind(host);return host;},state:()=>w.PlansUI.renewalState(sub),close:()=>w.close()};
+}
+test('three days before the due date the owner sees the reminder and Pagar agora opens the payment sheet without charging',()=>{const h=fixture();try{h.sync();const n=h.notice();assert.ok(n);assert.match(n.textContent,/vence em 3 dias/);assert.match(n.textContent,/novo período começa em 16\/03\/2027/);assert.match(n.textContent,/Pix/);h.q('#legacy-plan-notice [data-renew-now]').click();assert.match(h.q('#modal').textContent,/Como deseja pagar\?/);assert.equal(h.calls.filter(c=>c.name&&c.name!=='config').length,0);assert.equal(h.q('[name=preserved]').value,'QA cart retained');}finally{h.close();}});
+test('the window opens exactly 7 days before; earlier there is no reminder and Planos says when it opens',()=>{for(const [now,open] of [['2027-03-09T12:29:00Z',false],['2027-03-09T12:31:00Z',true]]){const h=fixture({now});try{h.sync();assert.equal(Boolean(h.notice()),open,now);}finally{h.close();}}
+ const h=fixture({now:'2027-03-05T15:00:00Z',route:'planos'});try{const host=h.page();assert.match(host.querySelector('.plan-state-hero').textContent,/Renovação antecipada a partir de 09\/03\/2027/);assert.equal(host.querySelector('[data-renew-now]'),null);assert.equal(host.querySelector('[data-plan-card="premium"] .plan-select').textContent,'Gerenciar assinatura');}finally{h.close();}});
+test('day count follows the Sao Paulo calendar: hoje and amanhã',()=>{let h=fixture({now:'2027-03-16T10:00:00Z'});try{h.sync();assert.match(h.notice().textContent,/vence hoje/);}finally{h.close();}
+ h=fixture({now:'2027-03-16T02:00:00Z',subscription:{currentPeriodEnd:'2027-03-16T12:30:00Z'}});try{h.sync();assert.match(h.notice().textContent,/vence amanhã/);}finally{h.close();}});
+test('during a tolerance the reminder says it is overdue and until when access lasts',()=>{const h=fixture({now:'2027-03-17T15:00:00Z',subscription:{expiresAt:'2027-03-19T12:30:00Z',administrativeAccess:{financialConfirmation:false,endsAt:'2027-03-19T12:30:00Z',status:'active'}}});try{h.sync();const n=h.notice();assert.ok(n.querySelector('.plan-renewal-notice.is-overdue'));assert.match(n.textContent,/venceu em 16\/03\/2027/);assert.match(n.textContent,/liberado até 19\/03, 09:30/);assert.ok(n.querySelector('[data-renew-now]'));assert.equal(n.querySelector('[data-check-migration]'),null);}finally{h.close();}});
+test('Planos shows Pagar agora in the summary and Renovar agora on the current plan; the global reminder is not repeated there',()=>{const h=fixture({route:'planos'});try{h.sync();assert.equal(h.notice(),null);const host=h.page();assert.match(host.querySelector('.plan-state-hero').textContent,/Pro vence em 3 dias/);assert.ok(host.querySelector('.plan-state-hero [data-renew-now]'));const cta=host.querySelector('[data-plan-card="premium"] .plan-select');assert.equal(cta.textContent,'Renovar agora');cta.click();assert.match(h.q('#modal').textContent,/Como deseja pagar\?/);}finally{h.close();}});
+test('a monthly card plan renews by card',()=>{const h=fixture({subscription:{paymentMethodType:'card_monthly'}});try{h.sync();assert.match(h.notice().textContent,/por cartão/);assert.equal(h.state().method,'card_monthly');}finally{h.close();}});
+test('a payment already waiting is reopened instead of generating another',()=>{const h=fixture({subscription:{pendingCheckoutAttemptId:'qa-attempt',pendingPaymentMethodType:'pix_monthly'}});try{h.sync();const button=h.q('#legacy-plan-notice [data-renew-now]');assert.match(button.textContent,/Ver pagamento pendente/);button.click();assert.ok(h.q('#modal .plan-manage-sheet'));assert.doesNotMatch(h.q('#modal').textContent,/Como deseja pagar\?/);assert.equal(h.q('#modal [data-renew-pix]'),null);}finally{h.close();}});
+test('the manage sheet renews only inside the window',()=>{let h=fixture({route:'planos'});try{h.page().querySelector('.plan-state-hero [data-manage-plan]').click();assert.match(h.q('#modal [data-renew-pix]').textContent,/Renovar agora por Pix/);}finally{h.close();}
+ h=fixture({now:'2027-03-05T15:00:00Z',route:'planos'});try{h.page().querySelector('.plan-state-hero [data-manage-plan]').click();assert.equal(h.q('#modal [data-renew-pix]'),null);assert.match(h.q('#modal').textContent,/Renovação antecipada a partir de 09\/03\/2027/);}finally{h.close();}});
+for(const [label,options] of [
+ ['a seller',{role:'seller'}],
+ ['automatic card renewal',{subscription:{paymentMethodType:'card'}}],
+ ['a trial',{subscription:{status:'trialing',hasPaidSubscription:false}}],
+ ['an expired company',{now:'2027-03-20T15:00:00Z',subscription:{status:'expired'}}],
+ ['access already ended',{now:'2027-03-20T15:00:00Z'}],
+ ['a scheduled cancellation',{subscription:{cancelAtPeriodEnd:true}}],
+ ['an unknown plan',{subscription:{planId:'qa-unknown'}}],
+])test('no renewal reminder for '+label,()=>{const h=fixture(options);try{h.sync();assert.equal(h.q('#legacy-plan-notice [data-renew-now]'),null);assert.equal(h.calls.length,0);}finally{h.close();}});
+test('the reminder code never creates a payment by itself',()=>{const source=fs.readFileSync('js/plans.js','utf8'),a=source.indexOf('  function startRenewal('),b=source.indexOf('  const dateLabel',a);assert.ok(a>0&&b>a);assert.doesNotMatch(source.slice(a,b),/requestUpgrade|createSubscription|FirebaseCallable/);assert.match(source.slice(a,b),/openPaymentMethodModal\(/);});
