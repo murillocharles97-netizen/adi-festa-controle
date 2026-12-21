@@ -38,6 +38,9 @@
     if(entity==='clients'){
       fill(d,{telefone2:'',email:'',endereco:'',complemento:'',documento:'',observacoes:d.observacao??'',totalComprado:0,quantidadeVendas:0,ultimaCompra:null});
       fill(d,{apelido:'',cidade:'',estado:'',etiquetas:[],financialVersion:0,marketingConsent:false,marketingConsentAt:null,marketingConsentRevokedAt:null,marketingConsentSource:null,origemCadastro:'app',promessaPagamento:null,lastChargeAt:null,lastChargeMessageId:null});
+      // V242.40: the device stores these two with storage.normalize defaults
+      // (telefone '' and ativo true when absent). A filled value is still compared.
+      fill(d,{telefone:'',ativo:true});
       if(!d.normalizedPhone)d.normalizedPhone=options.normalizePhone?.(d.telefoneNormalizado||d.telefone)||'';
       // Compared separately when authoritative token exists on both sides.
       delete d.portalRefToken;
@@ -61,11 +64,23 @@
       if(d.minStock===undefined||d.minStock===null)d.minStock=numeric(d.estoqueMinimo??0);
       fill(d,{image:null,imageMode:d.imageUrl||d.imagem?'own':'inherit',imageUrl:d.imagem||null,imageThumbUrl:null,imageStoragePath:null,imageThumbStoragePath:null,imageUpdatedAt:d.image?.updatedAt||null});
       if(d.cost===undefined)d.cost=fin.cost??d.custo??0;
+      // V242.40: normalizeVariant writes null duration for a non-recurring
+      // product; the cloud may simply not have the field. 'days'/30 vs absent
+      // (a recurring variant without duration in the cloud) is still a difference.
+      fill(d,{durationValue:null,durationUnit:null});
     }
     if(entity==='sales'){
       // Never discard financial fields. Recompose the remote projection using
       // the corresponding protected document, filling missing fields only.
       for(const k of ['custoTotal','lucro'])if(d[k]===undefined&&fin[k]!==undefined)d[k]=fin[k];
+      // V242.40: the same derived defaults storage.normalize writes on the device
+      // when an older sale lacks them. Only absent fields are filled, from the
+      // document's own total and status; any value present on a side is compared.
+      const total=Number(d.valorTotal),final=Number(d.valorFinal);
+      if(d.subtotalOriginal===undefined||d.subtotalOriginal===null)d.subtotalOriginal=Number.isFinite(total)?total:0;
+      fill(d,{descontoTotal:0,saldoAnterior:0});
+      if(d.saldoAtual===undefined||d.saldoAtual===null)d.saldoAtual=d.status==='fiado'?-Math.abs(Number.isFinite(final)?final:0):0;
+      if(!d.clienteNome&&typeof options.clientName==='function')d.clienteNome=options.clientName(d.clienteId)||'Venda avulsa';
       d.itens=(d.itens||[]).map((item,index)=>{
         const cost=(fin.itemCosts||[]).find(x=>Number(x.index)===index),v={...item};
         if(cost)for(const[k,value]of Object.entries({custoUnitario:cost.custoUnitario,costSnapshot:cost.custoUnitario,custoTotal:cost.custoTotal,lucro:cost.lucro}))if(v[k]===undefined&&value!==undefined)v[k]=value;
@@ -120,7 +135,10 @@
     const issues=[];
     for(const[name,c]of Object.entries(collections)){
       const financial=['sales','payments','balanceAdjustments'].includes(name)||name.endsWith('Financials');
-      for(const x of c.onlyLocal||[])issues.push({level:financial&&!x.hasPendingLocal&&x.queueStatus==='missing'?'CRITICO':'ATENCAO',category:x.category||'local_only',entityType:name,documentId:x.documentId,reason:x.reason});
+      // V242.40: a cost projection whose record exists neither here nor in the
+      // cloud changes no balance, stock or report. Listed, never publishable.
+      for(const x of c.onlyLocal||[])if(x.orphanProjection===true)issues.push({level:'INFORMATIVO',category:'orphan_projection',entityType:name,documentId:x.documentId,parentId:x.parentId||'',reason:x.reason});
+      for(const x of (c.onlyLocal||[]).filter(x=>x.orphanProjection!==true))issues.push({level:financial&&!x.hasPendingLocal&&x.queueStatus==='missing'?'CRITICO':'ATENCAO',category:x.category||'local_only',entityType:name,documentId:x.documentId,reason:x.reason});
       for(const x of c.onlyRemote||[])issues.push({level:financial?'CRITICO':'ATENCAO',category:'missing_local',entityType:name,documentId:x.documentId});
       for(const x of c.divergent||[])issues.push({level:financial||x.fields?.includes('saldo')?'CRITICO':'ATENCAO',category:'semantic_difference',entityType:name,documentId:x.documentId,fields:x.fields});
       for(const x of c.historicalTombstones||[])issues.push({level:'INFORMATIVO',category:'historical_tombstone',entityType:name,documentId:x.documentId});

@@ -367,7 +367,7 @@ async function runSupportExport(button,root,stateTitle){
   }catch(error){say(error.message||'Não foi possível preparar o arquivo. Nada foi alterado.',true);}
   finally{button.disabled=false;}
 }
-const BATCH_STATUS_LABEL={recovered:'Recuperada',already_confirmed:'Já estava na nuvem',confirmed:'Confirmada',queued:'Enviada para a fila',still_pending:'Ainda aguardando',failed:'Não recuperada',skipped_duplicate:'Ignorada: repetida',no_longer_recoverable:'Não enviada: a nova comparação não confirmou',stopped:'Interrompida'};
+const BATCH_STATUS_LABEL={recovered:'Recuperada',already_confirmed:'Já estava na nuvem',confirmed:'Confirmada',queued:'Enviada para a fila',still_pending:'Ainda aguardando',failed:'Não recuperada',skipped_duplicate:'Ignorada: repetida',no_longer_recoverable:'Não enviada: a nova comparação não confirmou',not_publishable:'Não enviada: este tipo não é publicado aqui',stopped:'Interrompida'};
 async function runRecoveryBatch(root,keys,filter){
   const status=root.querySelector('.sync-batch-status'),list=root.querySelector('.sync-batch-results'),buttons=[...root.querySelectorAll('[data-recover-all],[data-finding-recover]')];
   const say=(text,error=false)=>{if(status){status.textContent=text;status.classList.toggle('is-error',error);}};

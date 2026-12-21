@@ -728,6 +728,34 @@ function diagnosticOperationEvidence(entity, item) {
   if(!audit||audit.businessId!==activeBusinessId()||item.businessId&&item.businessId!==activeBusinessId())return 'not_verified';
   return window.IntegrityAudit?.operationEvidence?.(item,audit.collections?.[entity],checksumValue(item))||'not_verified';
 }
+// V242.40: a sale without a local server receipt that the comparison found in the
+// cloud with the same operation and the same content (checksum) is proven there.
+// Record that proof once, as the existing syncConfirmedAt marker, so the next
+// session does not report it again as "presence not verified". Only exact
+// matches; a content difference, a Fiado sale (financial receipt path) or a
+// queued operation is never marked. Nothing is sent or recalculated.
+function persistRemoteSaleConfirmations() {
+  if (!currentUser || !originalAlter) return 0;
+  const audit = state.dataAudit;
+  if (!audit || audit.businessId !== activeBusinessId()) return 0;
+  const queued = new Set(readQueue().flatMap((item) => (item.payload?.writes || [])
+      .filter((write) => write.entityType === "sales").map((write) => String(write.entityId)))),
+    proven = new Set((DB.carregar().vendas || []).filter((sale) => Number(sale.syncPipelineVersion || 0) >= 2 &&
+      !sale.deletedAt && sale.active !== false && !sale.syncConfirmedAt && !sale.financialAppliedAt &&
+      sale.status !== "fiado" && sale.formaPagamento !== "fiado" && !queued.has(String(sale.id)) &&
+      diagnosticOperationEvidence("sales", sale) === "remote_confirmed").map((sale) => String(sale.id)));
+  if (!proven.size) return 0;
+  const confirmedAt = audit.generatedAt || now();
+  applyingCloud = true;
+  try {
+    originalAlter((data) => {
+      for (const sale of data.vendas || []) if (proven.has(String(sale.id)) && !sale.syncConfirmedAt) sale.syncConfirmedAt = confirmedAt;
+    });
+  } finally {
+    applyingCloud = false;
+  }
+  return proven.size;
+}
 function saleIntegrityDiagnostics() {
   if (!currentUser) return { count: 0, localWithoutQueue: [], queueWithoutLocal: [],
     onlyLocalAfterComparison: [], overdue: [], comparedAt: "" };
@@ -2211,6 +2239,20 @@ const duplicateOperationIds = (items = []) => {
     .filter(([, count]) => count > 1)
     .map(([operationId, count]) => ({ operationId, count }));
 };
+const AUDIT_PROJECTION_KEYS = Object.freeze({ productFinancials: "productId", variantFinancials: "variantId", saleFinancials: "saleId" });
+const AUDIT_PROJECTION_PARENTS = Object.freeze({ productFinancials: "products", variantFinancials: "productVariants", saleFinancials: "sales" });
+// V242.40: a cost projection that is only on this device is an orphan when its
+// own record is on neither side of this comparison (nor set aside as archived
+// legacy Fiado). Marked here, after every collection was compared; never removed.
+function markOrphanProjections(collections, raw) {
+  for (const [name, parentName] of Object.entries(AUDIT_PROJECTION_PARENTS)) {
+    const rows = collections[name]?.onlyLocal || [], parent = raw[parentName];
+    if (!rows.length || !parent) continue;
+    const ids = new Set([...(parent.localItems || []), ...(parent.remoteItems || [])].map((item) => String(item?.id || "")));
+    for (const row of rows) if (row.parentId && !ids.has(String(row.parentId))) row.orphanProjection = true;
+  }
+  return collections;
+}
 function classifyCollectionAudit(name, localItems, remoteItems, queue, projection = {}) {
   const localMap = new Map(),
     remoteMap = new Map(),
@@ -2223,6 +2265,15 @@ function classifyCollectionAudit(name, localItems, remoteItems, queue, projectio
     const key = collectionAuditKey(name, item);
     if (key) remoteMap.set(key, item);
   }
+  // V242.40: an operation the server already decided (resolved or archived) is
+  // history, never "waiting to be sent". It still explains where a record came
+  // from, but it cannot make a difference look like a pending local change.
+  const settledOperations = new Set(
+    typeof classifyQueueOperation === "function"
+      ? queue.filter((queueItem) => { try { return ["resolved", "archived"].includes(classifyQueueOperation(queueItem).category); } catch { return false; } })
+        .map((queueItem) => String(queueItem.operationId || ""))
+      : [],
+  );
   for (const queueItem of queue)
     for (const write of queueItem.payload?.writes || [])
       if (write.entityType === name)
@@ -2247,11 +2298,14 @@ function classifyCollectionAudit(name, localItems, remoteItems, queue, projectio
   for (const [key, item] of localMap) {
     const remote = remoteMap.get(key),
       metadata = auditRecord(item, "local", name),
-      queueMatch = queuedWrites.find(
+      queueMatches = queuedWrites.filter(
         ({ queueItem, write }) =>
           String(write.entityId) === String(item.id) ||
           String(queueItem.operationId || "") === financialKey(item),
-      );
+      ),
+      queueMatch = queueMatches[0],
+      pendingMatch = queueMatches.find(({ queueItem }) => !settledOperations.has(String(queueItem.operationId || ""))),
+      settledMatch = queueMatches.find(({ queueItem }) => settledOperations.has(String(queueItem.operationId || "")));
     if (!remote) {
       const canonicalPath = `businesses/${activeBusinessId()}/${name}/${item.id}`,
         actualPath = queueMatch
@@ -2274,6 +2328,9 @@ function classifyCollectionAudit(name, localItems, remoteItems, queue, projectio
             ? queueMatch.queueItem.lastErrorMessage || "Aguardando envio da fila."
             : "A operação aponta para um caminho diferente do canônico."
           : "Registro local sem operação correspondente na fila.",
+        // V242.40: a cost projection names its record, so the comparison can tell
+        // an orphan (record absent here and in the cloud) from a missing upload.
+        ...(AUDIT_PROJECTION_KEYS[name] ? { parentId: String(item[AUDIT_PROJECTION_KEYS[name]] || item.id || "") } : {}),
       });
       continue;
     }
@@ -2284,6 +2341,7 @@ function classifyCollectionAudit(name, localItems, remoteItems, queue, projectio
       normalizeProductAccess: window.SpaceEngine?.normalizeProductAccess,
       localFinancial: projection.localFinancial?.get(String(item.id)),
       remoteFinancial: projection.remoteFinancial?.get(String(remote.id)),
+      clientName: projection.clientName,
     });
     if (semantic.equal)
       result.equal.push(metadata);
@@ -2294,7 +2352,8 @@ function classifyCollectionAudit(name, localItems, remoteItems, queue, projectio
         operationId: metadata.operationId || remoteMetadata.operationId,
         local: metadata,
         remote: remoteMetadata,
-        hasPendingLocal: Boolean(queueMatch),
+        hasPendingLocal: Boolean(pendingMatch),
+        resolvedOperationId: !pendingMatch && settledMatch ? String(settledMatch.queueItem.operationId || "") : "",
         fields: semantic.fields,
       });
     if(semantic.equal&&metadata.checksum!==remoteMetadata.checksum)result.representationOnly.push({documentId:metadata.documentId,category:'representation_only',fields:semantic.representationFields});
@@ -6775,6 +6834,8 @@ async function performDeviceComparison(options = {}) {
   const setAside=typeof withoutArchivedFiado==='function'?withoutArchivedFiado:(name,items)=>items||[],
     isArchived=typeof archivedFiadoAuditItem==='function'?archivedFiadoAuditItem:()=>false;
   const archivedLegacy={},archivedSales=new Set((data.vendas||[]).filter(sale=>isArchived('sales',sale,new Set())).map(sale=>String(sale.id)));
+  // V242.40: storage.normalize fills a sale's missing clienteNome from this list.
+  const auditClientNames=new Map((data.clientes||[]).map(client=>[String(client.id),client.nome])),auditClientName=id=>auditClientNames.get(String(id||''))||'';
   for(const [publicName,name] of Object.entries(protectedNames)){
     assertAuditSession();
     if(!allowed(name)||window.OperationalReadPolicy?.handles?.(name)){skippedCollections.push({name,reason:'operational_projection_scope'});continue;}
@@ -6800,9 +6861,10 @@ async function performDeviceComparison(options = {}) {
       localItems,
       remoteItems,
       queue,
-      projections[name],
+      name === "sales" ? { ...(projections[name] || {}), clientName: auditClientName } : projections[name],
     );
   }
+  markOrphanProjections(collections, raw);
   // A ledger audit needs all its sources. Missing authorization is not an empty
   // ledger, a zero balance, a remote absence, or permission to repair anything.
   const financialCompanyScope=window.BusinessContext?.get?.();
@@ -6896,6 +6958,9 @@ async function performDeviceComparison(options = {}) {
       (report.collections.sales?.onlyLocal||[]).map((item) => String(item.documentId))));
   } catch (error) { console.warn("[Only-local audit cache]", error?.message || error); }
   emit({ dataAudit: report });
+  if (typeof persistRemoteSaleConfirmations === "function") {
+    try { persistRemoteSaleConfirmations(); } catch (error) { console.warn("[Remote confirmation proof]", error?.message || error); }
+  }
   updateQueueState();
   return report;
 }
@@ -6945,14 +7010,17 @@ function syncFindings() {
   const businessId = activeBusinessId(),
     audit = state.dataAudit && state.dataAudit.businessId === businessId ? state.dataAudit : null,
     raw = audit && lastDataAuditRaw && lastDataAuditRaw.businessId === businessId ? lastDataAuditRaw.raw : null,
-    index = new Map();
-  for (const [name, entry] of Object.entries(raw || {}))
+    index = new Map(), localIndex = new Map();
+  for (const [name, entry] of Object.entries(raw || {})) {
     index.set(name, new Map((entry.remoteItems || []).map((item) => [String(item.id), item])));
+    localIndex.set(name, new Map((entry.localItems || []).map((item) => [String(item.id), item])));
+  }
   let queue = [], retained = [], saleReport = [];
   try { queue = queueDiagnostics(); } catch { queue = []; }
   try { retained = typeof retainedClientBalances === "function" ? retainedClientBalances() : []; } catch { retained = []; }
   try { saleReport = audit ? onlyLocalSaleReport() : []; } catch { saleReport = []; }
-  return finder.build({audit, queue, retained, saleReport, remoteById: (name, id) => index.get(name)?.get(String(id)) || null});
+  return finder.build({audit, queue, retained, saleReport, remoteById: (name, id) => index.get(name)?.get(String(id)) || null,
+    localById: (name, id) => localIndex.get(name)?.get(String(id)) || null});
 }
 function lastServerConfirmation() {
   return state.lastSync || "";
@@ -7036,7 +7104,12 @@ async function runSafeRecoveryBatch(keys = [], options = {}) {
         report(f, "failed", String(error.message || "O servidor não confirmou a recuperação.").slice(0, 240));
       }
     }
-    const local = unique.filter((row) => row.action === "recover_local");
+    // V242.40: recoverMissingNonFinancial publishes only products, variations and
+    // clients. Anything else is never reported as sent by this action.
+    const publishable = new Set(["products", "productVariants", "clients"]),
+      local = unique.filter((row) => row.action === "recover_local" && publishable.has(row.entity));
+    for (const f of unique.filter((row) => row.action === "recover_local" && !publishable.has(row.entity)))
+      report(f, "not_publishable", "Este tipo de registro não é publicado por esta ação. Nada foi enviado.");
     if (local.length) {
       assertCurrent();
       try { await recoverMissingNonFinancial(); for (const f of local) report(f, "queued", "Publicação enviada para a fila com o mesmo identificador."); }

@@ -43,7 +43,26 @@
     divergent: {kind: 'attention', title: 'Dados diferentes entre aparelho e nuvem', text: 'Nenhum envio pendente explica a diferença. Atualize da nuvem; se continuar, exporte o relatório.'},
     local_only_unqueued: {kind: 'attention', action: 'open_sale', title: 'Só neste aparelho, sem operação de envio', text: 'Não existe envio pendente que explique o registro. Revise individualmente; nada será enviado automaticamente.'},
     balance_total: {kind: 'attention', title: 'Total de saldos diferente', text: 'A soma dos saldos do aparelho difere da nuvem sem um cliente retido que explique. Compare de novo depois de atualizar.'},
+    // V242.40: cost projections follow their record; they are never published alone.
+    orphan_projection: {kind: 'explained', title: 'Custo sem o registro correspondente', text: 'É o custo de uma venda ou produto que não existe mais neste aparelho nem na nuvem. Não altera saldo, estoque nem relatórios. Fica guardado e nada é enviado.'},
+    projection_of_local_record: {kind: 'explained', title: 'Custo de registro que ainda está só neste aparelho', text: 'Segue a decisão do registro principal, que aparece à parte. Não é publicado sozinho.'},
+    projection_missing_remote: {kind: 'attention', title: 'Custo só neste aparelho', text: 'O registro está na nuvem, mas o custo dele só existe aqui. Nada é enviado automaticamente; o lucro desse registro na nuvem pode ficar incompleto. Exporte o relatório de divergências.'},
+    // V242.40: what a resolved (refused or reconciled) operation left on this device.
+    resolved_operation_residue: {kind: 'attention', title: 'Sobra de operação já resolvida', text: 'Este aparelho ainda guarda campos de uma operação que o servidor já decidiu. A versão da nuvem é a válida e nada será reenviado. Atualizar este registro a partir da nuvem encerra a diferença.'},
+    stock_summary_stale: {kind: 'attention', title: 'Resumo de estoque antigo na nuvem', text: 'A quantidade em estoque confere com este aparelho. Só o campo de resumo da nuvem ficou com um valor antigo. A correção recalcula esse resumo no servidor sem mudar a quantidade.'},
   });
+  // Only these are published by the "recover local records" action (recoverMissingNonFinancial).
+  const RECOVERABLE_LOCAL = new Set(['products', 'productVariants', 'clients']);
+  const STOCK_SUMMARY_FIELDS = new Set(['totalStock', 'hasAvailableStock']);
+  const stockOf = doc => Number(doc?.estoqueAtual ?? doc?.estoque);
+  // A simple product whose quantity matches on both sides and whose cloud summary
+  // (totalStock) disagrees with the cloud's own quantity. Variable products never.
+  function staleStockSummary(fields, local, remote) {
+    if (!fields.length || !fields.every(f => STOCK_SUMMARY_FIELDS.has(f)) || !local || !remote) return null;
+    if (remote.productType === 'variable' || remote.hasVariations === true || local.productType === 'variable') return null;
+    const cloud = stockOf(remote), here = stockOf(local), summary = Number(remote.totalStock);
+    return Number.isFinite(cloud) && cloud === here && Number.isFinite(summary) && summary !== cloud ? {stock: cloud, cloudSummary: summary} : null;
+  }
   const QA_ID = /^qa[-_]/i;
   const str = value => String(value ?? '');
   const money = value => Math.round(Number(value || 0) * 100) / 100;
@@ -82,6 +101,7 @@
       retained = Array.isArray(input.retained) ? input.retained : [],
       saleReport = new Map((Array.isArray(input.saleReport) ? input.saleReport : []).map(row => [str(row.saleId), row])),
       remote = typeof input.remoteById === 'function' ? input.remoteById : () => null,
+      local = typeof input.localById === 'function' ? input.localById : () => null,
       findings = [], seen = new Set(), queueByOp = new Map(queue.map(row => [str(row.operationId), row]));
     const add = (reason, fields) => {
       const base = reasonOf(reason), key = fields.key || `${reason}:${fields.entity || ''}:${fields.documentId || fields.operationId || findings.length}`;
@@ -107,7 +127,14 @@
         if (fromSale) { add(fromSale, {entity, documentId: row.documentId, operationId: row.operationId, extra: {recoveryMode: sale.recoveryMode || '', amount: money(sale.amount), customerId: sale.customerId || '', reasonDetail: sale.reason || ''}}); continue; }
         // Test fixtures are never published from a device: listed with their reason.
         if (QA_ID.test(str(row.documentId))) { add('qa_residue', {entity, documentId: row.documentId}); continue; }
-        add(FINANCIAL.has(entity) ? 'local_only_unqueued' : 'recover_local', {entity, documentId: row.documentId, operationId: row.operationId});
+        if (PROJECTION_PARENT[entity]) {
+          const parentEntity = PROJECTION_PARENT[entity], parentId = str(row.parentId || (local(entity, row.documentId) || {})[PROJECTION_KEY[entity]] || row.documentId);
+          const why = row.orphanProjection === true ? 'orphan_projection' : remote(parentEntity, parentId) ? 'projection_missing_remote'
+            : local(parentEntity, parentId) ? 'projection_of_local_record' : 'local_only_unqueued';
+          add(why, {entity, documentId: row.documentId, operationId: row.operationId, extra: {parentEntity, parentId}});
+          continue;
+        }
+        add(FINANCIAL.has(entity) || !RECOVERABLE_LOCAL.has(entity) ? 'local_only_unqueued' : 'recover_local', {entity, documentId: row.documentId, operationId: row.operationId});
       }
       for (const row of item.onlyRemote || []) {
         const raw = remote(entity, row.documentId) || {}, inactive = row.active === false || raw.active === false || raw.ativo === false || row.deleted;
@@ -130,8 +157,13 @@
       for (const row of item.divergent || []) {
         const id = str(row.documentId), held = entity === 'clients' && retained.some(r => str(r.clientId) === id && r.blockedOnly),
           parentId = PROJECTION_PARENT[entity] ? str((remote(entity, id) || {})[PROJECTION_KEY[entity]] || id) : id;
-        add(row.hasPendingLocal ? 'local_change_waiting' : held ? 'client_retained' : QA_ID.test(id) || QA_ID.test(parentId) ? 'qa_residue' : 'divergent',
-          {entity, documentId: id, operationId: row.operationId, extra: {fields: (row.fields || []).slice(0, 8)}});
+        const fields = row.fields || [], qa = QA_ID.test(id) || QA_ID.test(parentId),
+          stale = !row.hasPendingLocal && !held && !qa && entity === 'products' ? staleStockSummary(fields, local(entity, id), remote(entity, id)) : null;
+        // V242.40: an operation the server already resolved is not "waiting to be
+        // sent"; what it left behind is its own, named difference.
+        add(row.hasPendingLocal ? 'local_change_waiting' : held ? 'client_retained' : qa ? 'qa_residue' : stale ? 'stock_summary_stale'
+          : row.resolvedOperationId ? 'resolved_operation_residue' : 'divergent',
+          {entity, documentId: id, operationId: row.operationId, extra: {fields: fields.slice(0, 8), ...(stale || {}), ...(row.resolvedOperationId ? {resolvedOperationId: str(row.resolvedOperationId)} : {})}});
       }
     }
     for (const row of retained) if (row.blockedOnly && row.difference) add('client_retained', {entity: 'clients', documentId: row.clientId, extra: {localBalance: row.localBalance, cloudBalance: row.cloudBalance, difference: row.difference, operations: (row.operations || []).map(op => str(op.operationId || op))}});
@@ -191,7 +223,10 @@
     return redact({kind: 'veconi-sync-divergences', schema: 1, generatedAt: meta.generatedAt || new Date().toISOString(), appVersion: meta.appVersion || '', businessId: meta.businessId || '',
       lastServerConfirmation: meta.lastServerConfirmation || '', comparedAt: result?.comparedAt || '', counts: result?.counts || {}, byReason: result?.byReason || {},
       findings: (result?.findings || []).map(f => ({kind: f.kind, reason: f.reason, entity: f.entity, documentId: f.documentId, operationId: f.operationId, action: f.action,
-        amount: f.amount ?? null, localBalance: f.localBalance ?? null, cloudBalance: f.cloudBalance ?? null, difference: f.difference ?? null, recoveryMode: f.recoveryMode || '', errorCode: f.errorCode || ''}))});
+        amount: f.amount ?? null, localBalance: f.localBalance ?? null, cloudBalance: f.cloudBalance ?? null, difference: f.difference ?? null, recoveryMode: f.recoveryMode || '', errorCode: f.errorCode || '',
+        // V242.40: field names (never values) and the linked record, so a support copy says what differs.
+        fields: Array.isArray(f.fields) ? f.fields.slice(0, 8) : [], parentId: f.parentId || '', resolvedOperationId: f.resolvedOperationId || '',
+        stock: f.stock ?? null, cloudSummary: f.cloudSummary ?? null}))});
   }
   const api = Object.freeze({KINDS, REASONS, ENTITY_LABELS, build, groups, queueReason, redact, summaryText, divergenceReport});
   root.SyncFindings = api;
