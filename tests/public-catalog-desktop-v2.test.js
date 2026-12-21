@@ -6,7 +6,6 @@ const fs = require("node:fs");
 // diálogos centrais no desktop, modalidade validada no servidor, enquadramento de foto e SEO).
 const portal = fs.readFileSync("js/catalogo-publico.js", "utf8");
 const css = fs.readFileSync("css/catalogo.css", "utf8");
-const admin = fs.readFileSync("functions/src/shared/online-store.js", "utf8");
 const orders = fs.readFileSync("functions/src/services/online-order-service.js", "utf8");
 const html = fs.readFileSync("catalogo.html", "utf8");
 const between = (from, to) => portal.slice(portal.indexOf(from), portal.indexOf(to, portal.indexOf(from)));
@@ -63,8 +62,11 @@ test("modalidade escolhida é validada e persistida pelo engine atual", () => {
 });
 
 test("apresentação pública preserva enquadramento sem leituras de metadata", () => {
-  assert.match(admin, /productImage:image/);
-  assert.match(admin, /productMainImage:image/);
+  // As duas fotos passam pela conferência de endereço: a segura é mantida e a insegura some, com o produto no lugar.
+  const model = require("../functions/src/shared/online-store.js"), safe = "https://imagens.veconi.test/a.webp";
+  const images = url => { const p = model.product({ id: "p", nome: "Vela", imageUrl: url, imageThumbUrl: url }); return [p.productName, p.productImage, p.productMainImage]; };
+  assert.deepEqual(images(safe), ["Vela", safe, safe]);
+  assert.deepEqual(images("http://imagens.veconi.test/a.webp"), ["Vela", "", ""]);
   assert.match(portal, /function imageStyle\(item\)/);
   assert.match(css, /--catalog-image-fit/);
   assert.doesNotMatch(portal, /getMetadata|listAll|firebase-storage/);
