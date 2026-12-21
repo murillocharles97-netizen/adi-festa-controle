@@ -407,7 +407,7 @@
       touched:()=>{buildIndex();if(store()?.published)state.unpublished=true;paint('save');paint('head');sendPreview();}};
   }
   // Mesmo endereço-base dos outros recursos da loja (ex.: QR Code), para funcionar fora da raiz do app.
-  const studioUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/template-studio.js?v=24230-studio`,document.baseURI).href;
+  const studioUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/template-studio.js?v=24242-loja`,document.baseURI).href;
   function mountStudioThen(fn){if(studio)return fn(studio);studioLoading||=import(studioUrl()).then(m=>{studio=m.createStudio(studioApi());});studioLoading.then(()=>studio&&fn(studio)).catch(()=>toast('Não foi possível abrir o editor de fotos.',true));}
   function mountStudio(){
     const els=document.querySelectorAll('#store-v2 [data-studio]');if(!els.length||!studioOn())return;
@@ -420,7 +420,7 @@
   }
   /* ---------- VECONI Studio: editor por blocos (módulo carregado só na aba Layout) ---------- */
   let storeEditor=null,editorLoading=null,editorBev=null,editorFrom='home';
-  const editorUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/store-editor.js?v=24230-studio`,document.baseURI).href;
+  const editorUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/store-editor.js?v=24242-loja`,document.baseURI).href;
   function editorApi(){
     return {...studioApi(),studio,bannerCtx:()=>bannerCtx(),previewSrc:()=>previewSrc()+'&studio=1',sendPreview:()=>sendPreview(),schedulePreview:()=>schedulePreview(true),
       flush:async()=>{if(state.saveState==='error')state.saveState='pending';await flush();},
