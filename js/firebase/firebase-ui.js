@@ -1,4 +1,4 @@
-import './sync.js?v=24239-recuperacao-vendas';
+import './sync.js?v=24240-integridade';
 import '../sale-recovery-client.js?v=236.2';
 import '../sale-recovery-ui.js?v=24210-estab';
 import '../sale-monetary-analysis-ui.js?v=215';
@@ -302,14 +302,16 @@ const FINDING_ACTION_LABEL={recover_sale:'Recuperar',recover_local:'Recuperar',r
 // Names are read from this device only for display; exported files never carry them.
 function findingCustomerName(finding){
   const id=finding.customerId||(finding.entity==='clients'?finding.documentId:'');
-  try{return id?String(window.Clientes?.obter?.(id)?.nome||''):'';}catch{return '';}
+  try{if(id)return String(window.Clientes?.obter?.(id)?.nome||'');if(finding.entity==='products'&&finding.documentId)return String(window.Produtos?.obter?.(finding.documentId)?.nome||'');return '';}catch{return '';}
 }
 function findingRowHtml(finding){
   const name=findingCustomerName(finding);
   const facts=[name||(finding.documentId?'#'+String(finding.documentId).slice(0,8):''),Number.isFinite(Number(finding.amount))&&finding.amount!==null?money(finding.amount):'',
     finding.localBalance!==undefined&&finding.localBalance!==null?'Aparelho: '+balanceText(finding.localBalance):'',
     finding.cloudBalance!==undefined&&finding.cloudBalance!==null?'Nuvem: '+balanceText(finding.cloudBalance):'',
-    finding.createdAt?shortTime(finding.createdAt):''].filter(Boolean);
+    finding.createdAt?shortTime(finding.createdAt):'',
+    // V242.40: quantity that matches and the old cloud summary, side by side.
+    finding.reason==='stock_summary_stale'&&Number.isFinite(Number(finding.stock))?'Estoque: '+Number(finding.stock)+' · resumo na nuvem: '+Number(finding.cloudSummary):''].filter(Boolean);
   let action='';
   if(finding.action==='open_sale'&&finding.entity==='sales'&&finding.documentId)action=(finding.reason==='service_configuration_missing'&&finding.customerId?'<button class="btn btn-light btn-sm" type="button" data-finding-close="'+escape(finding.documentId)+'">Encerrar sem efeitos</button>':'')+'<button class="btn btn-light btn-sm" type="button" data-finding-sale="'+escape(finding.documentId)+'">Ver e decidir</button>';
   else if(FINDING_ACTION_LABEL[finding.action])action='<button class="btn btn-light btn-sm" type="button" data-finding-recover="'+escape(finding.key)+'">'+escape(FINDING_ACTION_LABEL[finding.action])+'</button>';
@@ -336,7 +338,7 @@ function syncFindingsHtml(result){
     explained=of('explained'),
     explainedHtml=explained.length?'<details class="sync-findings is-explained"><summary>Diferenças explicadas <span class="sync-findings-count">'+escape(total(explained))+'</span></summary><p class="sync-findings-intro">Existem só de um lado por um motivo conhecido. Não indicam perda de dados e não exigem correção.</p>'+explained.map(group=>findingGroupHtml(group,4)).join('')+'</details>':'';
   return '<div class="sync-findings-stack">'+
-    section('attention','Exigem atenção','Diferenças que nenhum envio pendente ou motivo conhecido explica.')+
+    section('attention','Exigem atenção','Diferenças que nenhum envio pendente explica. Cada grupo diz o motivo e o que fazer.')+
     section('blocked','Precisam da sua decisão','Recusadas pela nuvem ou retidas. Não são reenviadas sozinhas; os originais ficam neste aparelho.')+
     section('recoverable','Recuperáveis com segurança','',batch)+
     section('pending','Aguardando envio','Salvas neste aparelho. A VECONI envia e confere o recibo do servidor antes de considerar sincronizado.')+

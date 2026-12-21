@@ -48,7 +48,7 @@
     projection_of_local_record: {kind: 'explained', title: 'Custo de registro que ainda está só neste aparelho', text: 'Segue a decisão do registro principal, que aparece à parte. Não é publicado sozinho.'},
     projection_missing_remote: {kind: 'attention', title: 'Custo só neste aparelho', text: 'O registro está na nuvem, mas o custo dele só existe aqui. Nada é enviado automaticamente; o lucro desse registro na nuvem pode ficar incompleto. Exporte o relatório de divergências.'},
     // V242.40: what a resolved (refused or reconciled) operation left on this device.
-    resolved_operation_residue: {kind: 'attention', title: 'Sobra de operação já resolvida', text: 'Este aparelho ainda guarda campos de uma operação que o servidor já decidiu. A versão da nuvem é a válida e nada será reenviado. Atualizar este registro a partir da nuvem encerra a diferença.'},
+    resolved_operation_residue: {kind: 'attention', title: 'Sobra de operação já resolvida', text: 'Este aparelho ainda guarda campos de uma operação que o servidor já decidiu. A versão da nuvem é a válida e nada será reenviado. Não edite o registro para compensar: a correção traz a versão da nuvem para este aparelho.'},
     stock_summary_stale: {kind: 'attention', title: 'Resumo de estoque antigo na nuvem', text: 'A quantidade em estoque confere com este aparelho. Só o campo de resumo da nuvem ficou com um valor antigo. A correção recalcula esse resumo no servidor sem mudar a quantidade.'},
   });
   // Only these are published by the "recover local records" action (recoverMissingNonFinancial).
