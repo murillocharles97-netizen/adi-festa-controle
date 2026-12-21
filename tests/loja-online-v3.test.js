@@ -436,6 +436,46 @@ test('lista parcial: trocar de espaço no meio do carregamento não trava "Carre
   assert.deepEqual(asked, ['space-a', 'space-b']); assert.ok(!p.T.state.data.products.some(x => /space-a/.test(x.productId)), 'nada do espaço anterior entra na lista');
 });
 
+/* ---------- Produto da loja que ficou indisponível ---------- */
+const goneStore = ids => ({ id: 's', slug: 'loja-qa', revision: 4, published: true, activation: { confirmedAt: 'x' }, publicToken: 'qa_token_000000000000000000', catalogSettings: Store.settings({ publicName: 'Loja QA' }), selectedProductIds: ids, presentation: { products: { sumiu: { featured: true } }, categories: [] } });
+const refuse = (data, ids) => { const gone = (data.productIds || []).filter(id => ids.includes(id)); if (gone.length) throw Object.assign(Error('Há produto publicado fora do espaço escolhido ou indisponível. Revise a seleção deste espaço.'), { code: 'functions/failed-precondition', details: { unavailableProductIds: gone } }); };
+test('produto indisponível: a tela diz quais são e retira só com o toque do dono', async () => {
+  const p = panel({ store: goneStore(['p0', 'sumiu', 'apagado']), handler: (name, data) => { if (name === 'saveOnlineStore') refuse(data, ['sumiu', 'apagado']); } });
+  const carregar = p.w.DB.carregar; p.w.DB.carregar = () => { const d = carregar(); return { ...d, produtos: [...d.produtos, { id: 'sumiu', nome: 'Vela <b>antiga</b>', ativo: false }] }; };
+  await p.ready;
+  const note = () => p.$('[data-region="gone"]');
+  assert.match(note().textContent, /2 produtos da loja não estão mais disponíveis/); assert.match(note().textContent, /Vela <b>antiga<\/b>/); assert.match(note().textContent, /1 produto sem cadastro neste aparelho/);
+  assert.equal(saves(p).length, 0, 'nada sai sozinho'); assert.deepEqual([...p.T.state.sel], ['p0', 'sumiu', 'apagado']);
+  p.T.toggle('p1'); await p.T.flush(); assert.equal(p.T.state.saveState, 'error');
+  for (const view of ['products', 'design', 'home']) { p.T.goView(view); assert.ok(note().querySelector('[data-act="remove-gone"]'), 'o aviso aparece em ' + view); }
+  note().querySelector('[data-act="remove-gone"]').click(); assert.equal(note().innerHTML, ''); await p.T.flush();
+  assert.equal(p.T.state.saveState, 'saved'); assert.deepEqual(saves(p).at(-1).data.productIds, ['p0', 'p1'], 'só os indisponíveis saem');
+});
+test('produto desativado com a tela aberta: a recusa do servidor mostra qual é e oferece retirar', async () => {
+  const off = [], p = panel({ store: goneStore(['p0', 'p2']), handler: (name, data) => { if (name === 'saveOnlineStore') refuse(data, off); } }); await p.ready;
+  assert.equal(p.$('[data-region="gone"]').innerHTML, '');
+  off.push('p2'); p.T.toggle('p1'); await p.T.flush();
+  assert.match(p.$('[data-region="gone"]').textContent, /1 produto da loja não está mais disponível.*Produto 0002/s);
+  p.$('[data-act="remove-gone"]').click(); await p.T.flush();
+  assert.deepEqual([...p.server.store.selectedProductIds], ['p0', 'p1']); assert.equal(p.$('[data-region="gone"]').innerHTML, '');
+});
+test('lista parcial: produto que só está fora da parte carregada não é chamado de indisponível', async () => {
+  const p = pagedPanel({ store: { ...partialStore, selectedProductIds: ['p9', 'p1', 'sumiu'] } }); await p.ready;
+  assert.match(p.$('[data-region="gone"]').textContent, /1 produto da loja não está mais disponível/);
+  p.T.goView('products'); p.$('[data-act="load-products"]').click(); await until(() => !p.T.state.data.productsCursor);
+  p.net.failSave = () => { throw Object.assign(Error('Network error'), { code: 'functions/unavailable' }); };
+  p.T.toggle('p6'); await p.T.flush(); assert.equal(p.T.state.saveState, 'error');
+  // Reabrir traz só a primeira parte: p6 está marcado aqui e fora da lista, mas continua disponível.
+  await reopen(p); assert.ok(p.T.state.sel.has('p6')); assert.ok(!p.T.state.data.products.some(x => x.productId === 'p6'));
+  assert.match(p.$('[data-region="gone"]').textContent, /1 produto da loja/);
+  p.$('[data-act="remove-gone"]').click(); await p.T.flush();
+  assert.deepEqual([...p.server.store.selectedProductIds], ['p9', 'p1', 'p6']);
+});
+test('produto indisponível: quem não é dono vê o aviso, sem o botão', async () => {
+  const p = panel({ owner: false, store: goneStore(['p0', 'sumiu']) }); await p.ready;
+  assert.match(p.$('[data-region="gone"]').textContent, /não está mais disponível/); assert.equal(p.$('[data-act="remove-gone"]'), null);
+});
+
 test('somente o proprietário altera: sem chamadas e com aviso de leitura', async () => {
   const p = panel({ owner: false });await p.ready;
   p.T.toggle('p1');p.T.star('p1');await p.T.flush();

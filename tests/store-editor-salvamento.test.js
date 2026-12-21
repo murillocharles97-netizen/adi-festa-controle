@@ -56,6 +56,15 @@ test('conflito: pede conferência em vez de tentar de novo; depois de abrir a ve
   p.state.layout = layoutOf(); p.set({ error: false, conflict: false }); p.editor.mount(p.host);
   assert.equal(p.$('[data-se="undo"]').disabled, true);
 });
+test('produto indisponível trava o salvamento: o Studio oferece retirar sem sair do editor', () => {
+  const p = studio(), alert = p.$('[data-se-region="alert"]');
+  p.set({ error: true, reason: 'Há produto indisponível.', gone: 2 });
+  assert.equal(alert.querySelector('[data-act="remove-gone"]').textContent.trim(), 'Retirar 2 produtos da loja');
+  assert.equal(alert.querySelector('[data-act="retry-save"]'), null, 'tentar de novo não resolve enquanto eles estiverem na loja');
+  p.set({ gone: 1 }); assert.equal(alert.querySelector('[data-act="remove-gone"]').textContent.trim(), 'Retirar 1 produto da loja');
+  p.set({ conflict: true }); assert.ok(alert.querySelector('[data-act="open-current"]')); assert.equal(alert.querySelector('[data-act="remove-gone"]'), null, 'primeiro o conflito');
+  p.set({ error: false, conflict: false, gone: 0 }); assert.equal(alert.innerHTML, '');
+});
 test('botões da barra têm nome mesmo quando o texto some em telas menores', () => {
   const p = studio();
   assert.equal(p.$('[data-se="undo"]').getAttribute('aria-label'), 'Desfazer');

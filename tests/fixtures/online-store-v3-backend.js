@@ -6,7 +6,7 @@
   const M=window.OnlineStoreModel,params=new URLSearchParams(location.search),qa=window.__LOJA_QA__||{};
   const scenario=qa.scenario||params.get('loja')||'published',count=Number(qa.count||params.get('count')||24);
   const BUSINESS=qa.businessId||'loja-qa-business',IMG='https://qa-images.veconi.test/';
-  const fail=(code,message)=>{throw Object.assign(Error(message),{code:`functions/${code}`});};
+  const fail=(code,message,details)=>{throw Object.assign(Error(message),{code:`functions/${code}`,...(details?{details}:{})});};
   // qa.names / qa.publicName / qa.loyalty: catálogo fictício alternativo (ex.: loja de festas no editor por blocos).
   const names=Array.isArray(qa.names)&&qa.names.length?qa.names:[['Brigadeiro gourmet','Doces',3.5],['Beijinho de coco','Doces',3.5],['Bolo de pote','Bolos',14],['Brownie de chocolate','Doces',9],['Torta de limão (fatia)','Tortas',12],['Cookie com gotas','Biscoitos',7],['Pão de mel','Doces',6.5],['Caixa de brigadeiros','Presentes',28],['Bolo de cenoura','Bolos',45],['Cheesecake de frutas vermelhas','Tortas',16],['Palha italiana','Doces',6],['Cupcake de baunilha','Bolos',8.5],['Café gelado','Bebidas',11],['Limonada suíça','Bebidas',9.5],['Kit festa (50 docinhos)','Presentes',95],['Alfajor artesanal','Biscoitos',7.5],['Pudim de leite','Tortas',10],['Bombom de morango','Doces',6],['Trufa de maracujá','Doces',4.5],['Bolo no pote de ninho','Bolos',15],['Torta holandesa (fatia)','Tortas',13],['Cookie red velvet','Biscoitos',8],['Chocolate quente','Bebidas',9],['Cesta café da manhã','Presentes',129]];
   const raw=[];
@@ -100,7 +100,8 @@
     if(action==='save'&&existing&&settings.checkoutEnabled!==existing.checkoutEnabled)fail('failed-precondition','Use o controle de recebimento de pedidos ou confirme uma nova publicação.');
     const owned=slugs.get(slug);if(owned&&owned.storeId!==(existing?.id||`store_${data.spaceId}`))fail('already-exists','Esse link já pertence a outra loja.');
     const ids=data.productIds||[];if(ids.length>400||new Set(ids).size!==ids.length)fail('invalid-argument','Seleção inválida ou acima de 400 itens.');
-    const allowed=new Set(productsFor(data.spaceId).map(p=>p.productId));if(ids.some(id=>!allowed.has(id)))fail('failed-precondition','Há produto publicado fora do espaço escolhido ou indisponível. Revise a seleção deste espaço.');
+    const allowed=new Set(productsFor(data.spaceId).map(p=>p.productId));const unavailable=ids.filter(id=>!allowed.has(id));
+    if(unavailable.length)fail('failed-precondition','Há produto publicado fora do espaço escolhido ou indisponível. Revise a seleção deste espaço.',{unavailableProductIds:unavailable});
     const presentation=existing?.presentation||{products:{},categories:[],banners:[]};
     if((qa.layout||qa.pilot) && data.presentation?.storefrontLayout)presentation.storefrontLayout=structuredClone(data.presentation.storefrontLayout);
     for(const id of ids){const p=data.presentation?.products?.[id]||{};presentation.products[id]={...presentation.products[id],featured:p.featured===true,bestseller:p.bestseller===true,order:Math.max(0,Number(p.order)||0),category:String(p.category||'').slice(0,100)};}

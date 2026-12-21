@@ -11,7 +11,7 @@
   const STATUS={new:'Nova',draft:'Rascunho',published:'Publicada',paused:'Pausada'};
   // Ícones pequenos inline nos cartões: milhares de cartões sem varrer o documento com o Lucide.
   const SVG={star:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.8-4.4 4.3 1 6.1L12 17l-5.4 2.8 1-6.1-4.4-4.3 6.1-.8Z"/></svg>',check:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7"/></svg>',grip:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>'};
-  const state={key:'',spaceId:'',view:'home',data:null,base:null,draft:null,sel:new Set(),ops:[],inflight:null,flushing:null,saveTimer:0,saveState:'idle',saveError:'',saveConflict:false,savedAt:0,conflicts:0,
+  const state={gone:[],key:'',spaceId:'',view:'home',data:null,base:null,draft:null,sel:new Set(),ops:[],inflight:null,flushing:null,saveTimer:0,saveState:'idle',saveError:'',saveConflict:false,savedAt:0,conflicts:0,
     live:null,liveMissing:false,unpublished:null,busy:false,sequence:0,receptionConfirm:null,receptionMessage:'',filter:{q:'',scope:'all',category:''},selecting:false,picked:new Set(),results:[],shown:0,sheet:null,device:'phone',errors:{},sortCategory:''};
   let index=null,observer=null,previewTimer=0,searchTimer=0,toastTimer=0,liveRead=0;
   const business=()=>window.BusinessContext?.getCurrentBusinessId?.()||window.FirebaseSession?.businessId||window.FirebaseSession?.profile?.businessId||'';
@@ -157,6 +157,42 @@
     const before=state.base&&{layout:state.base.presentation.storefrontLayout};
     state.data=shown;state.base=K.draftFromStore(data.store,spaceName());layoutSession=null;
     if(before&&state.ops.some(isLayout)&&!sameLayout(before.layout,state.base.presentation.storefrontLayout))state.saveConflict=true;
+    // O servidor manda sempre os produtos da loja que ainda valem para este espaço, mesmo na lista parcial. O que faltar na
+    // resposta ficou indisponível; produto marcado aqui e fora da parte carregada não entra nesta conta.
+    const listed=new Set(data.products.map(p=>p.productId));
+    state.gone=[];markGone((data.store?.selectedProductIds||[]).filter(id=>!listed.has(id)));
+  }
+  /* ---------- Produtos da loja que ficaram indisponíveis ---------- */
+  function markGone(ids){
+    if(!ids.length)return;
+    const known=new Map((state.data.products||[]).map(p=>[p.productId,p.productName])),saved=local().products,set=new Set(ids),keep=p=>!set.has(p.productId);
+    state.gone=[...state.gone.filter(p=>!set.has(p.id)),...ids.map(id=>({id,name:known.get(id)||saved.get(id)?.nome||''}))];
+    state.data.products=state.data.products.filter(keep);if(state.data.loadedProducts)state.data.loadedProducts=state.data.loadedProducts.filter(keep);
+  }
+  const gone=()=>state.gone.filter(p=>state.sel.has(p.id));
+  const goneAction=()=>{const n=gone().length;return `Retirar ${n} ${n===1?'produto':'produtos'} da loja`;};
+  function goneNote(){
+    const list=gone(),n=list.length;if(!n)return '';
+    const one=n===1,named=list.filter(p=>p.name).map(p=>p.name),shown=named.slice(0,5),unnamed=n-named.length,lines=[...shown.map(esc)];
+    if(named.length>shown.length)lines.push(`e mais ${named.length-shown.length}`);
+    if(unnamed)lines.push(`${unnamed} ${unnamed===1?'produto':'produtos'} sem cadastro neste aparelho`);
+    return `${icon('triangle-alert')}<div><p><b>${one?'1 produto da loja não está mais disponível.':`${n} produtos da loja não estão mais disponíveis.`}</b> ${one?'Foi desativado, apagado ou mudou':'Foram desativados, apagados ou mudaram'} de espaço. Para voltar a salvar, reative o cadastro ou retire${one?'-o':'-os'} da loja.</p><ul>${lines.map(l=>`<li>${l}</li>`).join('')}</ul></div>${owner()?`<button type="button" class="lo-btn lo-btn-primary lo-btn-sm" data-act="remove-gone">${goneAction()}</button>`:''}`;
+  }
+  function paintGone(){const el=document.querySelector('#store-v2 [data-region="gone"]');if(!el||!state.data||!state.draft)return;el.innerHTML=goneNote();if(el.innerHTML)window.lucide?.createIcons?.();}
+  function removeGone(){
+    const list=gone(),n=list.length;if(!n||!guard())return;
+    queue({t:'selectMany',ids:list.map(p=>p.id),on:false});
+    paintGone();paintCounts();if(state.view==='home')paint('main');
+    if(document.activeElement===document.body)document.querySelector('#store-v2 .lo-tabs [aria-current="page"]')?.focus({preventScroll:true});
+    toast(`${n} ${n===1?'produto retirado':'produtos retirados'} da loja.`);
+  }
+  // Recusa por produto indisponível: o servidor diz quais são, e a tela mostra e oferece retirar.
+  function problem(e){
+    const ids=e?.details?.unavailableProductIds;
+    if(!Array.isArray(ids)||!ids.length)return friendly(e);
+    markGone(ids);buildIndex();paintGone();if(state.view==='products')mountGrid();
+    const n=gone().length;
+    return n>1?`${n} produtos da loja não estão mais disponíveis. Retire-os ou reative o cadastro para salvar.`:'Um produto da loja não está mais disponível. Retire-o ou reative o cadastro para salvar.';
   }
   function refreshDraft(){state.draft=K.applyOps(state.base,[...(state.inflight||[]),...state.ops]);state.sel=new Set(state.draft.productIds);}
   const pres=id=>state.draft.presentation.products[id]||{};
@@ -231,7 +267,7 @@
       state.ops=[...ops,...state.ops];state.inflight=null;
       if(codeOf(e)==='aborted'&&ops.some(isLayout)){state.saveConflict=true;hold();return;}
       if(codeOf(e)==='aborted'&&state.conflicts<1){state.conflicts++;await rebase();return;}
-      fail(friendly(e));
+      fail(problem(e));
     }
   }
   async function rebase(){
@@ -282,7 +318,7 @@
     root.dataset.view=state.view;root.classList.toggle('lo-readonly',!owner());
     // O aviso em exibição sobrevive ao redesenho (ex.: "Loja publicada" logo após publicar).
     const prev=root.querySelector('.lo-toast'),keep=prev?.classList.contains('is-on')?{text:prev.textContent,error:prev.classList.contains('is-error')}:null;
-    root.innerHTML=`<div data-region="head">${head()}</div>${status()==='new'?'':tabs()}<div class="lo-view" data-region="view">${view()}</div><div data-region="save">${saveBar()}</div><div class="lo-toast" role="status" aria-live="polite"></div><div data-region="sheet">${sheet()}</div>`;
+    root.innerHTML=`<div data-region="head">${head()}</div>${status()==='new'?'':tabs()}<div class="lo-gone" data-region="gone" role="status">${goneNote()}</div><div class="lo-view" data-region="view">${view()}</div><div data-region="save">${saveBar()}</div><div class="lo-toast" role="status" aria-live="polite"></div><div data-region="sheet">${sheet()}</div>`;
     bind(root);window.lucide?.createIcons?.();afterPaint('all');
     if(keep){const t=root.querySelector('.lo-toast');t.textContent=keep.text;t.classList.toggle('is-error',keep.error);t.classList.add('is-on');}
   }
@@ -388,7 +424,7 @@
   function editorApi(){
     return {...studioApi(),studio,bannerCtx:()=>bannerCtx(),previewSrc:()=>previewSrc()+'&studio=1',sendPreview:()=>sendPreview(),schedulePreview:()=>schedulePreview(true),
       flush:async()=>{if(state.saveState==='error')state.saveState='pending';await flush();},
-      saveInfo:()=>({readonly:!owner(),busy:!!state.busy,error:state.saveState==='error',reason:state.saveError,conflict:state.saveConflict===true,pending:!!(state.ops.length||state.inflight),unpublished:pendingPublish(),published:store()?.published===true}),
+      saveInfo:()=>({readonly:!owner(),busy:!!state.busy,error:state.saveState==='error',reason:state.saveError,conflict:state.saveConflict===true,gone:gone().length,pending:!!(state.ops.length||state.inflight),unpublished:pendingPublish(),published:store()?.published===true}),
       // Mesmo editor de banners da aba Banners, aberto num diálogo já no banner escolhido.
       bannerEditor:(el,id)=>{const session=currentLayout();
         if(editorBev?.session!==session)editorBev={session,ui:window.StoreBannerEditor.create({layout:()=>session.value,ctx:bannerCtx,upload:uploadBannerImage,changed:()=>{bannerCtxCache=null;changedLayout();},save:async()=>{if(state.saveState==='error')state.saveState='pending';await flush();},readOnly:()=>!owner()||state.busy,toast:(m,e)=>toast(m,e)})};
@@ -990,7 +1026,7 @@
       toast(explicit?'Loja publicada. O link já mostra esta versão.':resume?'Loja retomada com a última vitrine publicada.':'Loja pausada. O link mostra que ela está indisponível.');
       readLive();
       refreshReception(c,ticket,r.store.revision);
-    }catch(e){if(ticket===state.sequence)toast(`Não foi possível ${explicit?'publicar':resume?'retomar':'pausar'}: ${friendly(e)}`,true);}
+    }catch(e){if(ticket===state.sequence)toast(`Não foi possível ${explicit?'publicar':resume?'retomar':'pausar'}: ${problem(e)}`,true);}
     finally{if(ticket===state.sequence){state.busy=false;draw();}}
   }
   async function refreshReception(c,ticket,revision){
@@ -1019,7 +1055,7 @@
     const s=state.saveState,time=state.savedAt?new Date(state.savedAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):'';
     if(status()==='new')return '';
     if(!owner())return `<div class="lo-savebar is-readonly">${icon('lock')}<span>Somente o proprietário pode alterar esta loja. Você está vendo a configuração atual.</span></div>`;
-    if(s==='error')return `<div class="lo-savebar is-error" role="alert">${icon('cloud-off')}<span><b>Não salvo.</b> ${esc(state.saveError)}</span><div class="lo-savebar-actions">${state.saveConflict?'<button type="button" class="lo-btn lo-btn-sm lo-btn-primary" data-act="open-current">Descartar meu layout e abrir a versão atual</button>':'<button type="button" class="lo-btn lo-btn-sm lo-btn-primary" data-act="retry-save">Tentar de novo</button><button type="button" class="lo-btn lo-btn-sm lo-btn-quiet" data-act="discard">Descartar</button>'}</div></div>`;
+    if(s==='error')return `<div class="lo-savebar is-error" role="alert">${icon('cloud-off')}<span><b>Não salvo.</b> ${esc(state.saveError)}</span><div class="lo-savebar-actions">${state.saveConflict?'<button type="button" class="lo-btn lo-btn-sm lo-btn-primary" data-act="open-current">Descartar meu layout e abrir a versão atual</button>':`${gone().length?`<button type="button" class="lo-btn lo-btn-sm lo-btn-primary" data-act="remove-gone">${goneAction()}</button>`:'<button type="button" class="lo-btn lo-btn-sm lo-btn-primary" data-act="retry-save">Tentar de novo</button>'}<button type="button" class="lo-btn lo-btn-sm lo-btn-quiet" data-act="discard">Descartar</button>`}</div></div>`;
     if(invalidAppearance())return `<div class="lo-savebar is-warn" role="status">${icon('pencil')}<span>Corrija o campo destacado para salvar.</span></div>`;
     if(state.ops.length||state.inflight)return `<div class="lo-savebar is-saving" role="status"><span class="lo-spinner" aria-hidden="true"></span><span>${state.inflight?'Salvando no rascunho…':'Alterações pendentes…'}</span></div>`;
     const pending=pendingPublish();
@@ -1074,7 +1110,7 @@
   async function switchSpace(el){
     if(invalidAppearance()){el.value=state.spaceId;toast('Corrija os campos destacados antes de trocar de espaço.',true);return;}
     if(state.ops.length||state.inflight){if(!(await settle())){el.value=state.spaceId;toast('Salve ou descarte as alterações antes de trocar de espaço.',true);return;}}
-    state.spaceId=el.value;state.data=null;state.draft=null;state.base=null;state.ops=[];state.view='home';state.receptionConfirm=null;state.receptionMessage='';state.saveState='idle';state.filter={q:'',scope:'all',category:''};state.errors={};state.live=null;state.saveConflict=false;
+    state.spaceId=el.value;state.data=null;state.draft=null;state.base=null;state.ops=[];state.view='home';state.receptionConfirm=null;state.receptionMessage='';state.saveState='idle';state.filter={q:'',scope:'all',category:''};state.errors={};state.live=null;state.saveConflict=false;state.gone=[];
     const root=document.querySelector('#store-v2');root.innerHTML='<div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Carregando este espaço…</div>';load();
   }
   function onClick(e){
@@ -1115,6 +1151,7 @@
       case 'retry-save':state.saveState='pending';paint('save');return flush();
       case 'discard':return discard();
       case 'open-current':return openCurrent();
+      case 'remove-gone':return removeGone();
       case 'save-slug':return saveSlug();
       case 'copy':return copyLink();
       case 'native-share':return navigator.share?.({title:state.draft.settings.publicName,url:publicUrl()}).catch(()=>{});
