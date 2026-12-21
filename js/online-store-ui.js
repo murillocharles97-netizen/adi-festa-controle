@@ -18,6 +18,8 @@
   const spaces=()=>window.SpaceContext?.salesSpaces?.()||[];
   const scope=()=>({businessId:business(),spaceId:state.spaceId,workspaceGeneration:window.WorkspaceRuntime?.capture?.().workspaceGeneration??window.DB?.getWorkspaceGeneration?.()??0});
   async function call(name,data){if(navigator.onLine===false)throw Error('Conecte-se à internet para configurar a loja.');if(!window.FirebaseCallable)throw Error('A conexão ainda não está pronta. Tente novamente.');const r=await window.FirebaseCallable(name,data);return r.data;}
+  // productPages: este app sabe mostrar lista parcial. Um servidor anterior ignora a marca e devolve a lista inteira ou recusa.
+  const fetchStore=c=>call('getOnlineStore',{...c,productPages:1});
   const spaceName=()=>spaces().find(s=>s.id===state.spaceId)?.name||'este espaço';
   const owner=()=>state.data?.owner===true;
   const store=()=>state.data?.store||null;
@@ -51,7 +53,7 @@
     if(state.flushing)await state.flushing.catch(()=>{});
     const ticket=++state.sequence,c=scope();
     try{
-      const data=await call('getOnlineStore',c);
+      const data=await fetchStore(c);
       if(ticket!==state.sequence||c.businessId!==business()||c.spaceId!==state.spaceId)return;
       state.data=data;state.base=K.draftFromStore(data.store,spaceName());state.live=null;state.liveMissing=false;state.unpublished=null;
       // O cadastro de produtos só mostra os enquadramentos da loja para quem usa os templates (js/product-images.js).
@@ -68,6 +70,39 @@
       }
       if(el)el.innerHTML=`<div class="lo-panel lo-fatal"><h2>Não foi possível abrir a loja deste espaço</h2><p role="alert">${esc(detail)}</p><button type="button" class="lo-btn lo-btn-primary" data-store-retry>Tentar novamente</button></div>`;
       el?.querySelector('[data-store-retry]')?.addEventListener('click',()=>{el.innerHTML='<div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Carregando…</div>';load();});
+    }
+  }
+  /* ---------- Lista parcial: catálogo maior que uma resposta do servidor ---------- */
+  const partial=()=>!!state.data?.productsCursor;
+  const mergeProducts=(...lists)=>[...new Map(lists.flat().map(p=>[p.productId,p])).values()];
+  // Uma nova leitura traz só a primeira parte: o que o lojista já carregou continua na lista.
+  function keepLoaded(data){
+    const extra=state.data?.loadedProducts;
+    return extra&&data.productsCursor?{...data,products:mergeProducts(extra,data.products),loadedProducts:extra,productsCursor:state.data.productsCursor}:data;
+  }
+  function partialNote(){
+    const busy=state.loadingProducts;
+    return `<span>${state.productsError?`<b>${esc(state.productsError)}</b> `:''}<b>Lista parcial.</b> Só uma parte dos produtos foi carregada. Os que já estão na loja aparecem todos.</span><button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-act="load-products" ${busy?'disabled':''}>${busy?'<span class="lo-spinner" aria-hidden="true"></span>Carregando…':'Carregar mais produtos'}</button>`;
+  }
+  function paintPartial(){const el=document.querySelector('#store-v2 [data-partial]');if(el){el.innerHTML=partial()?partialNote():'';el.hidden=!partial();}}
+  async function loadProducts(){
+    if(state.loadingProducts||!partial())return;
+    const ticket=state.sequence,after=state.data.productsCursor;
+    state.loadingProducts=true;state.productsError='';paintPartial();
+    try{
+      const more=await call('getOnlineStore',{...scope(),productPages:1,productsAfter:after});
+      if(ticket!==state.sequence||state.data.productsCursor!==after)return;
+      const data=state.data;
+      data.loadedProducts=mergeProducts(data.loadedProducts||[],more.products||[]);
+      data.products=mergeProducts(data.products,more.products||[]);
+      data.productsCursor=more.productsCursor;
+      buildIndex();
+    }catch(e){if(ticket===state.sequence)state.productsError=`Não foi possível carregar mais produtos. ${codeOf(e)==='unavailable'?'Confira a internet e tente de novo.':friendly(e)}`;}
+    finally{
+      state.loadingProducts=false;
+      if(ticket===state.sequence&&state.view==='products'){
+        paint('view');document.querySelector('#store-v2 [data-act="load-products"],#store-v2 [data-q]')?.focus({preventScroll:true});
+      }
     }
   }
   async function checkLayoutSupport(data,ticket,c){
@@ -163,7 +198,7 @@
       try{result=await call('saveOnlineStore',{...c,action:'save',revision,layoutBlocks:1,...payload});}
       catch(error){
         if(codeOf(error)!=='aborted'||!ops.some(op=>op.t==='storefrontLayout'))throw error;
-        const remote=await call('getOnlineStore',c);
+        const remote=await fetchStore(c);
         if(!confirmsDraft(remote?.store,payload,revision))throw error;
         result=remote;
       }
@@ -178,19 +213,31 @@
     }catch(e){
       if(ticket!==state.sequence)return;
       state.ops=[...ops,...state.ops];state.inflight=null;
-      if(codeOf(e)==='aborted'&&ops.some(op=>op.t==='storefrontLayout')){fail('O layout mudou em outro aparelho. Confira a versão mais recente antes de refazer sua edição.');return;}
+      if(codeOf(e)==='aborted'&&ops.some(op=>op.t==='storefrontLayout')){fail('O layout mudou em outro aparelho. Confira a versão mais recente antes de refazer sua edição.',true);return;}
       if(codeOf(e)==='aborted'&&state.conflicts<1){state.conflicts++;await rebase();return;}
       fail(friendly(e));
     }
   }
   async function rebase(){
     const ticket=state.sequence,c=scope();
-    try{const data=await call('getOnlineStore',c);if(ticket!==state.sequence)return;state.data=data;state.base=K.draftFromStore(data.store,spaceName());buildIndex();refreshDraft();layoutSession=null;
-      if(state.view==='layout')void checkLayoutSupport(data,ticket,c);
+    try{const data=await fetchStore(c);if(ticket!==state.sequence)return;state.data=keepLoaded(data);state.base=K.draftFromStore(data.store,spaceName());buildIndex();refreshDraft();layoutSession=null;
+      if(state.view==='layout')void checkLayoutSupport(state.data,ticket,c);
       toast('A loja foi alterada em outro aparelho. Suas alterações foram reaplicadas sobre a versão mais recente.');draw();await doFlush();}
     catch(e){if(ticket===state.sequence)fail(friendly(e));}
   }
-  function fail(message){state.saveState='error';state.saveError=message;paint('save');}
+  function fail(message,conflict=false){state.saveState='error';state.saveError=message;state.saveConflict=conflict;paint('save');}
+  // Conflito no layout: a edição daqui só sai depois que a versão atual chegou, e só porque o lojista pediu.
+  async function openCurrent(){
+    if(state.flushing||state.openingCurrent)return;
+    const ticket=state.sequence;state.openingCurrent=true;
+    try{
+      const data=await fetchStore(scope());if(ticket!==state.sequence||state.saveState!=='error')return;
+      state.data=keepLoaded(data);state.base=K.draftFromStore(data.store,spaceName());state.ops=[];state.saveState='idle';state.saveError='';state.saveConflict=false;
+      buildIndex();refreshDraft();layoutSession=null;draw();readLive();
+      toast('Esta é a versão mais recente da loja.');
+    }catch(e){if(ticket===state.sequence)toast(`Não foi possível abrir a versão atual. ${friendly(e)}`,true);}
+    finally{state.openingCurrent=false;}
+  }
   async function settle(){for(let i=0;i<6&&(state.ops.length||state.inflight||state.flushing);i++){if(state.saveState==='error')break;await flush();}return !state.ops.length&&!state.inflight&&state.saveState!=='error';}
   function discard(){layoutSession=null;state.ops=[];state.saveState=state.inflight?'saving':'idle';state.saveError='';for(const key of Object.keys(FIELD_MAX)){delete state.errors[key+'Error'];delete state.errors[key+'Input'];}refreshDraft();draw();toast('Alterações não salvas foram descartadas.');}
   function guard(){if(!owner()){toast('Somente o proprietário pode alterar a loja.',true);return false;}if(state.busy)return false;return true;}
@@ -286,7 +333,8 @@
       // Salva o layout inteiro no rascunho (mesma fila dos banners) e atualiza a prévia.
       commit:()=>{bannerCtxCache=null;changedLayout();},
       catalog:()=>previewCatalog(),settings:()=>state.draft.settings,pilot:()=>state.data?.pilot||{},
-      products:()=>state.draft.productIds.map(id=>index.byId.get(id)).filter(Boolean).map(p=>({id:p.id,name:p.name,image:p.image,category:categoryOf(p)})),
+      products:()=>M.publicOrder(state.draft.productIds.map(id=>index.byId.get(id)).filter(Boolean).map(p=>({id:p.id,name:p.name,image:p.image,category:categoryOf(p),displayOrder:Number(pres(p.id).order)||0}))),
+      productIds:()=>[...state.draft.productIds],
       categories:()=>{try{return M.publicPresentation(state.draft.presentation).categories;}catch{return [];}},
       featuredCount:()=>[...state.sel].filter(id=>featured(id)).length,
       upload:async file=>{const ticket=state.sequence,spaceId=state.spaceId,processed=await ProductImages.processImage(file,{keepAlpha:true});
@@ -316,7 +364,7 @@
   function editorApi(){
     return {...studioApi(),studio,bannerCtx:()=>bannerCtx(),previewSrc:()=>previewSrc()+'&studio=1',sendPreview:()=>sendPreview(),schedulePreview:()=>schedulePreview(true),
       flush:async()=>{if(state.saveState==='error')state.saveState='pending';await flush();},
-      saveInfo:()=>({readonly:!owner(),busy:!!state.busy,error:state.saveState==='error',pending:!!(state.ops.length||state.inflight),unpublished:pendingPublish(),published:store()?.published===true}),
+      saveInfo:()=>({readonly:!owner(),busy:!!state.busy,error:state.saveState==='error',reason:state.saveError,conflict:state.saveConflict===true,pending:!!(state.ops.length||state.inflight),unpublished:pendingPublish(),published:store()?.published===true}),
       // Mesmo editor de banners da aba Banners, aberto num diálogo já no banner escolhido.
       bannerEditor:(el,id)=>{const session=currentLayout();
         if(editorBev?.session!==session)editorBev={session,ui:window.StoreBannerEditor.create({layout:()=>session.value,ctx:bannerCtx,upload:uploadBannerImage,changed:()=>{bannerCtxCache=null;changedLayout();},save:async()=>{if(state.saveState==='error')state.saveState='pending';await flush();},readOnly:()=>!owner()||state.busy,toast:(m,e)=>toast(m,e)})};
@@ -344,7 +392,7 @@
         ${fieldHtml({key:'createName',label:'Nome da loja',value:name,max:100,required:true,autocomplete:'organization'})}
         <div class="lo-field"><label for="lo-createSlug">Endereço da loja</label><div class="lo-affix"><span>…/catalogo.html?loja=</span><input id="lo-createSlug" name="createSlug" value="${esc(slug)}" maxlength="48" autocapitalize="off" spellcheck="false" aria-describedby="lo-createSlug-hint lo-createSlug-error"></div><small id="lo-createSlug-hint">Letras minúsculas, números e hífens. Dá para trocar depois.</small><small class="lo-error" id="lo-createSlug-error" role="alert">${esc(state.errors.createSlug||'')}</small></div>
         ${fieldHtml({key:'createPhone',label:'WhatsApp que recebe os pedidos',value:phone,type:'tel',inputmode:'tel',autocomplete:'tel',placeholder:'(11) 91234-5678',hint:'Opcional agora. Sem ele, o cliente vê a loja mas não consegue enviar o pedido.'})}
-        ${count?`<label class="lo-check"><input type="checkbox" name="createAll" ${count<=60?'checked':''} ${count>LIMIT?'disabled':''}><span><b>Começar com ${count>LIMIT?'':'todos os '}${count} produtos deste espaço</b><small>${count>LIMIT?`A loja aceita até ${LIMIT}. Você escolhe no próximo passo.`:'Você pode tirar qualquer um depois. O cadastro dos produtos não muda.'}</small></span></label>`:'<p class="lo-note">Este espaço ainda não tem produtos. Você pode criar a loja agora e cadastrar produtos em Produtos.</p>'}
+        ${count?`<label class="lo-check"><input type="checkbox" name="createAll" ${count<=60&&!partial()?'checked':''} ${count>LIMIT?'disabled':''}><span><b>${partial()?`Começar com os ${count} produtos já carregados`:`Começar com ${count>LIMIT?'':'todos os '}${count} produtos deste espaço`}</b><small>${count>LIMIT?`A loja aceita até ${LIMIT}. Você escolhe no próximo passo.`:partial()?'Este espaço pode ter mais produtos. Você carrega o restante e escolhe no próximo passo.':'Você pode tirar qualquer um depois. O cadastro dos produtos não muda.'}</small></span></label>`:partial()?'<p class="lo-note">A empresa tem muitos produtos. Crie a loja e carregue os deste espaço no próximo passo.</p>':'<p class="lo-note">Este espaço ainda não tem produtos. Você pode criar a loja agora e cadastrar produtos em Produtos.</p>'}
         <button class="lo-btn lo-btn-primary lo-btn-wide" ${state.busy?'disabled':''}>${state.busy?'<span class="lo-spinner" aria-hidden="true"></span>Criando…':`${icon('store')}<span>Criar minha loja</span>`}</button>
       </form></section>`;
   }
@@ -386,7 +434,7 @@
     const sel=[...state.sel].map(id=>index.byId.get(id)).filter(Boolean),feat=sel.filter(p=>featured(p.id)).length,noPhoto=sel.filter(p=>!p.image).length,out=sel.filter(soldOut).length,available=index.list.length,phone=state.draft.settings.contactPhone,reg=state.data.orderReception?.enabled===true;
     const row=(label,value,act,scope)=>`<li><span>${label}</span><b>${value}</b>${act?`<button type="button" class="lo-link-btn" data-act="filter-go" data-scope="${scope}">${act}</button>`:''}</li>`;
     return `<section class="lo-panel lo-facts" aria-labelledby="lo-facts-title"><header class="lo-panel-head"><h2 id="lo-facts-title">Resumo da vitrine</h2><button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-act="view" data-v="products">Gerenciar produtos</button></header><ul>
-      ${row('Produtos na loja',`${sel.length} de ${available}`,'','')}${row('Em destaque',feat,feat?'Ver':'', 'featured')}${noPhoto?row('Sem foto',noPhoto,'Ver','nophoto'):''}${out?row('Esgotados',out,'Ver','soldout'):''}
+      ${row('Produtos na loja',`${sel.length} de ${available}${partial()?' carregados':''}`,'','')}${row('Em destaque',feat,feat?'Ver':'', 'featured')}${noPhoto?row('Sem foto',noPhoto,'Ver','nophoto'):''}${out?row('Esgotados',out,'Ver','soldout'):''}
       <li><span>Como o cliente finaliza</span><b>${reg?'Pedido registrado no VECONI':K.validPhone(phone)?'Pelo WhatsApp':'WhatsApp não configurado'}</b></li></ul></section>`;
   }
   function moreCard(){
@@ -452,7 +500,7 @@
     }
     const current=()=>ticket===state.sequence&&spaceId===state.spaceId&&state.view==='products';
     try{
-      admin.openBulkOffers({root,trigger,spaceId,spaceName:spaceName(),offers,current,onSaved(){
+      admin.openBulkOffers({root,trigger,spaceId,spaceName:spaceName()+(partial()?' · lista parcial de produtos':''),offers,current,onSaved(){
         if(!current())return;
         if(store()?.published)state.unpublished=true;
         paint('head');paint('save');
@@ -460,13 +508,14 @@
     }catch(error){toast(error.message,true);}
   }
   function productsView(){
-    if(!index.list.length)return `<section class="lo-panel lo-empty"><h2>Nenhum produto disponível neste espaço</h2><p>Cadastre produtos em Produtos. Eles aparecem aqui para você escolher o que vai para a loja.</p><a class="lo-btn lo-btn-primary" href="#/produtos">${icon('plus')}<span>Cadastrar produtos</span></a></section>`;
+    if(!index.list.length&&!partial())return `<section class="lo-panel lo-empty"><h2>Nenhum produto disponível neste espaço</h2><p>Cadastre produtos em Produtos. Eles aparecem aqui para você escolher o que vai para a loja.</p><a class="lo-btn lo-btn-primary" href="#/produtos">${icon('plus')}<span>Cadastrar produtos</span></a></section>`;
     const cats=categories();
     return `<div class="lo-products ${state.selecting?'is-selecting':''}"><div class="lo-toolbar"><label class="lo-search">${icon('search')}<span class="lo-sr">Buscar por nome, código ou categoria</span><input type="search" data-q value="${esc(state.filter.q)}" placeholder="Buscar produtos" autocomplete="off"></label>
       <label class="lo-select"><span class="lo-sr">Categoria</span><select data-category><option value="">Todas as categorias</option>${cats.map(c=>`<option ${c===state.filter.category?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
       <div class="lo-toolbar-actions"><button type="button" class="lo-btn lo-btn-quiet" data-act="select-mode" aria-pressed="${state.selecting}">${icon('list-checks')}<span>${state.selecting?'Concluir seleção':'Selecionar vários'}</span></button><button type="button" class="lo-btn lo-btn-quiet" data-act="organize" ${state.sel.size?'':'disabled'}>${icon('arrow-up-down')}<span>Organizar</span></button>${window.OnlineLoyaltyAdmin?.canSetBulkOffers()?'<button type="button" class="lo-btn lo-btn-quiet" data-act="points-prices">Preços em pontos</button>':''}</div></div>
       <div class="lo-chips" role="group" aria-label="Filtrar produtos" data-region-chips>${chips()}</div>
       <p class="lo-count" data-count="line" aria-live="polite"></p>
+      <div class="lo-partial" data-partial role="status" ${partial()?'':'hidden'}>${partial()?partialNote():''}</div>
       <div class="lo-grid" data-grid role="list"></div><div class="lo-more-sentinel" data-more></div>
       ${state.selecting?bulkBar():''}</div>`;
   }
@@ -488,7 +537,7 @@
   function mountGrid(){
     const grid=document.querySelector('#store-v2 [data-grid]');if(!grid)return;
     state.results=baseResults().filter(p=>matches(p,state.filter.scope));state.shown=0;grid.innerHTML='';
-    if(!state.results.length)grid.innerHTML=`<div class="lo-grid-empty" role="listitem"><p>${state.filter.q||state.filter.category||state.filter.scope!=='all'?'Nenhum produto com esses filtros.':'Nenhum produto.'}</p>${state.filter.q||state.filter.category||state.filter.scope!=='all'?'<button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-act="clear-filters">Limpar filtros</button>':''}</div>`;
+    if(!state.results.length)grid.innerHTML=`<div class="lo-grid-empty" role="listitem"><p>${state.filter.q||state.filter.category||state.filter.scope!=='all'?'Nenhum produto com esses filtros':'Nenhum produto'}${partial()?' na parte já carregada':''}.</p>${state.filter.q||state.filter.category||state.filter.scope!=='all'?'<button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-act="clear-filters">Limpar filtros</button>':''}</div>`;
     appendBatch();paintCounts();
     observer?.disconnect();
     const sentinel=document.querySelector('#store-v2 [data-more]');
@@ -502,7 +551,7 @@
   function paintCounts(){
     const root=document.querySelector('#store-v2');if(!root)return;
     root.querySelectorAll('[data-count="tab"]').forEach(el=>el.textContent=state.sel.size);
-    const line=root.querySelector('[data-count="line"]');if(line)line.textContent=`${state.sel.size} de até ${LIMIT} produtos na loja. ${state.results.length} ${state.results.length===1?'resultado':'resultados'} nesta lista.`;
+    const line=root.querySelector('[data-count="line"]');if(line)line.textContent=`${state.sel.size} de até ${LIMIT} produtos na loja. ${state.results.length} ${state.results.length===1?'resultado':'resultados'} ${partial()?'na parte carregada':'nesta lista'}.`;
     const chipsEl=root.querySelector('[data-region-chips]');if(chipsEl)chipsEl.innerHTML=chips();
     const picked=root.querySelector('[data-count="picked"]');if(picked){picked.textContent=state.picked.size;root.querySelectorAll('[data-act="bulk"]').forEach(b=>b.disabled=!state.picked.size);}
   }
@@ -829,11 +878,12 @@
   function previewCatalog(bannerOnly=false){
     const d=state.draft;let s;try{s=M.settings(d.settings);}catch{s={...d.settings};}
     const reuse=!bannerOnly&&!previewFull&&previewItems?.index===index&&previewItems.space===state.spaceId;
-    const items=reuse?previewItems.items:(bannerOnly?[]:d.productIds).map(id=>index.byId.get(id)).filter(Boolean).map(p=>{
+    // Mesma ordem da publicação (M.publicOrder): a prévia não pode mostrar uma vitrine que a loja não terá.
+    const items=reuse?previewItems.items:M.publicOrder((bannerOnly?[]:d.productIds).map(id=>index.byId.get(id)).filter(Boolean).map(p=>{
       const raw=index.local.products.get(p.id);let item=null;
       if(raw)try{item=M.product(raw,index.local.variants,d.presentation);}catch{item=null;}
       if(!item){const x=pres(p.id);item={...p.src,category:x.category||p.baseCategory,featured:!!x.featured,displayOrder:Number(x.order||0),active:true};}
-      return item;});
+      return item;}));
     if(!bannerOnly&&!reuse)previewItems={space:state.spaceId,index,items};
     let categories=[];try{categories=M.publicPresentation(d.presentation).categories;}catch{}
     return {preview:true,previewTheme:document.documentElement.dataset.theme,schemaVersion:6,catalogType:'space_store',businessId:business(),spaceId:state.spaceId,...s,publicName:s.publicName||spaceName(),publicSettings:s,items,categories,banners:[],storefrontLayout:tplOn()?currentLayout().value:withoutTemplate(currentLayout().value),previewSlide:currentLayout().index,
@@ -921,7 +971,7 @@
   }
   async function refreshReception(c,ticket,revision){
     try{
-      const result=await call('getOnlineStore',c);
+      const result=await fetchStore(c);
       if(ticket!==state.sequence||store()?.revision!==revision||result.store?.revision!==revision)return;
       state.data.orderReception=result.orderReception;
       if(state.view==='home')paint('main');
@@ -945,7 +995,7 @@
     const s=state.saveState,time=state.savedAt?new Date(state.savedAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):'';
     if(status()==='new')return '';
     if(!owner())return `<div class="lo-savebar is-readonly">${icon('lock')}<span>Somente o proprietário pode alterar esta loja. Você está vendo a configuração atual.</span></div>`;
-    if(s==='error')return `<div class="lo-savebar is-error" role="alert">${icon('cloud-off')}<span><b>Não salvo.</b> ${esc(state.saveError)}</span><div class="lo-savebar-actions"><button type="button" class="lo-btn lo-btn-sm lo-btn-primary" data-act="retry-save">Tentar de novo</button><button type="button" class="lo-btn lo-btn-sm lo-btn-quiet" data-act="discard">Descartar</button></div></div>`;
+    if(s==='error')return `<div class="lo-savebar is-error" role="alert">${icon('cloud-off')}<span><b>Não salvo.</b> ${esc(state.saveError)}</span><div class="lo-savebar-actions">${state.saveConflict?'<button type="button" class="lo-btn lo-btn-sm lo-btn-primary" data-act="open-current">Descartar e abrir a versão atual</button>':'<button type="button" class="lo-btn lo-btn-sm lo-btn-primary" data-act="retry-save">Tentar de novo</button><button type="button" class="lo-btn lo-btn-sm lo-btn-quiet" data-act="discard">Descartar</button>'}</div></div>`;
     if(invalidAppearance())return `<div class="lo-savebar is-warn" role="status">${icon('pencil')}<span>Corrija o campo destacado para salvar.</span></div>`;
     if(state.ops.length||state.inflight)return `<div class="lo-savebar is-saving" role="status"><span class="lo-spinner" aria-hidden="true"></span><span>${state.inflight?'Salvando no rascunho…':'Alterações pendentes…'}</span></div>`;
     const pending=pendingPublish();
@@ -1021,6 +1071,7 @@
       case 'filter-go':state.filter={q:'',scope:b.dataset.scope,category:''};return goView('products',null);
       case 'clear-filters':state.filter={q:'',scope:'all',category:''};paint('view');return;
       case 'more':return appendBatch();
+      case 'load-products':return loadProducts();
       case 'organize':return openSheet('organize');
       // Aberto pelos Destaques, o editor começa no enquadramento do destaque; nos demais, no card.
       case 'store-photo':return studioOn()&&mountStudioThen(s=>s.photo(id,b,state.filter?.scope==='featured'?'destaque':'loja'));
@@ -1039,6 +1090,7 @@
       case 'close-sheet':return closeSheet();
       case 'retry-save':state.saveState='pending';paint('save');return flush();
       case 'discard':return discard();
+      case 'open-current':return openCurrent();
       case 'save-slug':return saveSlug();
       case 'copy':return copyLink();
       case 'native-share':return navigator.share?.({title:state.draft.settings.publicName,url:publicUrl()}).catch(()=>{});

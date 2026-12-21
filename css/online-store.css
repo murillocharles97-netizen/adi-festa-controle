@@ -265,6 +265,10 @@ html[data-theme="dark"] .lo-tag { background: #3a2f12; color: #f6c453; }
 .lo-color span { display: grid; color: var(--vf-ink); font-size: 14px; font-weight: 750; }
 .lo-color small { font-weight: 500; }
 .lo-color input { width: 52px; height: 40px; padding: 2px; border: 1px solid var(--vf-line-strong); border-radius: 10px; background: var(--vf-surface); cursor: pointer; }
+.lo-partial { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-radius: 12px; background: var(--vf-warn-soft); color: var(--vf-warn); font-size: 13.5px; line-height: 1.4; }
+.lo-partial[hidden] { display: none; }
+.lo-partial > span:first-child { flex: 1 1 240px; min-width: 0; }
+.lo-partial .lo-btn { min-height: 44px; }
 .lo-warn { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--vf-warn-soft); color: var(--vf-warn) !important; font-size: 13.5px; font-weight: 650; }
 .lo-modes { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .lo-modes legend { margin-bottom: 8px; padding: 0; color: var(--vf-ink); font-size: 13.5px; font-weight: 750; }

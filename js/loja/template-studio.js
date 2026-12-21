@@ -98,7 +98,8 @@ export function createStudio(api) {
   const clone = v => JSON.parse(JSON.stringify(v ?? null));
   // Normaliza como o servidor (mesma função) e salva o layout inteiro no rascunho.
   function save() {
-    const l = L(); Object.assign(l, T.extras(l, { productIds: new Set(api.products().map(p => p.id)) }));
+    // Seleção salva da loja, não a lista carregada: um produto que não veio na tela não perde categoria nem foto.
+    const l = L(); Object.assign(l, T.extras(l, { productIds: new Set(api.productIds ? api.productIds() : api.products().map(p => p.id)) }));
     api.commit();
   }
   let timer = 0;
@@ -307,7 +308,8 @@ export function createStudio(api) {
     const w = existing ? { ...clone(existing), include: new Set(existing.include), exclude: new Set(existing.exclude) } : { id: '', name: '', mode: 'manual', category: cats[0] || '', include: new Set(), exclude: new Set(), order: [], menu: true, hidden: false };
     let q = '', confirmDelete = false;
     const isIn = p => w.mode === 'auto' ? (p.category === w.category && !w.exclude.has(p.id)) || w.include.has(p.id) : w.include.has(p.id);
-    const chosen = () => { const list = products.filter(isIn), rank = new Map(w.order.map((x, n) => [x, n])); return rank.size ? list.map((p, n) => [p, rank.has(p.id) ? rank.get(p.id) : 1e4 + n]).sort((a, b) => a[1] - b[1]).map(x => x[0]) : list; };
+    // Mesma conta da loja (storefront-theme): a ordem mostrada aqui é a que o cliente vê.
+    const chosen = () => T.members(w, products);
     const body = () => {
       const list = products.filter(p => !q || p.name.toLowerCase().includes(q.toLowerCase())), sel = chosen();
       return `<header class="ts-dlg-head"><h2>${existing ? 'Editar categoria' : 'Nova categoria'}</h2><button type="button" class="lo-icon-btn" data-dlg="close" aria-label="Fechar">${icon('x')}</button></header>

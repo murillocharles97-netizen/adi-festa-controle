@@ -234,6 +234,97 @@ test('conflito com outro aparelho: recarrega e reaplica a alteração uma vez', 
   assert.equal(saves[1].data.settings.publicName, 'Mudou em outro aparelho', 'não sobrescreve o que o outro aparelho salvou');
   assert.equal(p.T.state.saveState, 'saved');
 });
+/* ---------- Lista parcial: catálogo maior que uma resposta do servidor ---------- */
+// O servidor devolve p0–p3 e o p9 (já está na loja); o resto vem quando o lojista pede.
+function pagedPanel(options = {}) {
+  const all = Array.from({ length: 10 }, (_, i) => Store.product({ id: `p${i}`, nome: `Produto ${String(i).padStart(4, '0')}`, preco: 10 + i, categoria: 'Doces', estoqueAtual: 5 })), pick = ids => all.filter(p => ids.includes(p.productId));
+  const state = { failMore: false, failSave: null };
+  const p = panel({ products: 10, ...options, handler: (name, data, server) => {
+    if (name === 'saveOnlineStore' && state.failSave) { const e = state.failSave; state.failSave = null; e(server); }
+    if (name !== 'getOnlineStore') return;
+    if (data.productsAfter) { if (state.failMore) throw Object.assign(Error('Network error'), { code: 'functions/unavailable' }); return { data: { products: pick(['p4', 'p5', 'p6', 'p7', 'p8', 'p9']) } }; }
+    return { data: { owner: true, store: server.store, products: pick(['p0', 'p1', 'p2', 'p3', 'p9']), productsCursor: 'p3', orders: [], pilot: {} } };
+  } });
+  return Object.assign(p, { net: state });
+}
+const partialStore = { id: 's', slug: 'loja-qa', revision: 4, published: true, activation: { confirmedAt: 'x' }, publicToken: 'qa_token_000000000000000000', catalogSettings: Store.settings({ publicName: 'Loja QA' }), selectedProductIds: ['p9', 'p1'], presentation: { products: {}, categories: [] } };
+const until = async fn => { for (let i = 0; i < 80 && !fn(); i++) await new Promise(r => setTimeout(r, 5)); assert.ok(fn()); };
+test('lista parcial: a tela avisa, não diz que a busca acabou e carrega o restante sem perder a seleção', async () => {
+  const p = pagedPanel({ store: partialStore }); await p.ready;
+  assert.equal(p.calls[0].data.productPages, 1, 'o app avisa o servidor que sabe mostrar lista parcial');
+  assert.doesNotMatch(p.$('.lo-facts').textContent, /2 de 5(?! )/, 'o resumo não trata a parte carregada como o total');
+  assert.match(p.$('.lo-facts').textContent, /2 de 5 carregados/);
+  p.T.goView('products');
+  assert.match(p.$('[data-partial]').textContent, /Lista parcial/);
+  assert.match(p.$('[data-count="line"]').textContent, /5 resultados na parte carregada/);
+  p.T.state.filter.q = 'produto 0006'; p.T.mountGrid();
+  assert.match(p.$('.lo-grid-empty').textContent, /parte já carregada/);
+  // Salvar com a lista parcial mantém o que está fora dela.
+  p.T.toggle('p0'); await p.T.flush();
+  assert.deepEqual(p.calls.at(-1).data.productIds, ['p9', 'p1', 'p0']);
+  p.net.failMore = true; p.$('[data-act="load-products"]').click();
+  await until(() => /Não foi possível carregar/.test(p.$('[data-partial]').textContent));
+  p.net.failMore = false; p.$('[data-act="load-products"]').click();
+  await until(() => !p.$('[data-partial] [data-act]'));
+  assert.equal(p.calls.at(-1).data.productsAfter, 'p3');
+  assert.deepEqual([...p.w.document.querySelectorAll('.lo-pcard')].map(el => el.dataset.pid), ['p6'], 'a busca em andamento encontra o produto que chegou');
+  p.T.state.filter.q = ''; p.T.mountGrid();
+  assert.equal(p.w.document.querySelectorAll('.lo-pcard').length, 10, 'nenhum repetido');
+  assert.deepEqual([...p.T.state.sel], ['p9', 'p1', 'p0']);
+});
+test('lista parcial: conflito com outro aparelho não encolhe o que já foi carregado', async () => {
+  const p = pagedPanel({ store: partialStore }); await p.ready; p.T.goView('products');
+  p.$('[data-act="load-products"]').click(); await until(() => p.w.document.querySelectorAll('.lo-pcard').length === 10);
+  p.net.failSave = server => { server.store = { ...server.store, revision: 9 }; throw Object.assign(Error('alterada'), { code: 'functions/aborted' }); };
+  p.T.toggle('p6'); await p.T.flush(); await until(() => p.T.state.saveState === 'saved');
+  assert.deepEqual([...p.T.state.base.productIds], ['p9', 'p1', 'p6']);
+  assert.equal(p.w.document.querySelectorAll('.lo-pcard').length, 10);
+  assert.equal(p.$('[data-partial] [data-act]'), null);
+});
+test('lista parcial ao criar a loja: não promete todos os produtos do espaço', async () => {
+  const p = pagedPanel({ store: null }); await p.ready;
+  assert.doesNotMatch(p.$('.lo-create').textContent, /todos os 5 produtos/);
+  assert.match(p.$('.lo-create').textContent, /5 produtos já carregados/);
+  assert.equal(p.$('[name="createAll"]').checked, false);
+  // Nenhum produto do espaço na primeira parte: a tela não diz que o espaço está vazio.
+  const empty = panel({ store: null, handler: name => name === 'getOnlineStore' ? { data: { owner: true, store: null, products: [], productsCursor: 'z9', orders: [], pilot: {} } } : undefined }); await empty.ready;
+  assert.doesNotMatch(empty.$('.lo-create').textContent, /ainda não tem produtos/);
+});
+test('servidor atual, sem paginação: a tela continua igual, sem aviso de lista parcial', async () => {
+  const p = panel(); await p.ready; p.T.goView('products');
+  assert.equal(p.$('[data-partial]')?.textContent || '', '');
+  assert.match(p.$('[data-count="line"]').textContent, /4 resultados nesta lista\./);
+});
+
+/* ---------- Ordem: prévia igual à publicação ---------- */
+test('prévia na ordem da publicação: sem posição, empates e posições manuais', async () => {
+  const ids = ['p5', 'p2', 'p4', 'p0', 'p3', 'p1'], order = { p5: 2, p2: 1, p0: 1, p3: 3 };
+  const presentation = { products: Object.fromEntries(Object.entries(order).map(([id, n]) => [id, { order: n }])), categories: [] };
+  const p = panel({ products: 6, store: { ...partialStore, selectedProductIds: ids, presentation } }); await p.ready;
+  // Mesma conta do servidor ao publicar (functions/src/services/online-store-service.js).
+  const published = ids.map(id => Store.product({ id, nome: id, preco: 1 }, [], presentation)).sort((a, b) => a.displayOrder - b.displayOrder).map(i => i.productId);
+  assert.deepEqual(published, ['p4', 'p1', 'p2', 'p0', 'p5', 'p3']);
+  assert.deepEqual(p.T.previewCatalog().items.map(i => i.productId), published);
+  assert.deepEqual([...p.T.state.draft.productIds], ids, 'a seleção salva não é reordenada');
+  p.T.queue({ t: 'order', ids: ['p1', 'p5', 'p2'] });
+  assert.deepEqual(p.T.previewCatalog().items.map(i => i.productId), ['p4', 'p0', 'p1', 'p5', 'p2', 'p3'], 'a ordem manual nova aparece na hora');
+});
+
+/* ---------- Conflito no layout: exige conferência ---------- */
+test('layout alterado em outro aparelho: nada é sobrescrito e a versão atual abre só quando o lojista pede', async () => {
+  const p = panel({ handler: (name, data, server) => { if (name === 'saveOnlineStore' && data.revision !== 9) { server.store = { ...server.store, revision: 9, catalogSettings: Store.settings({ publicName: 'Mudou em outro aparelho' }) }; throw Object.assign(Error('alterada'), { code: 'functions/aborted' }); } } }); await p.ready;
+  const layout = { version: 1, slides: [], featured: false, secondary: { active: false } };
+  p.T.queue({ t: 'storefrontLayout', value: layout }); await p.T.flush();
+  assert.equal(p.T.state.saveState, 'error'); assert.match(saveText(p), /Não salvo\. O layout mudou em outro aparelho/);
+  assert.equal(p.T.state.ops.length, 1, 'a edição continua aqui');
+  assert.equal(p.$('[data-region="save"] [data-act="retry-save"]'), null, 'tentar de novo não resolve um conflito');
+  const saves = p.calls.filter(c => c.name === 'saveOnlineStore').length;
+  p.$('[data-act="open-current"]').click(); await until(() => p.T.state.saveState !== 'error');
+  assert.equal(p.T.state.ops.length, 0); assert.equal(p.T.state.data.store.revision, 9);
+  assert.equal(p.T.state.draft.settings.publicName, 'Mudou em outro aparelho');
+  assert.equal(p.calls.filter(c => c.name === 'saveOnlineStore').length, saves, 'conferir não grava nada');
+});
+
 test('somente o proprietário altera: sem chamadas e com aviso de leitura', async () => {
   const p = panel({ owner: false });await p.ready;
   p.T.toggle('p1');p.T.star('p1');await p.T.flush();
