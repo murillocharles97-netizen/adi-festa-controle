@@ -103,7 +103,7 @@ test('cache: arquivos do Studio com a etiqueta em uso estão na lista do service
   const list = vm.runInContext('ARQUIVOS', ctx).map(f => f.replace(/^\.\//, '')), set = new Set(list);
   assert.equal(set.size, list.length, 'sem itens repetidos (addAll falharia)');
   // [quem referencia, como aparece no código, caminho servido]
-  const refs = [['catalogo.html', 'js/catalogo-publico.js?v=24230-studio'], ['index.html', 'js/online-store-ui.js?v=24242-loja'],
+  const refs = [['catalogo.html', 'js/catalogo-publico.js?v=24243-ordem'], ['index.html', 'js/online-store-ui.js?v=24243-ordem'],
     ['js/catalogo-publico.js', 'loja/storefront-pilot.js?v=24230-studio', 'js/loja/storefront-pilot.js?v=24230-studio'],
     ['js/catalogo-publico.js', 'loja/studio-bridge.js?v=24230-studio', 'js/loja/studio-bridge.js?v=24230-studio'],
     ['js/loja/storefront-pilot.js', 'functions/src/shared/storefront-theme.js?v=24230-studio'], ['js/loja/template-studio.js', 'functions/src/shared/storefront-theme.js?v=24230-studio'],
