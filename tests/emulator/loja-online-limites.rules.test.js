@@ -228,6 +228,24 @@ test('variação com data, ponto no mapa, referência ou bytes não impede publi
   assert.equal(saved.Feito.toMillis(), 1700000000000); assert.equal(saved.Local.latitude, -23.5); assert.equal(saved.Origem.path, f.products.doc('grade').path); assert.equal(saved.Selo.length, 200000);
 });
 
+test('foto com endereço inseguro em um produto: a loja abre, o produto vem sem foto e o endereço nunca é publicado', async () => {
+  const f = await company(), good = 'https://imagens.veconi.test/boa.webp', bad = 'http://imagens.veconi.test/ruim.jpg';
+  await seed(f.products, [{ id: 'boa', ...f.only(f.a, 'boa', { imageUrl: good }) }, { id: 'ruim', ...f.only(f.a, 'ruim', { imageUrl: bad, imageThumbUrl: bad }) }, { id: 'quebrada', ...f.only(f.a, 'quebrada', { imageUrl: 'foto.jpg' }) },
+    { id: 'miniatura', ...f.only(f.a, 'miniatura', { imageUrl: good, imageThumbUrl: bad }) }, { id: 'grade', ...f.only(f.a, 'grade', { productType: 'variable', imageUrl: good }) }]);
+  await seed(f.variants, [{ id: 'v-1', businessId: f.bid, parentProductId: 'grade', displayName: 'P', imageUrl: bad, price: 1, stock: 1, active: true, catalogVisible: true }]);
+  const byId = list => Object.fromEntries(list.map(p => [p.productId, [p.productImage, p.productMainImage]]));
+  const expected = { boa: [good, good], grade: [good, good], miniatura: [good, good], quebrada: ['', ''], ruim: ['', ''] };
+  assert.deepEqual(byId((await service.load(f.req())).products), expected);
+  const ids = Object.keys(expected), live = await f.live(await f.publish(await f.save(null, { productIds: ids }), { productIds: ids }));
+  assert.deepEqual(byId(live.items), expected);
+  assert.equal(live.items.find(i => i.productId === 'grade').variants[0].imageUrl, '');
+  assert.ok(!JSON.stringify(live).includes('http://'), 'nenhum endereço inseguro na loja pública');
+  // Imagem escolhida na própria loja (logo, capa) continua recusada, com o motivo.
+  await assert.rejects(f.save(null, { productIds: ids, settings: { publicName: 'Ateliê', logoUrl: bad } }), { code: 'aborted' });
+  const store = (await service.load(f.req())).store;
+  await assert.rejects(f.save(store, { productIds: ids, settings: { publicName: 'Ateliê', logoUrl: bad } }), e => e.code === 'invalid-argument' && /HTTPS/.test(e.message));
+});
+
 test('produto da loja que ficou indisponível: a recusa diz quais são, sem retirar nada', async () => {
   const f = await company(), ids = ['fica', 'desativado', 'apagado', 'sumiu', 'mudou'];
   await seed(f.products, ids.map(id => ({ id, ...f.only(f.a, id) })));

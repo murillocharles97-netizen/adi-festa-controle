@@ -32,6 +32,16 @@ test('tamanho do documento: valores especiais do Firestore contam como um valor 
   } finally { await deleteApp(app); }
 });
 
+test('foto insegura some do produto; imagens da própria loja continuam recusadas', () => {
+  const good = 'https://imagens.veconi.test/a.webp';
+  for (const bad of ['http://imagens.veconi.test/a.jpg', 'foto.jpg', 'data:image/png;base64,AAAA', 'https://usuario:senha@imagens.veconi.test/a.jpg', 'javascript:alert(1)']) {
+    const p = Model.product({ id: 'p', nome: 'Vela', imageUrl: bad, imageThumbUrl: bad });
+    assert.deepEqual([p.productName, p.productImage, p.productMainImage], ['Vela', '', '']);
+    assert.equal(Model.product({ id: 'p', imageUrl: good, imageThumbUrl: bad }).productImage, good, 'usa a outra foto do cadastro, se ela for segura');
+    assert.throws(() => Model.settings({ logoUrl: bad })); assert.throws(() => Model.publicPresentation({ banners: [{ imageUrl: bad }] }));
+  }
+});
+
 test('só a abertura do editor tem memória e concorrência próprias', () => {
   const index = fs.readFileSync(path.join(__dirname, '../src/index.js'), 'utf8');
   assert.match(index, /const CATALOG_OPTIONS=\{region:REGION,memory:'256MiB',timeoutSeconds:20,maxInstances:30\};/);
