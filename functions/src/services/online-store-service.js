@@ -1,6 +1,7 @@
 'use strict';
 const {randomBytes,createHash}=require('node:crypto');
 const {HttpsError}=require('firebase-functions/v2/https');
+const {FieldPath}=require('firebase-admin/firestore');
 const {assertWritable,validId}=require('./workspace-reset-policy');
 const {computeAccess}=require('./subscription-service');
 const Model=require('../shared/online-store');
@@ -11,6 +12,12 @@ const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const fail=(code,message)=>{throw new HttpsError(code,message)};
 const storeId=spaceId=>`store_${hash(spaceId).slice(0,32)}`;
 const serial=s=>s?.exists?{...s.data(),id:s.id}:null;
+// Uma resposta do editor percorre até 3.000 produtos da empresa, em partes de 1.000.
+const PRODUCT_PAGE=1000,PRODUCT_SCAN=3000;
+// Teto de variações dos produtos de uma publicação e do documento público (o Firestore recusa acima de 1 MiB).
+const VARIANT_LIMIT=3000,PUBLIC_BYTES=1000000;
+const documentBytes=v=>v==null||typeof v==='boolean'?1:typeof v==='number'?8:typeof v==='string'?Buffer.byteLength(v,'utf8')+1:
+  Array.isArray(v)?v.reduce((n,x)=>n+documentBytes(x),0):Object.entries(v).reduce((n,[k,x])=>n+Buffer.byteLength(k,'utf8')+1+documentBytes(x),0);
 // Novo visual, acesso do consumidor e pontos só aparecem na loja de empresas liberadas, a partir da próxima publicação.
 // Sem liberação, a loja publicada fica idêntica à atual (layout 1 ou nenhum).
 // Template, seções, categorias da loja e fotos (motor de templates): só com a liberação "templates".
@@ -72,18 +79,55 @@ function onlineStoreService(db){
     if(write){assertWritable(business,workspaceGeneration);const access=computeAccess(business.subscription||{});if(!access.canMutate||!access.unlimited&&!access.features?.onlineOrders)fail('permission-denied','Loja online exige plano Gestão ativo.');}
     return {businessId,spaceId,uid,root,business,space,member,workspaceGeneration,ref:root.collection('onlineStores').doc(storeId(spaceId))};
   }
+  // O filtro do espaço fica aqui, e não na consulta: cadastro antigo não guarda spaceAccessMode (vale para todos os
+  // espaços) e uma consulta por esse campo esqueceria esses produtos.
+  async function scanProducts(tx,c,after,selected){
+    const col=c.root.collection('products'),products=[],seen=new Set();
+    let last=after,more=true;
+    for(let read=0;more&&read<PRODUCT_SCAN;read+=PRODUCT_PAGE){
+      let query=col.orderBy(FieldPath.documentId());
+      if(last)query=query.startAfter(last);
+      // Um a mais, sem usar: só para saber se ainda existe produto depois desta parte.
+      const {docs}=await tx.get(query.limit(PRODUCT_PAGE+1));
+      more=docs.length>PRODUCT_PAGE;
+      for(const p of docs.slice(0,PRODUCT_PAGE).map(serial)){last=p.id;seen.add(p.id);if(Model.allows(p,c.spaceId))products.push(Model.product(p));}
+    }
+    // Lista parcial: os produtos já escolhidos para a loja vêm sempre, mesmo fora da parte lida.
+    const missing=more?selected.filter(id=>!seen.has(id)):[];
+    if(missing.length)for(const doc of await tx.getAll(...missing.map(id=>col.doc(id)))){const p=serial(doc);if(Model.allows(p,c.spaceId))products.push(Model.product(p));}
+    return {products,cursor:more?last:null};
+  }
   async function load(request){
+    const {productPages,productsAfter}=request.data||{};
+    if(productsAfter!==undefined&&(typeof productsAfter!=='string'||!productsAfter||productsAfter.length>1500||productsAfter.includes('/')))
+      fail('invalid-argument','Continuação da lista de produtos inválida.');
+    // Somente leitura: percorrer milhares de produtos não pode segurar uma venda que altere o estoque deles.
     return db.runTransaction(async tx=>{
-      const c=await context(tx,request),store=serial(await tx.get(c.ref));
-      const productDocs=await tx.get(c.root.collection('products').limit(1001));
-      if(productDocs.size>1000)fail('resource-exhausted','Este catálogo exige paginação antes de editar; nenhum produto foi omitido.');
-      const products=productDocs.docs.map(serial).filter(p=>Model.allows(p,c.spaceId)).map(p=>Model.product(p));
-      let orders=[];
-      if(c.member.role==='owner'||c.member.permissions?.['sales.viewAll']===true){const current=await tx.get(c.root.collection('catalogOrders').where('spaceId','==',c.spaceId).limit(101));if(current.size>100)fail('resource-exhausted','Paginação de pedidos necessária.');orders.push(...current.docs.map(serial).filter(o=>o.source==='online_store').map(orderSummary));}
+      const c=await context(tx,request);
+      if(productsAfter){
+        const next=await scanProducts(tx,c,productsAfter,[]);
+        return {products:next.products,...(next.cursor?{productsCursor:next.cursor}:{})};
+      }
+      const store=serial(await tx.get(c.ref)),{products,cursor}=await scanProducts(tx,c,null,store?.selectedProductIds||[]);
+      // App sem a marca productPages não sabe avisar que a lista é parcial: continua recusado, sem esconder produto.
+      if(cursor&&productPages!==1)fail('resource-exhausted','Este catálogo exige paginação antes de editar; nenhum produto foi omitido.');
+      // O editor não lista pedidos: a quantidade deles (inclusive encerrados) nunca impede de abrir a loja.
+      let orders=[],ordersPartial=false;
+      if(c.member.role==='owner'||c.member.permissions?.['sales.viewAll']===true){const current=await tx.get(c.root.collection('catalogOrders').where('spaceId','==',c.spaceId).limit(101));ordersPartial=current.size>100;orders=current.docs.slice(0,100).map(serial).filter(o=>o.source==='online_store').map(orderSummary);}
       const catalog=store?.publicToken?(await tx.get(db.doc(`publicCatalogs/${store.publicToken}`))).data():null;
       const pilot=(await readStorePilot(db,c.businessId,c.business.workspaceGeneration??0,tx)).features;
-      return {store,products,orders,owner:c.member.role==='owner',phase:2,pilot,checkoutEnabled:store?.checkoutEnabled===true,orderReception:reception(c,store,catalog)};
-    });
+      return {store,products,...(cursor?{productsCursor:cursor}:{}),orders,...(ordersPartial?{ordersPartial}:{}),owner:c.member.role==='owner',phase:2,pilot,checkoutEnabled:store?.checkoutEnabled===true,orderReception:reception(c,store,catalog)};
+    },{readOnly:true});
+  }
+  // Só a publicação usa variações, e só as dos produtos escolhidos (parentProductId tem índice automático de campo único).
+  async function publishedVariants(tx,c,ids){
+    const variants=[];
+    for(let i=0;i<ids.length&&variants.length<=VARIANT_LIMIT;i+=30){
+      const found=await tx.get(c.root.collection('productVariants').where('parentProductId','in',ids.slice(i,i+30)).limit(VARIANT_LIMIT+1-variants.length));
+      variants.push(...found.docs.map(serial));
+    }
+    if(variants.length>VARIANT_LIMIT)fail('resource-exhausted','Os produtos desta loja somam mais de 3.000 variações. Nada foi publicado; retire alguns produtos da loja e tente de novo.');
+    return variants;
   }
   const orderSummary=o=>({id:o.id,publicOrderNumber:o.publicOrderNumber||'',total:Number(o.total||0),orderStatus:o.orderStatus||'',spaceId:o.spaceId||null});
   async function save(request){
@@ -158,9 +202,10 @@ function onlineStoreService(db){
       if(slugDoc.exists&&(slugDoc.data().businessId!==c.businessId||slugDoc.data().storeId!==c.ref.id))fail('already-exists','Esse link já pertence a outra loja.');
       let ids=input.productIds||existing?.selectedProductIds||[];
       if(!Array.isArray(ids)||ids.length>400||new Set(ids).size!==ids.length)fail('invalid-argument','Seleção inválida ou acima de 400 itens.');
-      const products=[];for(const id of ids){validId(id,'Produto');const p=serial(await tx.get(c.root.collection('products').doc(id)));if(!Model.allows(p,c.spaceId))fail('failed-precondition','Há produto publicado fora do espaço escolhido ou indisponível. Revise a seleção deste espaço.');products.push(p);}
-      const variantDocs=await tx.get(c.root.collection('productVariants').limit(1001));if(variantDocs.size>1000)fail('resource-exhausted','Variações exigem paginação antes de publicar.');
-      const variants=variantDocs.docs.map(serial),timestamp=new Date().toISOString();
+      for(const id of ids)validId(id,'Produto');
+      const products=ids.length?(await tx.getAll(...ids.map(id=>c.root.collection('products').doc(id)))).map(serial):[];
+      if(products.some(p=>!Model.allows(p,c.spaceId)))fail('failed-precondition','Há produto publicado fora do espaço escolhido ou indisponível. Revise a seleção deste espaço.');
+      const variants=action==='publish'?await publishedVariants(tx,c,ids):[],timestamp=new Date().toISOString();
       const presentation=existing?.presentation||{products:{},categories:[],banners:[]};
       if(Object.hasOwn(input.presentation||{},'storefrontLayout')){
         const legacyImages=new Set((presentation.banners||[]).map(b=>b.imageUrl).filter(Boolean));
@@ -199,24 +244,29 @@ function onlineStoreService(db){
       }
       if(action==='publish')store.published=input.published!==false;
       if(Buffer.byteLength(JSON.stringify(store),'utf8')>850000)fail('resource-exhausted','Esta loja excede o limite seguro de configuração. Nada foi truncado; reduza a publicação ou use paginação.');
-      const items=action==='publish'?products.map(p=>Model.product(p,variants,presentation)).sort((a,b)=>a.displayOrder-b.displayOrder):null;
+      const items=action==='publish'?Model.publicOrder(products.map(p=>Model.product(p,variants,presentation))):null;
       // Preço em pontos só vai para a loja de empresa com os resgates liberados no painel master.
       const loyaltyCampaignId=items&&pilot.onlineLoyalty===true&&c.space.capabilities?.sales===true&&loyaltyPlanAllows(c.business)
         ?await projectPublishedOffers(tx,c.root,c,items,products,variants):null;
-      // All reads precede writes. Only V2 aliases are retained.
-      tx.set(c.ref,store);
-      tx.set(slugRef,{businessId:c.businessId,storeId:c.ref.id,catalogToken:store.publicToken,workspaceGeneration:c.workspaceGeneration});
+      // Layout publicado: novo visual com editor liberado prefere os banners universais; sem o novo visual, o layout 1
+      // guardado (ou nenhum, e os banners antigos voltam). Nada guardado é apagado.
+      let publicCatalog=null;
       if(action==='publish'){
-        tx.set(db.doc(`catalogStoreBindings/${store.publicToken}`),{businessId:c.businessId,spaceId:c.spaceId,storeId:c.ref.id,workspaceGeneration:c.workspaceGeneration,status:'completed'},{merge:true});
-        // Layout publicado: novo visual com editor liberado prefere os banners universais; sem o novo visual, o layout 1
-        // guardado (ou nenhum, e os banners antigos voltam). Nada guardado é apagado.
         const saved=presentation.storefrontLayout;
         const live=pilot.storefront?(pilot.bannerEditor&&saved?.version!==2&&presentation.storefrontLayoutV2||saved||null)
           :(saved?.version===2?presentation.storefrontLayoutV1||null:saved||null);
         const publicPresentation=Model.publicPresentation(presentation);
         if(live)publicPresentation.banners=[];
         else if(settings.bannerUrl)publicPresentation.banners.unshift({id:'store-brand-banner',title:settings.publicName,subtitle:settings.welcomeText,imageUrl:settings.bannerUrl,active:true,order:-1});
-        tx.set(db.doc(`publicCatalogs/${store.publicToken}`),{catalogToken:store.publicToken,documentId:store.publicToken,schemaVersion:6,catalogType:'space_store',businessId:c.businessId,spaceId:c.spaceId,visitId:store.id,publicName:settings.publicName,...settings,publicSettings:settings,items,...publicPresentation,...(loyaltyCampaignId?{loyaltyCampaignId}:{}),...publicStorefront(live,pilot,loyaltyCampaignId),active:store.published,catalogVisible:store.published,acceptingOrders:store.published&&store.checkoutEnabled,serviceModes:[...(settings.pickupEnabled?[{id:'pickup',type:'pickup',label:'Retirada',active:true}]:[]),...(settings.deliveryEnabled?[{id:'delivery',type:'delivery',label:'Entrega',active:true}]:[])],closedBehavior:'view_only',status:store.checkoutEnabled?'active':'paused',workspaceGeneration:c.workspaceGeneration,revision:store.revision,updatedAt:timestamp});
+        publicCatalog={catalogToken:store.publicToken,documentId:store.publicToken,schemaVersion:6,catalogType:'space_store',businessId:c.businessId,spaceId:c.spaceId,visitId:store.id,publicName:settings.publicName,...settings,publicSettings:settings,items,...publicPresentation,...(loyaltyCampaignId?{loyaltyCampaignId}:{}),...publicStorefront(live,pilot,loyaltyCampaignId),active:store.published,catalogVisible:store.published,acceptingOrders:store.published&&store.checkoutEnabled,serviceModes:[...(settings.pickupEnabled?[{id:'pickup',type:'pickup',label:'Retirada',active:true}]:[]),...(settings.deliveryEnabled?[{id:'delivery',type:'delivery',label:'Entrega',active:true}]:[])],closedBehavior:'view_only',status:store.checkoutEnabled?'active':'paused',workspaceGeneration:c.workspaceGeneration,revision:store.revision,updatedAt:timestamp};
+        if(documentBytes(publicCatalog)>PUBLIC_BYTES)fail('resource-exhausted','Esta vitrine passou do tamanho que o servidor consegue publicar. Nada foi publicado; retire alguns produtos ou variações e tente de novo.');
+      }
+      // All reads precede writes. Only V2 aliases are retained.
+      tx.set(c.ref,store);
+      tx.set(slugRef,{businessId:c.businessId,storeId:c.ref.id,catalogToken:store.publicToken,workspaceGeneration:c.workspaceGeneration});
+      if(action==='publish'){
+        tx.set(db.doc(`catalogStoreBindings/${store.publicToken}`),{businessId:c.businessId,spaceId:c.spaceId,storeId:c.ref.id,workspaceGeneration:c.workspaceGeneration,status:'completed'},{merge:true});
+        tx.set(db.doc(`publicCatalogs/${store.publicToken}`),publicCatalog);
       }
       return {store,replayed:false};
     });
