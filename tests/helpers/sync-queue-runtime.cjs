@@ -59,6 +59,7 @@ function queueRuntime(stores, { uid = 'qa-owner', businessId = 'qa-shop', versio
     section('function classifyQueueOperation(', 'async function assertCancellationQueueClear('),
     section('const retryDelay =', 'function paymentQueueRequiresReview('),
     section('function queueManualReviewReason(', 'function preserveQueueQuarantine('),
+    section('function brandRejectedItem(', 'function brandCreateIds('),
     section('function readRecoveryResolution(', 'async function refreshRecoveryResolutions('),
     section('const queuedReceiptReview =', 'async function verifySaleQueueCommit('),
     section('async function processSyncQueue(', 'function pendingIds('),
