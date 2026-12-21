@@ -274,7 +274,9 @@ test('lista parcial: a tela avisa, não diz que a busca acabou e carrega o resta
 });
 test('lista parcial: conflito com outro aparelho não encolhe o que já foi carregado', async () => {
   const p = pagedPanel({ store: partialStore }); await p.ready; p.T.goView('products');
-  p.$('[data-act="load-products"]').click(); await until(() => p.w.document.querySelectorAll('.lo-pcard').length === 10);
+  p.$('[data-act="load-products"]').click(); p.$('[data-q]').focus(); p.$('[data-q]').value = 'produto';
+  await until(() => p.w.document.querySelectorAll('.lo-pcard').length === 10);
+  assert.equal(p.w.document.activeElement, p.$('[data-q]'), 'quem está digitando na busca não perde o campo'); assert.equal(p.$('[data-q]').value, 'produto');
   p.net.failSave = server => { server.store = { ...server.store, revision: 9 }; throw Object.assign(Error('alterada'), { code: 'functions/aborted' }); };
   p.T.toggle('p6'); await p.T.flush(); await until(() => p.T.state.saveState === 'saved');
   assert.deepEqual([...p.T.state.base.productIds], ['p9', 'p1', 'p6']);

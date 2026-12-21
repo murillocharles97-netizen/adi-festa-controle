@@ -55,7 +55,7 @@
     try{
       const data=await fetchStore(c);
       if(ticket!==state.sequence||c.businessId!==business()||c.spaceId!==state.spaceId)return;
-      state.data=data;state.base=K.draftFromStore(data.store,spaceName());state.live=null;state.liveMissing=false;state.unpublished=null;
+      state.data=data;state.productsError='';state.base=K.draftFromStore(data.store,spaceName());state.live=null;state.liveMissing=false;state.unpublished=null;
       // O cadastro de produtos só mostra os enquadramentos da loja para quem usa os templates (js/product-images.js).
       try{localStorage.setItem('veconi.loja.templates.'+c.businessId,data?.pilot?.templates===true?'1':'0');}catch{}
       if(!state.base.settings.publicName)state.base.settings.publicName=spaceName();
@@ -101,7 +101,11 @@
     finally{
       state.loadingProducts=false;
       if(ticket===state.sequence&&state.view==='products'){
-        paint('view');document.querySelector('#store-v2 [data-act="load-products"],#store-v2 [data-q]')?.focus({preventScroll:true});
+        // Quem estava digitando na busca continua nela; senão o foco volta ao botão (ou à contagem, sem abrir o teclado).
+        const field=document.activeElement?.closest?.('#store-v2 [data-q]');if(field)state.filter.q=field.value;
+        paint('view');
+        const next=document.querySelector(field?'#store-v2 [data-q]':'#store-v2 [data-act="load-products"]')||document.querySelector('#store-v2 [data-count="line"]');
+        next?.focus({preventScroll:true});if(field)next?.setSelectionRange?.(field.value.length,field.value.length);
       }
     }
   }
@@ -514,7 +518,7 @@
       <label class="lo-select"><span class="lo-sr">Categoria</span><select data-category><option value="">Todas as categorias</option>${cats.map(c=>`<option ${c===state.filter.category?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
       <div class="lo-toolbar-actions"><button type="button" class="lo-btn lo-btn-quiet" data-act="select-mode" aria-pressed="${state.selecting}">${icon('list-checks')}<span>${state.selecting?'Concluir seleção':'Selecionar vários'}</span></button><button type="button" class="lo-btn lo-btn-quiet" data-act="organize" ${state.sel.size?'':'disabled'}>${icon('arrow-up-down')}<span>Organizar</span></button>${window.OnlineLoyaltyAdmin?.canSetBulkOffers()?'<button type="button" class="lo-btn lo-btn-quiet" data-act="points-prices">Preços em pontos</button>':''}</div></div>
       <div class="lo-chips" role="group" aria-label="Filtrar produtos" data-region-chips>${chips()}</div>
-      <p class="lo-count" data-count="line" aria-live="polite"></p>
+      <p class="lo-count" data-count="line" aria-live="polite" tabindex="-1"></p>
       <div class="lo-partial" data-partial role="status" ${partial()?'':'hidden'}>${partial()?partialNote():''}</div>
       <div class="lo-grid" data-grid role="list"></div><div class="lo-more-sentinel" data-more></div>
       ${state.selecting?bulkBar():''}</div>`;
