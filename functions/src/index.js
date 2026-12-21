@@ -166,7 +166,9 @@ const projectPublicStock=kind=>async event=>{
 exports.projectOnlineProductAvailability=onDocumentWritten({...PUBLIC_STOCK_OPTIONS,document:'businesses/{businessId}/products/{documentId}'},projectPublicStock('product'));
 exports.projectOnlineVariantAvailability=onDocumentWritten({...PUBLIC_STOCK_OPTIONS,document:'businesses/{businessId}/productVariants/{documentId}'},projectPublicStock('variant'));
 const {auditOnline}=require('./shared/online-audit');
-exports.getOnlineStore=onCall(CATALOG_OPTIONS,request=>onlineStores.load(request));
+// O editor percorre até 3.000 produtos por abertura: mais memória e menos aberturas juntas por instância, só aqui.
+const STORE_EDITOR_OPTIONS={...CATALOG_OPTIONS,memory:'512MiB',concurrency:10};
+exports.getOnlineStore=onCall(STORE_EDITOR_OPTIONS,request=>onlineStores.load(request));
 exports.saveOnlineStore=onCall(CATALOG_OPTIONS,request=>auditOnline('STORE_CONFIGURATION',request,()=>onlineStores.save(request)));
 // Acesso do consumidor (telefone + senha) e resgates em pontos na loja: só em empresas liberadas no painel master.
 const STORE_AUTH_PEPPER=defineSecret('STORE_AUTH_PEPPER');

@@ -4,7 +4,8 @@
 const test = require('node:test'), assert = require('node:assert/strict'), { randomUUID } = require('node:crypto');
 if (!/^(localhost|127\.0\.0\.1):/.test(process.env.FIRESTORE_EMULATOR_HOST || '')) throw Error('Only local emulator allowed');
 const admin = require('node:module').createRequire(require('node:path').resolve('functions/package.json'));
-const { initializeApp, deleteApp } = admin('firebase-admin/app'), { getFirestore, Transaction } = admin('firebase-admin/firestore');
+const { initializeApp, deleteApp } = admin('firebase-admin/app'), { getFirestore, Transaction, Timestamp, GeoPoint } = admin('firebase-admin/firestore');
+const Model = require('../../functions/src/shared/online-store');
 const { onlineStoreService } = require('../../functions/src/services/online-store-service');
 const projectId = process.env.GCLOUD_PROJECT || 'demo-veconi-loja-limites';
 const app = initializeApp({ projectId }, 'loja-limites-' + randomUUID().slice(0, 8)), db = getFirestore(app), service = onlineStoreService(db);
@@ -34,6 +35,14 @@ async function company() {
   const publish = (store, data = {}) => save(store, { action: 'publish', confirmed: true, published: true, ...data });
   const live = async store => (await db.doc('publicCatalogs/' + store.publicToken).get()).data();
   return { id, bid, owner, manager, a, b, root, products, variants, only, req, save, publish, live };
+}
+// Campos de produto que chegaram do Firestore durante a chamada.
+async function productFields(fn) {
+  const names = new Set(), original = { get: Transaction.prototype.get, getAll: Transaction.prototype.getAll };
+  const note = docs => { for (const d of docs) if (d.ref?.parent?.id === 'products' && d.exists) for (const k of Object.keys(d.data())) names.add(k); };
+  Transaction.prototype.get = async function (target) { const r = await original.get.call(this, target); note(r.docs || [r]); return r; };
+  Transaction.prototype.getAll = async function (...refs) { const r = await original.getAll.apply(this, refs); note(r); return r; };
+  try { return { result: await fn(), names }; } finally { Object.assign(Transaction.prototype, original); }
 }
 // Conta as idas ao servidor e os documentos lidos dentro da transação.
 async function reads(fn) {
@@ -165,4 +174,73 @@ test('ordem publicada: sem posição, empate e posição manual seguem a regra d
   const live = await f.live(await f.publish(draft, { productIds: ids, presentation }));
   // Sem posição vem antes; empates mantêm a ordem em que os produtos entraram na loja.
   assert.deepEqual(live.items.map(i => i.productId), ['d-0', 'e-0', 'c-1', 'b-1', 'a-2']);
+});
+
+test('o editor lê só os campos usados e a resposta é idêntica à do cadastro completo', async () => {
+  const f = await company(), img = n => 'https://imagens.veconi.test/' + n + '.webp';
+  const heavy = { observacaoInterna: 'x'.repeat(2000), custo: 4, historicoPrecos: Array.from({ length: 30 }, (_, i) => ({ preco: i })) };
+  const docs = {
+    antigo: { nome: '  Cadastro antigo  ', preco: 7, estoqueAtual: 2 },
+    'antigo-excluido': { nome: 'Excluído', deletedAt: '2026-01-01', preco: 1 },
+    completo: f.only(f.a, 'completo', { descricao: 'Feito à mão', imageUrl: img('g'), imageThumbUrl: img('p'), onlineReservedStock: 2, allowNegativeStock: true, controlaEstoque: true, image: { frames: { loja: { fit: 'contain', zoom: 2 }, destaque: { positionX: 10 } }, original: 'x'.repeat(500) } }),
+    grade: f.only(f.a, 'grade', { productType: 'variable', preco: undefined, minPrice: 12 }),
+    inativo: f.only(f.a, 'inativo', { ativo: false }), 'inativo-2': f.only(f.a, 'inativo', { active: false }), excluido: f.only(f.a, 'excluido', { deleted: true }),
+    mensal: f.only(f.a, 'mensal', { productType: 'recurring', billingCycle: 'anual' }), 'mensal-2': f.only(f.a, 'mensal', { productType: 'recurring', recurrenceCycle: 'semanal' }),
+    'outro-espaco': f.only(f.b, 'b'), servico: f.only(f.a, 'servico', { itemKind: 'service', durationMinutes: 45 }), 'sem-controle': f.only(f.a, 'sem', { semControleEstoque: true }), 'todos-espacos': f.only(f.b, 't', { spaceAccessMode: 'all_spaces', categoria: '' }),
+    'foto-texto': f.only(f.a, 'foto', { image: 'texto antigo' })
+  };
+  const clean = v => Object.fromEntries(Object.entries({ ...heavy, ...v }).filter(([, x]) => x !== undefined));
+  await seed(f.products, Object.entries(docs).map(([id, v]) => ({ id, ...clean(v) })));
+  // Um cadastro depois das 3.000 primeiras leituras: vem pela busca direta dos já escolhidos.
+  const whole = async ids => (await Promise.all(ids.map(id => f.products.doc(id).get()))).map(d => ({ ...d.data(), id: d.id })).filter(p => Model.allows(p, f.a)).map(p => Model.product(p));
+  const { result, names } = await productFields(() => service.load(f.req()));
+  assert.deepEqual(result.products, await whole(Object.keys(docs).sort()));
+  assert.ok(result.products.some(p => p.productId === 'antigo'), 'cadastro antigo sem spaceAccessMode continua na lista');
+  for (const field of ['observacaoInterna', 'custo', 'historicoPrecos']) assert.ok(!names.has(field), 'campo lido sem uso: ' + field);
+
+  await seed(f.products, Array.from({ length: 3001 }, (_, i) => ({ id: 'b-' + pad(i), ...clean(f.only(f.b, i)) })));
+  const chosen = ['completo', 'servico', 'antigo', 'todos-espacos'];
+  await f.save(null, { productIds: chosen });
+  const partial = await productFields(() => service.load(f.req({ productPages: 1 })));
+  assert.equal(partial.result.productsCursor, 'b-02997');
+  const expected = new Map((await whole(Object.keys(docs))).map(p => [p.productId, p]));
+  for (const id of chosen) assert.deepEqual(partial.result.products.find(p => p.productId === id), expected.get(id), id);
+  assert.ok(!partial.names.has('observacaoInterna'), 'a busca dos escolhidos também lê só os campos usados');
+});
+
+test('continuação inválida é recusada na hora, sem prender a chamada', async () => {
+  const f = await company(); await f.products.doc('vela').set(f.only(f.a, 1));
+  for (const productsAfter of ['.', '..', '__x__', '____', 'a/b', '', 7, 'é'.repeat(800)]) {
+    const started = Date.now();
+    await assert.rejects(service.load(f.req({ productPages: 1, productsAfter })), { code: 'invalid-argument' }, String(productsAfter));
+    assert.ok(Date.now() - started < 1500, 'recusa imediata: ' + productsAfter);
+  }
+  assert.deepEqual((await service.load(f.req({ productPages: 1, productsAfter: '__x' }))).products.map(p => p.productId), ['vela'], 'ID comum continua valendo');
+});
+
+test('variação com data, ponto no mapa, referência ou bytes não impede publicar', async () => {
+  const f = await company();
+  await f.products.doc('grade').set(f.only(f.a, 'grade', { productType: 'variable' }));
+  const special = { Feito: Timestamp.fromMillis(1700000000000), Dia: new Date(1700000000000), Local: new GeoPoint(-23.5, -46.6), Origem: f.products.doc('grade'), Selo: Buffer.alloc(200000, 1), Lista: [{ Em: Timestamp.fromMillis(0) }] };
+  await seed(f.variants, [{ id: 'v-1', businessId: f.bid, parentProductId: 'grade', displayName: 'P', attributeValues: special, price: 1, stock: 1, active: true, catalogVisible: true }]);
+  const live = await f.live(await f.publish(await f.save(null, { productIds: ['grade'] }), { productIds: ['grade'] }));
+  const saved = live.items[0].variants[0].attributeValues;
+  assert.equal(saved.Feito.toMillis(), 1700000000000); assert.equal(saved.Local.latitude, -23.5); assert.equal(saved.Origem.path, f.products.doc('grade').path); assert.equal(saved.Selo.length, 200000);
+});
+
+test('produto da loja que ficou indisponível: a recusa diz quais são, sem retirar nada', async () => {
+  const f = await company(), ids = ['fica', 'desativado', 'apagado', 'sumiu', 'mudou'];
+  await seed(f.products, ids.map(id => ({ id, ...f.only(f.a, id) })));
+  const store = await f.save(null, { productIds: ids });
+  await f.products.doc('desativado').update({ ativo: false }); await f.products.doc('apagado').update({ deleted: true });
+  await f.products.doc('sumiu').delete(); await f.products.doc('mudou').update({ allowedSpaceIds: [f.b] });
+  const data = await service.load(f.req());
+  assert.deepEqual(data.store.selectedProductIds, ids, 'nada sai da loja sozinho');
+  assert.deepEqual(data.products.map(p => p.productId), ['fica']);
+  await assert.rejects(f.save(store, { productIds: ids }), e => {
+    assert.equal(e.code, 'failed-precondition');
+    assert.deepEqual(e.details, { unavailableProductIds: ['desativado', 'apagado', 'sumiu', 'mudou'] });
+    return true;
+  });
+  assert.deepEqual((await f.save(store, { productIds: ['fica'] })).selectedProductIds, ['fica']);
 });

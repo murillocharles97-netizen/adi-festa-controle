@@ -9,15 +9,31 @@ const {readLayout,publicLayout,keepStudioBlocks}=require('./storefront-layout');
 const {readStorePilot}=require('./store-pilot-grants');
 const {loyaltyPlanAllows,projectPublishedOffers}=require('./online-loyalty-config');
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
-const fail=(code,message)=>{throw new HttpsError(code,message)};
+const fail=(code,message,details)=>{throw new HttpsError(code,message,details)};
 const storeId=spaceId=>`store_${hash(spaceId).slice(0,32)}`;
 const serial=s=>s?.exists?{...s.data(),id:s.id}:null;
 // Uma resposta do editor percorre até 3.000 produtos da empresa, em partes de 1.000.
 const PRODUCT_PAGE=1000,PRODUCT_SCAN=3000;
+// Só os campos que Model.allows e Model.product usam: o resto do cadastro não ocupa a memória da abertura.
+// Campo novo naquelas duas funções entra aqui também (functions/test/online-store-editor.test.js confere).
+const PRODUCT_FIELDS=['deleted','deletedAt','active','ativo','spaceAccessMode','allowedSpaceIds','productType','itemKind','nome','descricao','categoria',
+  'recurrenceCycle','billingCycle','durationMinutes','preco','minPrice','estoqueAtual','onlineReservedStock','semControleEstoque','controlaEstoque',
+  'allowNegativeStock','imageThumbUrl','imageUrl','image.frames'];
+// O Firestore recusa estes nomes de documento, e a recusa chega só depois de várias tentativas.
+const reservedId=id=>id==='.'||id==='..'||/^__.*__$/.test(id);
 // Teto de variações dos produtos de uma publicação e do documento público (o Firestore recusa acima de 1 MiB).
 const VARIANT_LIMIT=3000,PUBLIC_BYTES=1000000;
-const documentBytes=v=>v==null||typeof v==='boolean'?1:typeof v==='number'?8:typeof v==='string'?Buffer.byteLength(v,'utf8')+1:
-  Array.isArray(v)?v.reduce((n,x)=>n+documentBytes(x),0):Object.entries(v).reduce((n,[k,x])=>n+Buffer.byteLength(k,'utf8')+1+documentBytes(x),0);
+function documentBytes(v){
+  if(v==null||typeof v==='boolean')return 1;
+  if(typeof v==='string')return Buffer.byteLength(v,'utf8')+1;
+  if(typeof v!=='object')return 8;
+  if(Array.isArray(v))return v.reduce((n,x)=>n+documentBytes(x),0);
+  if(ArrayBuffer.isView(v))return v.byteLength;
+  const kind=Object.getPrototypeOf(v);
+  if(kind===Object.prototype||kind===null)return Object.entries(v).reduce((n,[k,x])=>n+Buffer.byteLength(k,'utf8')+1+documentBytes(x),0);
+  // Data, ponto no mapa e referência são um valor só: percorrer por dentro erra a conta ou não termina.
+  return typeof v.path==='string'?Buffer.byteLength(v.path,'utf8')+1:16;
+}
 // Novo visual, acesso do consumidor e pontos só aparecem na loja de empresas liberadas, a partir da próxima publicação.
 // Sem liberação, a loja publicada fica idêntica à atual (layout 1 ou nenhum).
 // Template, seções, categorias da loja e fotos (motor de templates): só com a liberação "templates".
@@ -88,18 +104,18 @@ function onlineStoreService(db){
       let query=col.orderBy(FieldPath.documentId());
       if(last)query=query.startAfter(last);
       // Um a mais, sem usar: só para saber se ainda existe produto depois desta parte.
-      const {docs}=await tx.get(query.limit(PRODUCT_PAGE+1));
+      const {docs}=await tx.get(query.select(...PRODUCT_FIELDS).limit(PRODUCT_PAGE+1));
       more=docs.length>PRODUCT_PAGE;
       for(const p of docs.slice(0,PRODUCT_PAGE).map(serial)){last=p.id;seen.add(p.id);if(Model.allows(p,c.spaceId))products.push(Model.product(p));}
     }
     // Lista parcial: os produtos já escolhidos para a loja vêm sempre, mesmo fora da parte lida.
     const missing=more?selected.filter(id=>!seen.has(id)):[];
-    if(missing.length)for(const doc of await tx.getAll(...missing.map(id=>col.doc(id)))){const p=serial(doc);if(Model.allows(p,c.spaceId))products.push(Model.product(p));}
+    if(missing.length)for(const doc of await tx.getAll(...missing.map(id=>col.doc(id)),{fieldMask:PRODUCT_FIELDS})){const p=serial(doc);if(Model.allows(p,c.spaceId))products.push(Model.product(p));}
     return {products,cursor:more?last:null};
   }
   async function load(request){
     const {productPages,productsAfter}=request.data||{};
-    if(productsAfter!==undefined&&(typeof productsAfter!=='string'||!productsAfter||productsAfter.length>1500||productsAfter.includes('/')))
+    if(productsAfter!==undefined&&(typeof productsAfter!=='string'||!productsAfter||Buffer.byteLength(productsAfter,'utf8')>1500||productsAfter.includes('/')||reservedId(productsAfter)))
       fail('invalid-argument','Continuação da lista de produtos inválida.');
     // Somente leitura: percorrer milhares de produtos não pode segurar uma venda que altere o estoque deles.
     return db.runTransaction(async tx=>{
@@ -204,7 +220,9 @@ function onlineStoreService(db){
       if(!Array.isArray(ids)||ids.length>400||new Set(ids).size!==ids.length)fail('invalid-argument','Seleção inválida ou acima de 400 itens.');
       for(const id of ids)validId(id,'Produto');
       const products=ids.length?(await tx.getAll(...ids.map(id=>c.root.collection('products').doc(id)))).map(serial):[];
-      if(products.some(p=>!Model.allows(p,c.spaceId)))fail('failed-precondition','Há produto publicado fora do espaço escolhido ou indisponível. Revise a seleção deste espaço.');
+      // O painel recebe quais são, entre os que ele mesmo enviou, para o dono poder retirá-los.
+      const unavailable=ids.filter((id,i)=>!Model.allows(products[i],c.spaceId));
+      if(unavailable.length)fail('failed-precondition','Há produto publicado fora do espaço escolhido ou indisponível. Revise a seleção deste espaço.',{unavailableProductIds:unavailable});
       const variants=action==='publish'?await publishedVariants(tx,c,ids):[],timestamp=new Date().toISOString();
       const presentation=existing?.presentation||{products:{},categories:[],banners:[]};
       if(Object.hasOwn(input.presentation||{},'storefrontLayout')){
@@ -273,4 +291,4 @@ function onlineStoreService(db){
   }
   return {load,save};
 }
-module.exports={onlineStoreService,storeId};
+module.exports={onlineStoreService,storeId,PRODUCT_FIELDS,documentBytes};
