@@ -30,7 +30,9 @@ const isTyping = el => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$
 
 export function createStoreEditor(api) {
   const { esc, icon } = api, S = api.studio, P = S.parts;
-  const ui = { sel: '', pane: 'preview', device: 'phone', undo: [], typed: false, host: null, frame: null, canvas: null, insp: false, drag: null, observer: null };
+  const ui = { sel: '', pane: 'preview', device: 'phone', undo: [], typed: false, host: null, frame: null, canvas: null, insp: false, drag: null, observer: null, layout: null };
+  // Tablet: os ajustes ocupam o lugar da lista, ao lado da prévia (mesma regra do css/store-editor.css).
+  const swapsList = () => matchMedia('(min-width: 768px) and (max-width: 1023px), (min-width: 768px) and (max-width: 1199px) and (pointer: coarse)').matches;
   const L = () => api.layout();
   const th = () => L().theme || null;
   const ro = () => !api.owner();
@@ -119,7 +121,7 @@ export function createStoreEditor(api) {
     const s = find(id); if (!s) return;
     const name = nameOf(s);
     change(l => { l.sections = l.sections.filter(x => x.id !== id); if (s.type === 'banner') l.banners = (l.banners || []).filter(b => b.id !== s.banner); });
-    ui.sel = ''; paint(); api.toast(`${name} foi excluído. Use Desfazer para recuperar.`);
+    ui.sel = ''; ui.insp = false; paint(); api.toast(`${name} foi excluído. Use Desfazer para recuperar.`);
   }
   function preset(model) {
     const prods = api.products().filter(p => p.image), n = bannersOf().length;
@@ -183,6 +185,7 @@ export function createStoreEditor(api) {
     if (ui.sel && from === 'tree') ui.pane = matchMedia('(max-width: 767px)').matches ? 'settings' : ui.pane;
     ui.insp = !!ui.sel;
     paintTree(); paintInspector(); setPane(ui.pane);
+    if (ui.sel && from === 'tree' && swapsList()) region('insp')?.querySelector('.se-insp-close')?.focus({ preventScroll: true });
     post({ type: 'veconi-studio-focus', block: ui.sel, scroll });
   }
   function post(msg) { try { ui.frame?.contentWindow?.postMessage(msg, location.origin); } catch { /* prévia fechada */ } }
@@ -289,21 +292,28 @@ export function createStoreEditor(api) {
   function barHtml() {
     const info = api.saveInfo();
     const chip = info.readonly ? `<span class="se-chip">${icon('lock')}<span>Somente leitura</span></span>`
-      : info.error ? `<span class="se-chip is-error" role="alert">${icon('cloud-off')}<span>Não salvo</span></span><button type="button" class="lo-btn lo-btn-sm lo-btn-quiet" data-act="retry-save">Tentar de novo</button>`
+      : info.error ? `<span class="se-chip is-error">${icon('cloud-off')}<span>Não salvo</span></span>`
         : info.pending ? `<span class="se-chip is-saving"><span class="lo-spinner" aria-hidden="true"></span><span>Salvando rascunho…</span></span>`
           : info.unpublished ? `<span class="se-chip is-draft">${icon('circle-check')}<span>Rascunho salvo<span class="se-chip-more"> · a loja ainda mostra a versão anterior</span></span></span>`
             : `<span class="se-chip is-ok">${icon(info.published ? 'globe' : 'circle-check')}<span>${info.published ? 'Tudo publicado' : 'Rascunho salvo'}</span></span>`;
     return `<button type="button" class="se-ic se-back" data-se="back" aria-label="Sair do editor">${icon('chevron-left')}</button>
       <div class="se-title"><b>Editor da página</b><span class="se-status" role="status">${chip}</span></div>
       <div class="se-device ts-seg" role="radiogroup" aria-label="Aparelho da prévia"><button type="button" role="radio" aria-checked="${ui.device === 'phone'}" data-se="device" data-v="phone" aria-label="Celular">${icon('smartphone')}</button><button type="button" role="radio" aria-checked="${ui.device === 'desktop'}" data-se="device" data-v="desktop" aria-label="Computador">${icon('monitor')}</button></div>
-      <button type="button" class="lo-btn lo-btn-quiet se-undo" data-se="undo" ${ui.undo.length && !ro() ? '' : 'disabled'}>${icon('undo-2')}<span>Desfazer</span></button>
-      <button type="button" class="lo-btn lo-btn-quiet se-save" data-se="save" ${info.pending && !ro() ? '' : 'disabled'}>${icon('save')}<span>Salvar rascunho</span></button>
+      <button type="button" class="lo-btn lo-btn-quiet se-undo" data-se="undo" aria-label="Desfazer" title="Desfazer" ${ui.undo.length && !ro() ? '' : 'disabled'}>${icon('undo-2')}<span>Desfazer</span></button>
+      <button type="button" class="lo-btn lo-btn-quiet se-save" data-se="save" aria-label="Salvar rascunho" ${info.pending && !ro() ? '' : 'disabled'}>${icon('save')}<span>Salvar rascunho</span></button>
       <button type="button" class="lo-btn lo-btn-primary se-publish" data-act="ask-publish" ${info.unpublished && !ro() && !info.busy ? '' : 'disabled'}>${icon('globe')}<span>Publicar</span></button>`;
+  }
+  // Falha ao salvar: faixa visível em qualquer tamanho e em qualquer área do editor. Num conflito com outro aparelho,
+  // tentar de novo não resolve: o lojista confere a versão atual, e a edição daqui só sai se ele pedir.
+  function alertHtml() {
+    const info = api.saveInfo(); if (info.readonly || !info.error) return '';
+    return `${icon('cloud-off')}<p><b>Não salvo.</b> ${esc(info.reason || 'Suas alterações continuam aqui.')}</p>${info.conflict ? '<button type="button" class="lo-btn lo-btn-primary" data-act="open-current">Descartar e abrir a versão atual</button>' : '<button type="button" class="lo-btn lo-btn-primary" data-act="retry-save">Tentar de novo</button>'}`;
   }
   const navHtml = () => `${[['tree', 'Estrutura', 'list-tree'], ['preview', 'Prévia', 'smartphone'], ['settings', 'Ajustes', 'sliders-horizontal']].map(([v, n, ic]) => `<button type="button" data-se="pane" data-v="${v}" aria-pressed="${ui.pane === v}"><span class="se-nav-ic">${icon(ic)}</span><span>${n}</span></button>`).join('')}`;
   function shellHtml() {
     return `<div class="se" data-device="${ui.device}" data-pane="${ui.pane}" role="region" aria-label="Editor da página inicial">
       <header class="se-bar" data-se-region="bar">${barHtml()}</header>
+      <div class="se-alert" data-se-region="alert" role="alert"></div>
       <div class="se-body">
         <aside class="se-tree" data-se-region="tree" aria-label="Estrutura da página">${treeHtml()}</aside>
         <main class="se-canvas" data-se-canvas><div class="se-device-frame"><iframe class="lo-preview-frame se-frame" src="${esc(api.previewSrc())}" title="Prévia da loja (clique num bloco para editar)"></iframe></div><div class="se-chip-sel" data-se-region="chip"></div></main>
@@ -323,9 +333,12 @@ export function createStoreEditor(api) {
     const el = region('insp'); if (!el) return;
     el.innerHTML = inspectorHtml(); icons(el);
     const st = el.querySelector('[data-se-studio]'); if (st) S.mount(st, st.dataset.seStudio);
-    ui.host.querySelector('.se').dataset.insp = ui.insp ? 'open' : 'closed';
+    ui.host.querySelector('.se').dataset.insp = ui.insp && ui.sel ? 'open' : 'closed';
   }
-  function paintBar() { const el = region('bar'); if (el) { el.innerHTML = barHtml(); icons(el); } }
+  function paintBar() { const el = region('bar'); if (el) { el.innerHTML = barHtml(); icons(el); } paintAlert(); }
+  let alerted = '';
+  // Só mexe na faixa quando o aviso muda: não repete o anúncio nem tira o foco do botão.
+  function paintAlert() { const el = region('alert'), html = alertHtml(); if (!el || (html === alerted && !!el.innerHTML === !!html)) return; alerted = html; el.innerHTML = html; icons(el); }
   function paintChip() {
     const el = region('chip'); if (!el) return;
     el.innerHTML = ui.sel ? `<button type="button" data-se="pane" data-v="settings">${icon((KIND[find(ui.sel)?.type] || KIND[ui.sel] || ['', 'square'])[1])}<span>${esc(labelOf(ui.sel))}</span><b>Ajustar</b>${icon('chevron-right')}</button>` : '';
@@ -333,7 +346,7 @@ export function createStoreEditor(api) {
   }
   function setPane(p) {
     ui.pane = p; const root = ui.host?.querySelector('.se'); if (!root) return;
-    root.dataset.pane = p; root.dataset.insp = ui.insp ? 'open' : 'closed';
+    root.dataset.pane = p; root.dataset.insp = ui.insp && ui.sel ? 'open' : 'closed';
     ui.host.querySelectorAll('.se-nav [data-se="pane"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === p)));
     if (p === 'preview') { paintChip(); requestAnimationFrame(() => { fit(); api.sendPreview(); }); }
   }
@@ -391,7 +404,7 @@ export function createStoreEditor(api) {
       case 'prompt': P.copy(P.bannerPrompt(v)); return;
       case 'dup': duplicate(v); return;
       case 'del': remove(v); return;
-      case 'close': ui.insp = false; ui.sel = ''; paint(); return;
+      case 'close': ui.insp = false; paint(); focusRow(ui.sel); return;
       case 'go': api.go(v); return;
       case 'undo': undo(); return;
       case 'save': api.flush(); return;
@@ -431,10 +444,12 @@ export function createStoreEditor(api) {
       leave(); host.innerHTML = `<section class="lo-panel se-start"><span class="se-row-ic">${icon('layout-template')}</span><h2>Gere a loja com um template</h2><p>O editor por blocos organiza a página criada pelo template. Escolha um em Templates e aparência; a VECONI monta as seções e as categorias e você ajusta aqui.</p><button type="button" class="lo-btn lo-btn-primary" data-se-start>${icon('palette')}<span>Escolher template</span></button></section>`;
       icons(host); host.querySelector('[data-se-start]').addEventListener('click', () => api.go('design')); return;
     }
-    ui.host = host; host.innerHTML = shellHtml(); icons(host);
+    // Versão nova carregada do servidor (conflito, outro espaço): os passos guardados são da versão anterior.
+    if (ui.layout !== L()) { ui.layout = L(); ui.undo = []; }
+    ui.host = host; host.innerHTML = shellHtml(); icons(host); paintAlert();
     ui.frame = host.querySelector('.se-frame'); ui.canvas = host.querySelector('[data-se-canvas]');
-    if (!ui.sel) ui.sel = secs()[0]?.id || '';
-    ui.insp = !!ui.sel; paintInspector(); paintChip();
+    if (!ui.sel) { ui.sel = secs()[0]?.id || ''; ui.insp = !!ui.sel && !swapsList(); }
+    paintInspector(); paintChip();
     if (!host.dataset.seBound) {
       host.dataset.seBound = '1';
       host.addEventListener('click', onClick); host.addEventListener('input', onInput); host.addEventListener('change', onChange);
