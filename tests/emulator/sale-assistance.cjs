@@ -1,5 +1,5 @@
 'use strict';
-// Auth and Firestore on loopback. Callable handlers run in-process with a verified emulator token.
+// Auth and Firestore on loopback. Real onCall HTTP handlers served only on a local ephemeral port.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),crypto=require('node:crypto'),path=require('node:path'),{createRequire}=require('node:module');
 const root=path.resolve(__dirname,'../..'),req=createRequire(root+'/package.json'),adminReq=createRequire(root+'/functions/package.json');
 const pid='demo-veconi-v202-authenticated',bid='qa-v204-read-hydration',sid='qa-v204-space',other='qa-v204-other';
@@ -16,10 +16,13 @@ async function actor(role){
  const app=appSdk.initializeApp({apiKey:'emulator-key',projectId:pid},'v204-'+role),auth=authSdk.getAuth(app),clientDb=sdk.getFirestore(app);
  authSdk.connectAuthEmulator(auth,'http://127.0.0.1:9097',{disableWarnings:true});sdk.connectFirestoreEmulator(clientDb,'127.0.0.1',8197);
  const password=crypto.randomBytes(20).toString('hex')+'!a2Z',email=`v204-${role}@example.test`,credential=await authSdk.createUserWithEmailAndPassword(auth,email,password),uid=credential.user.uid;
- const call=async(name,data)=>{
-   const token=await adminReq('firebase-admin/auth').getAuth(admin).verifyIdToken(await credential.user.getIdToken());
-   return {data:await require('../../functions')[name].run({auth:{uid:token.uid,token},data:plain(data)})};
- };
+ const functions=req('firebase/functions'), client=functions.getFunctions(app,'southamerica-east1');
+ const express=adminReq('express'),router=express(),handlers=require('../../functions');
+ router.use(express.json());
+ for(const name of ['commitOperationalSync','getOperationalSyncReceipt'])router.post('/'+name,handlers[name]);
+ const http=router.listen(0,'127.0.0.1');
+ await require('node:events').once(http,'listening');
+ const call=(name,data)=>functions.httpsCallableFromURL(client,'http://127.0.0.1:'+http.address().port+'/'+name)(plain(data));
  const a={clientDb,call,role,uid};actors.push(a);return a;
 }
 async function fixture(a,kind){
