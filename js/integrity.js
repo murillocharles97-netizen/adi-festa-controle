@@ -140,7 +140,7 @@
       for(const x of c.onlyLocal||[])if(x.orphanProjection===true)issues.push({level:'INFORMATIVO',category:'orphan_projection',entityType:name,documentId:x.documentId,parentId:x.parentId||'',reason:x.reason});
       for(const x of (c.onlyLocal||[]).filter(x=>x.orphanProjection!==true))issues.push({level:financial&&!x.hasPendingLocal&&x.queueStatus==='missing'?'CRITICO':'ATENCAO',category:x.category||'local_only',entityType:name,documentId:x.documentId,reason:x.reason});
       for(const x of c.onlyRemote||[])issues.push({level:financial?'CRITICO':'ATENCAO',category:'missing_local',entityType:name,documentId:x.documentId});
-      for(const x of c.divergent||[])issues.push({level:financial||x.fields?.includes('saldo')?'CRITICO':'ATENCAO',category:'semantic_difference',entityType:name,documentId:x.documentId,fields:x.fields});
+      for(const x of c.divergent||[])issues.push(x.adoptedFromCloud===true?{level:'INFORMATIVO',category:'residue_adopted',entityType:name,documentId:x.documentId,fields:x.adoptedFields||x.fields}:{level:financial||x.fields?.includes('saldo')?'CRITICO':'ATENCAO',category:'semantic_difference',entityType:name,documentId:x.documentId,fields:x.fields});
       for(const x of c.historicalTombstones||[])issues.push({level:'INFORMATIVO',category:'historical_tombstone',entityType:name,documentId:x.documentId});
       for(const origin of ['local','remote'])for(const x of c.possibleDuplicates?.[origin]||[])issues.push({level:financial?'CRITICO':'ATENCAO',category:'duplicate_operation',entityType:name,operationId:x.operationId,origin});
     }

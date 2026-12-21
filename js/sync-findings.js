@@ -48,7 +48,8 @@
     projection_of_local_record: {kind: 'explained', title: 'Custo de registro que ainda está só neste aparelho', text: 'Segue a decisão do registro principal, que aparece à parte. Não é publicado sozinho.'},
     projection_missing_remote: {kind: 'attention', title: 'Custo só neste aparelho', text: 'O registro está na nuvem, mas o custo dele só existe aqui. Nada é enviado automaticamente; o lucro desse registro na nuvem pode ficar incompleto. Exporte o relatório de divergências.'},
     // V242.40: what a resolved (refused or reconciled) operation left on this device.
-    resolved_operation_residue: {kind: 'attention', title: 'Sobra de operação já resolvida', text: 'Este aparelho ainda guarda campos de uma operação que o servidor já decidiu. A versão da nuvem é a válida e nada será reenviado. Não edite o registro para compensar: a correção traz a versão da nuvem para este aparelho.'},
+    resolved_operation_residue: {kind: 'attention', title: 'Sobra de operação já resolvida', text: 'Este aparelho ainda guarda campos de uma operação que o servidor já decidiu. A versão da nuvem é a válida e nada será reenviado. Não edite o registro para compensar. Campos que a nuvem não tem são trocados sozinhos na comparação; os demais pedem revisão.'},
+    residue_adopted: {kind: 'explained', title: 'Sobra antiga trocada pela versão da nuvem', text: 'Campos de uma operação que o servidor já decidiu foram retirados deste aparelho, que agora usa a versão da nuvem. Os valores antigos ficaram guardados neste aparelho. Nada foi enviado.'},
     stock_summary_stale: {kind: 'attention', title: 'Resumo de estoque antigo na nuvem', text: 'A quantidade em estoque confere com este aparelho. Só o campo de resumo da nuvem ficou com um valor antigo. A correção recalcula esse resumo no servidor sem mudar a quantidade.'},
   });
   // Only these are published by the "recover local records" action (recoverMissingNonFinancial).
@@ -161,7 +162,7 @@
           stale = !row.hasPendingLocal && !held && !qa && entity === 'products' ? staleStockSummary(fields, local(entity, id), remote(entity, id)) : null;
         // V242.40: an operation the server already resolved is not "waiting to be
         // sent"; what it left behind is its own, named difference.
-        add(row.hasPendingLocal ? 'local_change_waiting' : held ? 'client_retained' : qa ? 'qa_residue' : stale ? 'stock_summary_stale'
+        add(row.adoptedFromCloud === true ? 'residue_adopted' : row.hasPendingLocal ? 'local_change_waiting' : held ? 'client_retained' : qa ? 'qa_residue' : stale ? 'stock_summary_stale'
           : row.resolvedOperationId ? 'resolved_operation_residue' : 'divergent',
           {entity, documentId: id, operationId: row.operationId, extra: {fields: fields.slice(0, 8), ...(stale || {}), ...(row.resolvedOperationId ? {resolvedOperationId: str(row.resolvedOperationId)} : {})}});
       }

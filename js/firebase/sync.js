@@ -17,8 +17,8 @@ import {
   sanitizeForFirestore,
 } from "./firestore-utils.js";
 import { setUsageScreen, usageCounters, usageSnapshot } from "./usage-monitor.js";
-import '../integrity.js?v=24240-integridade';
-import '../sync-findings.js?v=24240-integridade';
+import '../integrity.js?v=24241-sobras';
+import '../sync-findings.js?v=24241-sobras';
 import '../export-center.js?v=24210-estab';
 import {prepareProductImportFence} from './product-import-fence.js';
 
@@ -2252,6 +2252,70 @@ function markOrphanProjections(collections, raw) {
     for (const row of rows) if (row.parentId && !ids.has(String(row.parentId))) row.orphanProjection = true;
   }
   return collections;
+}
+// V242.41: fields that an operation the server already settled left only on this
+// device. The cloud never received them, and a pull keeps local-only keys
+// ({...local, ...cloud}), so they would stay forever. Only these keys are adopted
+// from the cloud, only when the cloud has none of them and no open operation
+// references the record. The removed values are logged on this device first.
+const RESIDUE_ADOPTION_KEYS = Object.freeze({
+  products: Object.freeze(["spaceAccessMode", "allowedSpaceIds", "defaultSpaceId"]),
+  clients: Object.freeze(["legacyBalance", "legacyBalanceRemaining", "campaignFinanceVersion"]),
+});
+function residueAdoptionLogKey() { return `veconi:residue-adoptions:${namespace()}`; }
+function planResidueAdoption(collections, raw) {
+  const plan = [];
+  for (const [name, keys] of Object.entries(RESIDUE_ADOPTION_KEYS)) {
+    const remoteById = new Map((raw[name]?.remoteItems || []).map((item) => [String(item?.id || ""), item]));
+    for (const row of collections[name]?.divergent || []) {
+      if (row.hasPendingLocal || !row.resolvedOperationId) continue;
+      const remote = remoteById.get(String(row.documentId || "")),
+        fields = [...new Set((row.fields || []).map((field) => String(field).split(".")[0]))];
+      if (!remote || !fields.length || !fields.every((field) => keys.includes(field) && !Object.hasOwn(remote, field))) continue;
+      plan.push({ name, row, fields });
+    }
+  }
+  return plan;
+}
+function residueHasOpenOperation(name, id) {
+  return readQueue().some((item) => (Array.isArray(item.payload?.writes) ? item.payload.writes : []).some((write) =>
+      write?.entityType === name && String(write.entityId) === id) &&
+    !["resolved", "archived"].includes(classifyQueueOperation(item).category));
+}
+function adoptResolvedResidue(collections, raw) {
+  const plan = planResidueAdoption(collections, raw);
+  if (!plan.length || !originalAlter) return [];
+  const current = DB.carregar(), entries = [];
+  for (const { name, row, fields } of plan) {
+    const id = String(row.documentId), list = current[SOURCES[name].key],
+      local = Array.isArray(list) ? list.find((item) => String(item?.id) === id) : null;
+    if (!local || residueHasOpenOperation(name, id)) continue;
+    const removed = Object.fromEntries(fields.filter((field) => Object.hasOwn(local, field)).map((field) => [field, local[field]]));
+    if (Object.keys(removed).length) entries.push({ collection: name, documentId: id, operationId: row.resolvedOperationId, removed, at: now(), row });
+  }
+  if (!entries.length) return [];
+  // The copy is written before anything is removed. Without it, nothing changes.
+  const key = residueAdoptionLogKey(), log = JSON.parse(localStorage.getItem(key) || "[]");
+  localStorage.setItem(key, JSON.stringify([...(Array.isArray(log) ? log : []),
+    ...entries.map(({ row, ...entry }) => entry)].slice(-200)));
+  const adopted = [];
+  applyingCloud = true;
+  try {
+    originalAlter((data) => {
+      for (const entry of entries) {
+        const list = data[SOURCES[entry.collection].key],
+          local = Array.isArray(list) ? list.find((item) => String(item?.id) === entry.documentId) : null;
+        if (!local || Object.entries(entry.removed).some(([field, value]) => JSON.stringify(local[field]) !== JSON.stringify(value))) continue;
+        for (const field of Object.keys(entry.removed)) delete local[field];
+        entry.row.adoptedFromCloud = true;
+        entry.row.adoptedFields = Object.keys(entry.removed);
+        adopted.push({ collection: entry.collection, documentId: entry.documentId, fields: entry.row.adoptedFields });
+      }
+    });
+  } finally {
+    applyingCloud = false;
+  }
+  return adopted;
 }
 function classifyCollectionAudit(name, localItems, remoteItems, queue, projection = {}) {
   const localMap = new Map(),
@@ -6865,6 +6929,11 @@ async function performDeviceComparison(options = {}) {
     );
   }
   markOrphanProjections(collections, raw);
+  let residueAdopted = [];
+  if (typeof adoptResolvedResidue === "function") {
+    assertAuditSession();
+    try { residueAdopted = adoptResolvedResidue(collections, raw); } catch (error) { console.warn("[Residue adoption]", error?.message || error); }
+  }
   // A ledger audit needs all its sources. Missing authorization is not an empty
   // ledger, a zero balance, a remote absence, or permission to repair anything.
   const financialCompanyScope=window.BusinessContext?.get?.();
@@ -6945,6 +7014,7 @@ async function performDeviceComparison(options = {}) {
       queue: queueCounts(),
       integrity: window.IntegrityAudit.severity(collections,balanceAudit),
       fixtureCleanup: data.localFixtureCleanup || null,
+      residueAdopted,
     };
   lastDataAuditRaw = {
     businessId,
