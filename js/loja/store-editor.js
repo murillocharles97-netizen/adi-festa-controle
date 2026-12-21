@@ -307,7 +307,7 @@ export function createStoreEditor(api) {
   // tentar de novo não resolve: o lojista confere a versão atual, e a edição daqui só sai se ele pedir.
   function alertHtml() {
     const info = api.saveInfo(); if (info.readonly || !info.error) return '';
-    return `${icon('cloud-off')}<p><b>Não salvo.</b> ${esc(info.reason || 'Suas alterações continuam aqui.')}</p>${info.conflict ? '<button type="button" class="lo-btn lo-btn-primary" data-act="open-current">Descartar e abrir a versão atual</button>' : '<button type="button" class="lo-btn lo-btn-primary" data-act="retry-save">Tentar de novo</button>'}`;
+    return `${icon('cloud-off')}<p><b>Não salvo.</b> ${esc(info.reason || 'Suas alterações continuam aqui.')}</p>${info.conflict ? '<button type="button" class="lo-btn lo-btn-primary" data-act="open-current">Descartar meu layout e abrir a versão atual</button>' : '<button type="button" class="lo-btn lo-btn-primary" data-act="retry-save">Tentar de novo</button>'}`;
   }
   const navHtml = () => `${[['tree', 'Estrutura', 'list-tree'], ['preview', 'Prévia', 'smartphone'], ['settings', 'Ajustes', 'sliders-horizontal']].map(([v, n, ic]) => `<button type="button" data-se="pane" data-v="${v}" aria-pressed="${ui.pane === v}"><span class="se-nav-ic">${icon(ic)}</span><span>${n}</span></button>`).join('')}`;
   function shellHtml() {

@@ -51,7 +51,7 @@ test('conflito: pede conferência em vez de tentar de novo; depois de abrir a ve
   p.set({ error: true, conflict: true, reason: 'O layout mudou em outro aparelho.' });
   const alert = p.$('[data-se-region="alert"]');
   assert.equal(alert.querySelector('[data-act="retry-save"]'), null);
-  assert.match(alert.querySelector('[data-act="open-current"]').textContent, /Descartar e abrir a versão atual/);
+  assert.match(alert.querySelector('[data-act="open-current"]').textContent, /Descartar meu layout e abrir a versão atual/);
   assert.equal(p.$('[data-se="undo"]').disabled, false);
   p.state.layout = layoutOf(); p.set({ error: false, conflict: false }); p.editor.mount(p.host);
   assert.equal(p.$('[data-se="undo"]').disabled, true);

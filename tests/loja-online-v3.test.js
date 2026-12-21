@@ -105,7 +105,7 @@ function panel({ owner = true, products = 4, store = undefined, handler, publicR
     return { data: { store: server.store } };
   };
   w.FirebasePublicCatalogReader = publicReader;
-  w.eval(fs.readFileSync('js/online-store-ui.js', 'utf8').replace('window.OnlineStoreUI={render,bind:()=>load()};', 'window.OnlineStoreUI={render,bind:()=>load()};window.T={state,queue,flush,toggle,star,bulk,publish,previewCatalog,goView,saveBar,mountGrid};'));
+  w.eval(fs.readFileSync('js/online-store-ui.js', 'utf8').replace('window.OnlineStoreUI={render,bind:()=>load()};', 'window.OnlineStoreUI={render,bind:()=>load()};window.T={state,queue,flush,toggle,star,bulk,publish,previewCatalog,goView,saveBar,mountGrid,currentLayout,changedLayout};'));
   w.document.querySelector('#app').innerHTML = w.OnlineStoreUI.render();
   return { w, T: w.T, calls, server, ready: w.OnlineStoreUI.bind(), $: s => w.document.querySelector(s) };
 }
@@ -325,6 +325,115 @@ test('layout alterado em outro aparelho: nada é sobrescrito e a versão atual a
   assert.equal(p.T.state.ops.length, 0); assert.equal(p.T.state.data.store.revision, 9);
   assert.equal(p.T.state.draft.settings.publicName, 'Mudou em outro aparelho');
   assert.equal(p.calls.filter(c => c.name === 'saveOnlineStore').length, saves, 'conferir não grava nada');
+});
+
+/* ---------- Conflito pendente: nenhuma saída automática envia o layout ---------- */
+const layoutV1 = title => ({ version: 1, slides: [], featured: false, secondary: { active: false }, ...(title ? { title } : {}) });
+const reopen = p => { p.$('#app').innerHTML = p.w.OnlineStoreUI.render(); return p.w.OnlineStoreUI.bind(); };
+const saves = p => p.calls.filter(c => c.name === 'saveOnlineStore' && c.data.action === 'save');
+// Outro aparelho grava uma revisão nova direto no servidor.
+const otherDevice = (p, change) => { p.server.store = { ...p.server.store, ...change(p.server.store), revision: p.server.store.revision + 1 }; };
+const withLayout = title => s => ({ presentation: { ...s.presentation, storefrontLayout: layoutV1(title) } });
+const layoutOf = p => p.server.store.presentation.storefrontLayout?.title;
+function leave(p) {
+  Object.defineProperty(p.w.document, 'hidden', { value: true, configurable: true }); p.w.document.dispatchEvent(new p.w.Event('visibilitychange'));
+  p.w.dispatchEvent(new p.w.Event('hashchange')); p.w.dispatchEvent(new p.w.Event('online'));
+}
+async function conflicted() {
+  const p = panel(); await p.ready;
+  otherDevice(p, withLayout('do outro aparelho'));
+  p.T.queue({ t: 'storefrontLayout', value: layoutV1('daqui') }); await p.T.flush();
+  assert.match(saveText(p), /O layout mudou em outro aparelho/);
+  return p;
+}
+test('conflito no layout: reabrir a tela, trocar de aplicativo ou tentar de novo não grava por cima do outro aparelho', async () => {
+  const p = await conflicted(), before = saves(p).length;
+  await reopen(p);
+  assert.equal(p.T.state.data.store.revision, 5, 'a versão nova chegou');
+  leave(p); await p.T.flush(); await p.T.flush();
+  p.T.toggle('p1'); await new Promise(r => setTimeout(r, 1200)); leave(p); await p.T.flush();
+  await p.T.publish('publish');
+  assert.equal(p.calls.filter(c => c.name === 'saveOnlineStore').length, before, 'nada gravado enquanto o dono não resolve');
+  assert.equal(layoutOf(p), 'do outro aparelho');
+  assert.match(saveText(p), /Não salvo\. O layout mudou em outro aparelho/, 'o aviso continua depois de reabrir');
+  assert.ok(p.$('[data-region="save"] [data-act="open-current"]'));
+  assert.equal(p.$('[data-region="save"] [data-act="retry-save"]'), null);
+});
+test('abrir a versão atual descarta só o layout: produto recém-marcado é mantido e salvo sobre a versão nova', async () => {
+  const p = await conflicted();
+  p.T.toggle('p1');
+  assert.match(saveText(p), /outras alterações continuam/i, 'o aviso diz o que acontece com o resto');
+  p.$('[data-act="open-current"]').click(); await until(() => p.T.state.saveState === 'saved');
+  assert.deepEqual(saves(p).at(-1).data.productIds, ['p0', 'p1']); assert.equal(saves(p).at(-1).data.revision, 5);
+  assert.equal(layoutOf(p), 'do outro aparelho'); assert.deepEqual([...p.server.store.selectedProductIds], ['p0', 'p1']);
+  assert.equal(p.T.state.ops.length, 0);
+  // Resolvido o conflito, o layout volta a salvar normalmente.
+  p.T.queue({ t: 'storefrontLayout', value: layoutV1('nova edição') }); await p.T.flush();
+  assert.equal(p.T.state.saveState, 'saved'); assert.equal(layoutOf(p), 'nova edição');
+});
+test('descartar também resolve o conflito; trocar de empresa não carrega o aviso', async () => {
+  const p = await conflicted();
+  const button = p.w.document.createElement('button'); button.dataset.act = 'discard'; p.$('#store-v2').append(button); button.click();
+  assert.equal(p.T.state.ops.length, 0); assert.doesNotMatch(saveText(p), /Não salvo/);
+  await reopen(p); p.T.queue({ t: 'storefrontLayout', value: layoutV1('depois') }); await p.T.flush();
+  assert.equal(layoutOf(p), 'depois');
+  const other = await conflicted();
+  other.w.BusinessContext.getCurrentBusinessId = () => 'outra'; await reopen(other);
+  assert.doesNotMatch(saveText(other), /Não salvo/); assert.equal(other.T.state.ops.length, 0);
+});
+test('edição de layout parada por falta de internet: se o outro aparelho mudou o layout, reabrir vira conflito', async () => {
+  let offline = true;
+  const p = panel({ handler: name => { if (name === 'saveOnlineStore' && offline) throw Object.assign(Error('Network error'), { code: 'functions/unavailable' }); } }); await p.ready;
+  p.T.queue({ t: 'storefrontLayout', value: layoutV1('daqui') }); await p.T.flush(); assert.match(saveText(p), /Sem conexão/);
+  otherDevice(p, withLayout('do outro aparelho')); offline = false;
+  await reopen(p); leave(p); await p.T.flush();
+  assert.equal(layoutOf(p), 'do outro aparelho'); assert.match(saveText(p), /O layout mudou em outro aparelho/);
+});
+test('edição de layout parada por falta de internet: se o outro aparelho só mexeu em produtos, o layout daqui é salvo', async () => {
+  let offline = true;
+  const p = panel({ handler: name => { if (name === 'saveOnlineStore' && offline) throw Object.assign(Error('Network error'), { code: 'functions/unavailable' }); } }); await p.ready;
+  p.T.queue({ t: 'storefrontLayout', value: layoutV1('daqui') }); await p.T.flush();
+  otherDevice(p, () => ({ selectedProductIds: ['p0', 'p3'] })); offline = false;
+  await reopen(p); await p.T.flush();
+  assert.equal(layoutOf(p), 'daqui'); assert.deepEqual([...p.server.store.selectedProductIds], ['p0', 'p3']);
+});
+test('voltar à tela depois de o outro aparelho mudar o layout: o editor parte da versão nova, não da que estava aberta', async () => {
+  const p = panel({ handler: (name, data, server) => name === 'getOnlineStore' ? { data: { owner: true, store: server.store, products: [Store.product({ id: 'p0', nome: 'Vela', preco: 1 })], orders: [], pilot: {}, storefrontLayoutVersion: 1 } } : undefined }); p.w.structuredClone = structuredClone; await p.ready;
+  p.T.goView('layout'); assert.equal(p.T.currentLayout().value.featured, true, 'editor aberto na versão antiga');
+  const theirs = { version: 1, slides: [{ id: 'outro', template: 'classic', title: 'Do outro aparelho', description: '', button: '', target: { type: 'products' }, imageUrl: '', active: true }], featured: false, secondary: { active: false } };
+  otherDevice(p, s => ({ presentation: { ...s.presentation, storefrontLayout: theirs } })); await reopen(p); p.T.goView('home'); p.T.goView('layout');
+  assert.equal(p.T.currentLayout().value.slides[0]?.title, 'Do outro aparelho');
+  p.T.currentLayout().value.featured = true; p.T.changedLayout(); await p.T.flush();
+  assert.equal(p.T.state.saveState, 'saved'); assert.equal(p.server.store.presentation.storefrontLayout.slides[0].title, 'Do outro aparelho');
+});
+test('layout editado enquanto outro salvamento era recusado: também não vai por cima', async () => {
+  let release; const gate = new Promise(r => { release = r; }); let first = true;
+  const p = panel({ handler: async name => { if (name === 'saveOnlineStore' && first) { first = false; await gate; } } }); await p.ready;
+  p.T.toggle('p1'); const saving = p.T.flush();
+  p.T.queue({ t: 'storefrontLayout', value: layoutV1('daqui') });
+  otherDevice(p, withLayout('do outro aparelho')); release(); await saving; await p.T.flush();
+  assert.equal(layoutOf(p), 'do outro aparelho'); assert.match(saveText(p), /O layout mudou em outro aparelho/);
+  p.$('[data-act="open-current"]').click(); await until(() => p.T.state.saveState === 'saved');
+  assert.deepEqual([...p.server.store.selectedProductIds], ['p0', 'p1']); assert.equal(layoutOf(p), 'do outro aparelho');
+});
+
+/* ---------- Troca de espaço durante o carregamento da lista ---------- */
+test('lista parcial: trocar de espaço no meio do carregamento não trava "Carregar mais produtos"', async () => {
+  let release; const gate = new Promise(r => { release = r; }), asked = [];
+  const p = panel({ store: { id: 's', slug: 'loja-qa', revision: 1, published: false, catalogSettings: Store.settings({ publicName: 'Loja' }), selectedProductIds: ['p0'], presentation: { products: {}, categories: [] } }, handler: async (name, data, server) => {
+    if (name !== 'getOnlineStore') return;
+    const item = id => Store.product({ id, nome: id, preco: 1 });
+    if (data.productsAfter) { asked.push(data.spaceId); if (data.spaceId === 'space-a') await gate; return { data: { products: [item(data.spaceId + '-2')] } }; }
+    return { data: { owner: true, store: server.store, products: [item('p0'), item(data.spaceId + '-1')], productsCursor: 'x', orders: [], pilot: {} } };
+  } });
+  p.w.SpaceContext.salesSpaces = () => [{ id: 'space-a', name: 'A' }, { id: 'space-b', name: 'B' }]; await p.ready; p.T.goView('products');
+  p.$('[data-act="load-products"]').click(); assert.equal(p.$('[data-act="load-products"]').disabled, true);
+  await reopen(p); const select = p.$('[data-space]'); select.value = 'space-b'; select.dispatchEvent(new p.w.Event('change', { bubbles: true }));
+  await until(() => p.T.state.data?.products?.some(x => x.productId === 'space-b-1')); p.T.goView('products');
+  assert.equal(p.$('[data-act="load-products"]').disabled, false, 'o espaço novo não espera o antigo');
+  p.$('[data-act="load-products"]').click(); await until(() => p.T.state.data.products.some(x => x.productId === 'space-b-2'));
+  release(); await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(asked, ['space-a', 'space-b']); assert.ok(!p.T.state.data.products.some(x => /space-a/.test(x.productId)), 'nada do espaço anterior entra na lista');
 });
 
 test('somente o proprietário altera: sem chamadas e com aviso de leitura', async () => {

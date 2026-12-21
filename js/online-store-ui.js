@@ -11,7 +11,7 @@
   const STATUS={new:'Nova',draft:'Rascunho',published:'Publicada',paused:'Pausada'};
   // Ícones pequenos inline nos cartões: milhares de cartões sem varrer o documento com o Lucide.
   const SVG={star:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.8-4.4 4.3 1 6.1L12 17l-5.4 2.8 1-6.1-4.4-4.3 6.1-.8Z"/></svg>',check:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7"/></svg>',grip:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>'};
-  const state={key:'',spaceId:'',view:'home',data:null,base:null,draft:null,sel:new Set(),ops:[],inflight:null,flushing:null,saveTimer:0,saveState:'idle',saveError:'',savedAt:0,conflicts:0,
+  const state={key:'',spaceId:'',view:'home',data:null,base:null,draft:null,sel:new Set(),ops:[],inflight:null,flushing:null,saveTimer:0,saveState:'idle',saveError:'',saveConflict:false,savedAt:0,conflicts:0,
     live:null,liveMissing:false,unpublished:null,busy:false,sequence:0,receptionConfirm:null,receptionMessage:'',filter:{q:'',scope:'all',category:''},selecting:false,picked:new Set(),results:[],shown:0,sheet:null,device:'phone',errors:{},sortCategory:''};
   let index=null,observer=null,previewTimer=0,searchTimer=0,toastTimer=0,liveRead=0;
   const business=()=>window.BusinessContext?.getCurrentBusinessId?.()||window.FirebaseSession?.businessId||window.FirebaseSession?.profile?.businessId||'';
@@ -43,7 +43,7 @@
   /* ---------- Carregamento ---------- */
   function render(){
     const key=`${business()}:${window.FirebaseSession?.user?.uid||''}`;
-    if(state.key!==key){Object.assign(state,{key,spaceId:'',view:'home',data:null,base:null,draft:null,ops:[],inflight:null,saveState:'idle',saveError:'',live:null,busy:false,receptionConfirm:null,receptionMessage:'',selecting:false,sheet:null,errors:{}});state.picked=new Set();state.sequence++;}
+    if(state.key!==key){Object.assign(state,{key,spaceId:'',view:'home',data:null,base:null,draft:null,ops:[],inflight:null,saveState:'idle',saveError:'',saveConflict:false,live:null,busy:false,receptionConfirm:null,receptionMessage:'',selecting:false,sheet:null,errors:{}});state.picked=new Set();state.sequence++;}
     if(!spaces().some(s=>s.id===state.spaceId))state.spaceId=spaces().find(s=>s.id===window.SpaceContext?.salesId?.())?.id||spaces()[0]?.id||'';
     return '<section class="lo" id="store-v2" aria-label="Loja online"><div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Carregando a loja deste espaço…</div></section>';
   }
@@ -55,11 +55,11 @@
     try{
       const data=await fetchStore(c);
       if(ticket!==state.sequence||c.businessId!==business()||c.spaceId!==state.spaceId)return;
-      state.data=data;state.productsError='';state.base=K.draftFromStore(data.store,spaceName());state.live=null;state.liveMissing=false;state.unpublished=null;
+      adopt(data);state.productsError='';state.live=null;state.liveMissing=false;state.unpublished=null;
       // O cadastro de produtos só mostra os enquadramentos da loja para quem usa os templates (js/product-images.js).
       try{localStorage.setItem('veconi.loja.templates.'+c.businessId,data?.pilot?.templates===true?'1':'0');}catch{}
       if(!state.base.settings.publicName)state.base.settings.publicName=spaceName();
-      buildIndex();refreshDraft();draw();readLive();
+      buildIndex();refreshDraft();if(state.saveConflict)hold();draw();readLive();
     }catch(e){
       if(ticket!==state.sequence)return;
       const el=document.querySelector('#store-v2');
@@ -81,17 +81,18 @@
     return extra&&data.productsCursor?{...data,products:mergeProducts(extra,data.products),loadedProducts:extra,productsCursor:state.data.productsCursor}:data;
   }
   function partialNote(){
-    const busy=state.loadingProducts;
+    const busy=state.loadingProducts===state.sequence;
     return `<span>${state.productsError?`<b>${esc(state.productsError)}</b> `:''}<b>Lista parcial.</b> Só uma parte dos produtos foi carregada. Os que já estão na loja aparecem todos.</span><button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-act="load-products" ${busy?'disabled':''}>${busy?'<span class="lo-spinner" aria-hidden="true"></span>Carregando…':'Carregar mais produtos'}</button>`;
   }
   function paintPartial(){const el=document.querySelector('#store-v2 [data-partial]');if(el){el.innerHTML=partial()?partialNote():'';el.hidden=!partial();}}
   async function loadProducts(){
-    if(state.loadingProducts||!partial())return;
+    if(!partial()||state.loadingProducts===state.sequence)return;
+    // O carregamento vale só para esta abertura da tela: trocar de espaço ou reabrir não espera por ele.
     const ticket=state.sequence,after=state.data.productsCursor;
-    state.loadingProducts=true;state.productsError='';paintPartial();
+    state.loadingProducts=ticket;state.productsError='';paintPartial();
     try{
       const more=await call('getOnlineStore',{...scope(),productPages:1,productsAfter:after});
-      if(ticket!==state.sequence||state.data.productsCursor!==after)return;
+      if(ticket!==state.sequence||state.data?.productsCursor!==after)return;
       const data=state.data;
       data.loadedProducts=mergeProducts(data.loadedProducts||[],more.products||[]);
       data.products=mergeProducts(data.products,more.products||[]);
@@ -99,7 +100,7 @@
       buildIndex();
     }catch(e){if(ticket===state.sequence)state.productsError=`Não foi possível carregar mais produtos. ${codeOf(e)==='unavailable'?'Confira a internet e tente de novo.':friendly(e)}`;}
     finally{
-      state.loadingProducts=false;
+      if(state.loadingProducts===ticket)state.loadingProducts=null;
       if(ticket===state.sequence&&state.view==='products'){
         // Quem estava digitando na busca continua nela; senão o foco volta ao botão (ou à contagem, sem abrir o teclado).
         const field=document.activeElement?.closest?.('#store-v2 [data-q]');if(field)state.filter.q=field.value;
@@ -149,6 +150,14 @@
     }).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
     index={list,byId:new Map(list.map(p=>[p.id,p])),local:loc};
   }
+  const isLayout=op=>op.t==='storefrontLayout';
+  // Toda leitura nova da loja passa por aqui. Se o layout mudou em outro aparelho e há edição de layout daqui esperando,
+  // vira conflito: ela não pode ir por cima só porque a revisão nova chegou.
+  function adopt(data,shown=data){
+    const before=state.base&&{layout:state.base.presentation.storefrontLayout};
+    state.data=shown;state.base=K.draftFromStore(data.store,spaceName());layoutSession=null;
+    if(before&&state.ops.some(isLayout)&&!sameLayout(before.layout,state.base.presentation.storefrontLayout))state.saveConflict=true;
+  }
   function refreshDraft(){state.draft=K.applyOps(state.base,[...(state.inflight||[]),...state.ops]);state.sel=new Set(state.draft.productIds);}
   const pres=id=>state.draft.presentation.products[id]||{};
   const featured=id=>state.sel.has(id)&&pres(id).featured===true;
@@ -165,7 +174,9 @@
       }
       state.ops.push(op);
     }
-    refreshDraft();state.saveState=state.inflight?'saving':'pending';state.saveError='';
+    refreshDraft();
+    if(state.saveConflict){hold();schedulePreview();return;}
+    state.saveState=state.inflight?'saving':'pending';state.saveError='';
     clearTimeout(state.saveTimer);state.saveTimer=setTimeout(flush,SAVE_DELAY);
     paint('save');schedulePreview();
   }
@@ -191,6 +202,7 @@
   async function doFlush(){
     clearTimeout(state.saveTimer);
     if(state.inflight||!state.ops.length||!state.data)return;
+    if(state.saveConflict){hold();return;}
     if(!owner()){state.ops=[];refreshDraft();fail('Somente o proprietário pode alterar a loja.');return;}
     const ops=state.ops.splice(0),ticket=state.sequence,c=scope();
     state.inflight=ops;state.saveState='saving';paint('save');
@@ -201,7 +213,7 @@
       let result;
       try{result=await call('saveOnlineStore',{...c,action:'save',revision,layoutBlocks:1,...payload});}
       catch(error){
-        if(codeOf(error)!=='aborted'||!ops.some(op=>op.t==='storefrontLayout'))throw error;
+        if(codeOf(error)!=='aborted'||!ops.some(isLayout))throw error;
         const remote=await fetchStore(c);
         if(!confirmsDraft(remote?.store,payload,revision))throw error;
         result=remote;
@@ -217,33 +229,41 @@
     }catch(e){
       if(ticket!==state.sequence)return;
       state.ops=[...ops,...state.ops];state.inflight=null;
-      if(codeOf(e)==='aborted'&&ops.some(op=>op.t==='storefrontLayout')){fail('O layout mudou em outro aparelho. Confira a versão mais recente antes de refazer sua edição.',true);return;}
+      if(codeOf(e)==='aborted'&&ops.some(isLayout)){state.saveConflict=true;hold();return;}
       if(codeOf(e)==='aborted'&&state.conflicts<1){state.conflicts++;await rebase();return;}
       fail(friendly(e));
     }
   }
   async function rebase(){
     const ticket=state.sequence,c=scope();
-    try{const data=await fetchStore(c);if(ticket!==state.sequence)return;state.data=keepLoaded(data);state.base=K.draftFromStore(data.store,spaceName());buildIndex();refreshDraft();layoutSession=null;
+    try{const data=await fetchStore(c);if(ticket!==state.sequence)return;adopt(data,keepLoaded(data));buildIndex();refreshDraft();
       if(state.view==='layout')void checkLayoutSupport(state.data,ticket,c);
+      if(state.saveConflict){hold();draw();return;}
       toast('A loja foi alterada em outro aparelho. Suas alterações foram reaplicadas sobre a versão mais recente.');draw();await doFlush();}
     catch(e){if(ticket===state.sequence)fail(friendly(e));}
   }
-  function fail(message,conflict=false){state.saveState='error';state.saveError=message;state.saveConflict=conflict;paint('save');}
-  // Conflito no layout: a edição daqui só sai depois que a versão atual chegou, e só porque o lojista pediu.
+  function fail(message){state.saveState='error';state.saveError=message;paint('save');}
+  // Conflito no layout: nada é enviado (nem ao reabrir a tela ou trocar de aplicativo) até o dono abrir a versão atual ou
+  // descartar. O resto do que ele mudou espera na fila e é salvo depois.
+  function hold(){
+    clearTimeout(state.saveTimer);
+    fail(`O layout mudou em outro aparelho. Abrir a versão atual descarta só a sua edição de layout.${state.ops.some(op=>!isLayout(op))?' Suas outras alterações continuam aqui e são salvas em seguida.':''}`);
+  }
   async function openCurrent(){
     if(state.flushing||state.openingCurrent)return;
     const ticket=state.sequence;state.openingCurrent=true;
     try{
-      const data=await fetchStore(scope());if(ticket!==state.sequence||state.saveState!=='error')return;
-      state.data=keepLoaded(data);state.base=K.draftFromStore(data.store,spaceName());state.ops=[];state.saveState='idle';state.saveError='';state.saveConflict=false;
-      buildIndex();refreshDraft();layoutSession=null;draw();readLive();
-      toast('Esta é a versão mais recente da loja.');
+      const data=await fetchStore(scope());if(ticket!==state.sequence||!state.saveConflict)return;
+      state.ops=state.ops.filter(op=>!isLayout(op));state.saveConflict=false;state.conflicts=0;adopt(data,keepLoaded(data));
+      const others=state.ops.length>0;state.saveState=others?'pending':'idle';state.saveError='';
+      buildIndex();refreshDraft();draw();readLive();
+      toast(others?'Versão mais recente aberta. Suas outras alterações estão sendo salvas.':'Esta é a versão mais recente da loja.');
+      if(others)void flush();
     }catch(e){if(ticket===state.sequence)toast(`Não foi possível abrir a versão atual. ${friendly(e)}`,true);}
     finally{state.openingCurrent=false;}
   }
   async function settle(){for(let i=0;i<6&&(state.ops.length||state.inflight||state.flushing);i++){if(state.saveState==='error')break;await flush();}return !state.ops.length&&!state.inflight&&state.saveState!=='error';}
-  function discard(){layoutSession=null;state.ops=[];state.saveState=state.inflight?'saving':'idle';state.saveError='';for(const key of Object.keys(FIELD_MAX)){delete state.errors[key+'Error'];delete state.errors[key+'Input'];}refreshDraft();draw();toast('Alterações não salvas foram descartadas.');}
+  function discard(){layoutSession=null;state.ops=[];state.saveState=state.inflight?'saving':'idle';state.saveError='';state.saveConflict=false;for(const key of Object.keys(FIELD_MAX)){delete state.errors[key+'Error'];delete state.errors[key+'Input'];}refreshDraft();draw();toast('Alterações não salvas foram descartadas.');}
   function guard(){if(!owner()){toast('Somente o proprietário pode alterar a loja.',true);return false;}if(state.busy)return false;return true;}
 
   /* ---------- Situação ---------- */
@@ -999,7 +1019,7 @@
     const s=state.saveState,time=state.savedAt?new Date(state.savedAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):'';
     if(status()==='new')return '';
     if(!owner())return `<div class="lo-savebar is-readonly">${icon('lock')}<span>Somente o proprietário pode alterar esta loja. Você está vendo a configuração atual.</span></div>`;
-    if(s==='error')return `<div class="lo-savebar is-error" role="alert">${icon('cloud-off')}<span><b>Não salvo.</b> ${esc(state.saveError)}</span><div class="lo-savebar-actions">${state.saveConflict?'<button type="button" class="lo-btn lo-btn-sm lo-btn-primary" data-act="open-current">Descartar e abrir a versão atual</button>':'<button type="button" class="lo-btn lo-btn-sm lo-btn-primary" data-act="retry-save">Tentar de novo</button><button type="button" class="lo-btn lo-btn-sm lo-btn-quiet" data-act="discard">Descartar</button>'}</div></div>`;
+    if(s==='error')return `<div class="lo-savebar is-error" role="alert">${icon('cloud-off')}<span><b>Não salvo.</b> ${esc(state.saveError)}</span><div class="lo-savebar-actions">${state.saveConflict?'<button type="button" class="lo-btn lo-btn-sm lo-btn-primary" data-act="open-current">Descartar meu layout e abrir a versão atual</button>':'<button type="button" class="lo-btn lo-btn-sm lo-btn-primary" data-act="retry-save">Tentar de novo</button><button type="button" class="lo-btn lo-btn-sm lo-btn-quiet" data-act="discard">Descartar</button>'}</div></div>`;
     if(invalidAppearance())return `<div class="lo-savebar is-warn" role="status">${icon('pencil')}<span>Corrija o campo destacado para salvar.</span></div>`;
     if(state.ops.length||state.inflight)return `<div class="lo-savebar is-saving" role="status"><span class="lo-spinner" aria-hidden="true"></span><span>${state.inflight?'Salvando no rascunho…':'Alterações pendentes…'}</span></div>`;
     const pending=pendingPublish();
@@ -1054,7 +1074,7 @@
   async function switchSpace(el){
     if(invalidAppearance()){el.value=state.spaceId;toast('Corrija os campos destacados antes de trocar de espaço.',true);return;}
     if(state.ops.length||state.inflight){if(!(await settle())){el.value=state.spaceId;toast('Salve ou descarte as alterações antes de trocar de espaço.',true);return;}}
-    state.spaceId=el.value;state.data=null;state.draft=null;state.base=null;state.ops=[];state.view='home';state.receptionConfirm=null;state.receptionMessage='';state.saveState='idle';state.filter={q:'',scope:'all',category:''};state.errors={};state.live=null;
+    state.spaceId=el.value;state.data=null;state.draft=null;state.base=null;state.ops=[];state.view='home';state.receptionConfirm=null;state.receptionMessage='';state.saveState='idle';state.filter={q:'',scope:'all',category:''};state.errors={};state.live=null;state.saveConflict=false;
     const root=document.querySelector('#store-v2');root.innerHTML='<div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Carregando este espaço…</div>';load();
   }
   function onClick(e){
