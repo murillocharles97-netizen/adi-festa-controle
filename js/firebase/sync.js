@@ -7032,7 +7032,7 @@ async function supportExport(kind, options = {}) {
   if (!finder?.build) throw Object.assign(Error("A exportação desta versão não foi carregada. Atualize o aplicativo."), {code: "export-unavailable"});
   const businessId = activeBusinessId(), stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "-"),
     findings = syncFindings(),
-    meta = {appVersion: globalThis.VECONI_BUILD?.appVersion || "", businessId, generatedAt: now(), lastServerConfirmation: lastServerConfirmation(), stateTitle: String(options.stateTitle || "")};
+    meta = {appVersion: globalThis.VECONI_BUILD?.appVersion || globalThis.AdiFestaBuild?.appVersion || "", businessId, generatedAt: now(), lastServerConfirmation: lastServerConfirmation(), stateTitle: String(options.stateTitle || "")};
   if (kind === "summary") return {kind, content: finder.summaryText(findings, meta), filename: `resumo-sync-${businessId}-${stamp}.txt`, mime: "text/plain", personal: false};
   if (kind === "divergences") return {kind, content: finder.divergenceReport(findings, meta), filename: `divergencias-sync-${businessId}-${stamp}.json`, mime: "application/json", personal: false};
   if (kind === "backup") {

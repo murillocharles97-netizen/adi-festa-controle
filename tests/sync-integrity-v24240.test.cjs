@@ -204,3 +204,9 @@ test('motor: prova da comparação vira marcador local só para venda idêntica 
   data.vendas.find(s => s.id === 'f-diff').valorFinal = 11;
   assert.equal(c.persistRemoteSaleConfirmations(), 0, 'comparação de outra empresa nunca prova nada');
 });
+
+test('apresentação: arquivos de suporte levam a versão do app', () => {
+  const exportFn = section('async function supportExport(', 'if (kind === "summary")');
+  assert.match(exportFn, /globalThis\.AdiFestaBuild\?\.appVersion/);
+  assert.match(fs.readFileSync('js/build-info.js', 'utf8'), /window\.AdiFestaBuild = Object\.freeze/);
+});
