@@ -946,7 +946,7 @@
       return item;}));
     if(!bannerOnly&&!reuse)previewItems={space:state.spaceId,index,items};
     let categories=[];try{categories=M.publicPresentation(d.presentation).categories;}catch{}
-    return {preview:true,previewTheme:document.documentElement.dataset.theme,schemaVersion:6,catalogType:'space_store',businessId:business(),spaceId:state.spaceId,...s,publicName:s.publicName||spaceName(),publicSettings:s,items,categories,banners:[],storefrontLayout:tplOn()?currentLayout().value:withoutTemplate(currentLayout().value),previewSlide:currentLayout().index,
+    return {preview:true,previewTheme:document.documentElement.dataset.theme,schemaVersion:6,catalogType:'space_store',businessId:business(),spaceId:state.spaceId,...s,publicName:s.publicName||spaceName(),publicSettings:s,items,unplacedLast:true,categories,banners:[],storefrontLayout:tplOn()?currentLayout().value:withoutTemplate(currentLayout().value),previewSlide:currentLayout().index,
       ...(state.data.pilot?.storefront?{storefrontPilot:{visual:2,consumerAccess:state.data.pilot.consumerAccess===true,onlineLoyalty:state.data.pilot.onlineLoyalty===true}}:{}),
       serviceModes:[...(s.pickupEnabled?[{id:'pickup',type:'pickup',label:'Retirada',active:true}]:[]),...(s.deliveryEnabled?[{id:'delivery',type:'delivery',label:'Entrega',active:true}]:[])],
       acceptingOrders:state.data.orderReception?.enabled===true,active:true,catalogVisible:true};

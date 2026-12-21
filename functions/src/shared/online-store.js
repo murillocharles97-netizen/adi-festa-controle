@@ -24,7 +24,9 @@
   }
   // Ordem em que a loja é publicada: pela posição. Sem posição vale 0 (vem antes) e empate mantém a ordem em que os
   // produtos entraram na loja. O servidor publica e a prévia mostra com esta mesma conta.
-  function publicOrder(items){return [...items].sort((a,b)=>a.displayOrder-b.displayOrder);}
+  // Produto sem posição (0) vai para o fim, como na tela "Organizar a vitrine". Empate mantém a ordem da seleção.
+  const placed=n=>Number(n)>0?Number(n):Infinity;
+  function publicOrder(items){return [...items].sort((a,b)=>placed(a.displayOrder)-placed(b.displayOrder)||0);}
   // Preserve the public customization, never cost/identity/stock copied from a snapshot.
   function publicPresentation(p){return {categories:(Array.isArray(p.categories)?p.categories:[]).map(c=>({internalName:text(c.internalName),publicName:text(c.publicName),active:c.active!==false,order:Number(c.order||0),imageUrl:image(c.imageUrl||''),imageThumbUrl:image(c.imageThumbUrl||'')})),banners:(Array.isArray(p.banners)?p.banners:[]).map(b=>({id:text(b.id),title:text(b.title),subtitle:text(b.subtitle,300),actionUrl:/^https?:\/\//i.test(b.actionUrl||'')?text(b.actionUrl,2000):'',startsAt:text(b.startsAt,30),endsAt:text(b.endsAt,30),active:b.active!==false,order:Number(b.order||0),imageUrl:image(b.imageUrl||''),imageThumbUrl:image(b.imageThumbUrl||'')}))};}
   function orderScope(order,spaceId){return order.spaceId?order.spaceId===spaceId?'current':'other':'legacy_unassigned';}

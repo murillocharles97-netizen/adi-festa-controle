@@ -125,7 +125,10 @@ function modes(){const configured=(catalog.serviceModes||[]).filter(m=>m.active!
 function currentMode(){const list=modes();return list.find(m=>String(m.id||m.type)===String(serviceModeId))||list[0]||null;}
 function categoryName(internal){const c=(catalog.categories||[]).find(x=>x.internalName===internal);return c?.publicName||internal||'Outros';}
 function categoryOrder(internal){const c=(catalog.categories||[]).find(x=>x.internalName===internal);return c?Number(c.order||0):999;}
-const sortItems=list=>[...list].sort((a,b)=>Number(!!b.featured)-Number(!!a.featured)||Number(a.displayOrder||0)-Number(b.displayOrder||0)||String(a.productName).localeCompare(String(b.productName),'pt-BR'));
+// Loja publicada a partir da V242.43 (unplacedLast): produto sem posição vai para o fim, como em "Organizar a vitrine".
+// Loja publicada antes mantém a ordem antiga (sem posição primeiro) até a próxima publicação.
+const placedOrder=i=>{const n=Number(i.displayOrder)||0;return n>0||catalog?.unplacedLast!==true?n:1e9;};
+const sortItems=list=>[...list].sort((a,b)=>Number(!!b.featured)-Number(!!a.featured)||placedOrder(a)-placedOrder(b)||String(a.productName).localeCompare(String(b.productName),'pt-BR'));
 function sections(){
   const groups=new Map();for(const item of catalog.items.filter(i=>i.active!==false)){const k=item.category||'Outros';if(!groups.has(k))groups.set(k,[]);groups.get(k).push(item);}
   return [...groups.entries()].sort((a,b)=>categoryOrder(a[0])-categoryOrder(b[0])||categoryName(a[0]).localeCompare(categoryName(b[0]),'pt-BR')).map(([k,items])=>({key:k,name:categoryName(k),items:sortItems(items)}));

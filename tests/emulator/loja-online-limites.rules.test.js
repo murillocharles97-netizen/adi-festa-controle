@@ -165,15 +165,16 @@ test('dois aparelhos: o segundo salvamento com revisão antiga é recusado e nã
   assert.deepEqual((await service.load(f.req())).store.selectedProductIds, ok[0].value.selectedProductIds);
 });
 
-test('ordem publicada: sem posição, empate e posição manual seguem a regra de hoje', async () => {
+test('ordem publicada: posição manual, empate e sem posição no fim, como em Organizar a vitrine', async () => {
   const f = await company(), ids = ['c-1', 'a-2', 'd-0', 'b-1', 'e-0'];
   await seed(f.products, ids.map(id => ({ id, ...f.only(f.a, id) })));
   const order = { 'c-1': 1, 'a-2': 2, 'b-1': 1 };
   const presentation = { products: Object.fromEntries(ids.map(id => [id, { order: order[id] || 0 }])), categories: [] };
   const draft = await f.save(null, { productIds: ids, presentation });
   const live = await f.live(await f.publish(draft, { productIds: ids, presentation }));
-  // Sem posição vem antes; empates mantêm a ordem em que os produtos entraram na loja.
-  assert.deepEqual(live.items.map(i => i.productId), ['d-0', 'e-0', 'c-1', 'b-1', 'a-2']);
+  // Sem posição vai para o fim; empates mantêm a ordem em que os produtos entraram na loja.
+  assert.deepEqual(live.items.map(i => i.productId), ['c-1', 'b-1', 'a-2', 'd-0', 'e-0']);
+  assert.equal(live.unplacedLast, true, 'a loja pública sabe que foi publicada com a regra nova');
 });
 
 test('o editor lê só os campos usados e a resposta é idêntica à do cadastro completo', async () => {

@@ -299,17 +299,18 @@ test('servidor atual, sem paginação: a tela continua igual, sem aviso de lista
 });
 
 /* ---------- Ordem: prévia igual à publicação ---------- */
-test('prévia na ordem da publicação: sem posição, empates e posições manuais', async () => {
+test('prévia na ordem da publicação: posições manuais, empates e sem posição no fim', async () => {
   const ids = ['p5', 'p2', 'p4', 'p0', 'p3', 'p1'], order = { p5: 2, p2: 1, p0: 1, p3: 3 };
   const presentation = { products: Object.fromEntries(Object.entries(order).map(([id, n]) => [id, { order: n }])), categories: [] };
   const p = panel({ products: 6, store: { ...partialStore, selectedProductIds: ids, presentation } }); await p.ready;
   // Mesma conta do servidor ao publicar (functions/src/services/online-store-service.js).
-  const published = ids.map(id => Store.product({ id, nome: id, preco: 1 }, [], presentation)).sort((a, b) => a.displayOrder - b.displayOrder).map(i => i.productId);
-  assert.deepEqual(published, ['p4', 'p1', 'p2', 'p0', 'p5', 'p3']);
+  const published = Store.publicOrder(ids.map(id => Store.product({ id, nome: id, preco: 1 }, [], presentation))).map(i => i.productId);
+  assert.deepEqual(published, ['p2', 'p0', 'p5', 'p3', 'p4', 'p1'], 'sem posição no fim, como em Organizar a vitrine');
+  assert.equal(p.T.previewCatalog().unplacedLast, true, 'a prévia usa a mesma regra da loja publicada');
   assert.deepEqual(p.T.previewCatalog().items.map(i => i.productId), published);
   assert.deepEqual([...p.T.state.draft.productIds], ids, 'a seleção salva não é reordenada');
   p.T.queue({ t: 'order', ids: ['p1', 'p5', 'p2'] });
-  assert.deepEqual(p.T.previewCatalog().items.map(i => i.productId), ['p4', 'p0', 'p1', 'p5', 'p2', 'p3'], 'a ordem manual nova aparece na hora');
+  assert.deepEqual(p.T.previewCatalog().items.map(i => i.productId), ['p0', 'p1', 'p5', 'p2', 'p3', 'p4'], 'a ordem manual nova aparece na hora');
 });
 
 /* ---------- Conflito no layout: exige conferência ---------- */
