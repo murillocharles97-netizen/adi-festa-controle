@@ -20,7 +20,10 @@
     if (!uid) return;
     const value = Math.max(read(uid), version);
     localFallback.set(uid, value);
-    try { localStorage.setItem(key(uid), JSON.stringify({ [ID]: value })); } catch { /* memória mantém a sessão funcional */ }
+    // A mesma chave guarda os outros tutoriais (ex.: Loja Online): grava só a deste, sem apagar os demais.
+    let stored = {};
+    try { const parsed = JSON.parse(localStorage.getItem(key(uid)) || "{}"); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) stored = parsed; } catch { stored = {}; }
+    try { localStorage.setItem(key(uid), JSON.stringify({ ...stored, [ID]: value })); } catch { /* memória mantém a sessão funcional */ }
   }
   function remoteVersion(session) {
     return Math.max(0, Number(session?.profile?.tutorialVersions?.[ID]) || 0);

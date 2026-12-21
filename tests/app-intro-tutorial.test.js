@@ -78,3 +78,16 @@ test("definição mantém passos curtos e targets estáveis", () => {
     assert.match(financialMarkup, new RegExp(`data-tour="${target}"`));
   }
 });
+
+test("gravar o tutorial inicial não apaga a conclusão de outro tutorial no mesmo aparelho", () => {
+  const state = fixture();
+  state.values.set("veconi:tutorialVersions:person-1", JSON.stringify({ catalog: 1 }));
+  state.listeners.get("firebase-ui-mounted")();
+  state.tutorial.onComplete();
+  const saved = JSON.parse(state.values.get("veconi:tutorialVersions:person-1"));
+  assert.equal(saved.catalog, 1, "a conclusão da Loja Online continua gravada");
+  assert.equal(saved.appIntro, 1);
+  state.values.set("veconi:tutorialVersions:person-1", "{quebrado");
+  state.tutorial.onComplete();
+  assert.equal(JSON.parse(state.values.get("veconi:tutorialVersions:person-1")).appIntro, 1, "valor ilegível é substituído sem quebrar");
+});
