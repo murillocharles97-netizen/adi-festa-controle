@@ -696,9 +696,9 @@ function startPreview(){
     catalog={...data,schemaVersion:6,catalogType:'space_store'};prepareCatalogIdentity();
     if(Number.isInteger(data.previewSlide) && data.previewSlide>=0)slideIndex=Math.max(0,K.storefrontLayout(catalog).slides.slice(0,data.previewSlide).filter(s=>s.active).length);
     if(sheet&&!catalog.items.some(i=>String(i.id)===String(sheet.id)))sheet=null;
-    render();scrollTo(0,y);const s=root.querySelector('.sf-sheet');if(s)s.scrollTop=sheetY;
-    if(catalog.storefrontPilot?.visual===2&&!pilot)ensurePilot().then(p=>p&&catalog&&render());
-    const st=event.data.studio;if(st&&typeof st==='object')studio(st);
+    const st=event.data.studio,draw=()=>{render();scrollTo(0,y);const s=root.querySelector('.sf-sheet');if(s)s.scrollTop=sheetY;if(st&&typeof st==='object')studio(st);};
+    // Espera o visual da loja carregar, como na loja pública: sem isto o visual clássico piscava antes. Se falhar, mostra o clássico.
+    if(catalog.storefrontPilot?.visual===2&&!pilot)ensurePilot().then(()=>catalog&&draw());else draw();
   });
   try{window.parent?.postMessage({type:'veconi-store-preview-ready'},location.origin);}catch{}
 }

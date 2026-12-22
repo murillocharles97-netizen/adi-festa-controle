@@ -9,7 +9,7 @@ const T = require('../functions/src/shared/storefront-theme.js');
 let puppeteer; try { puppeteer = require('puppeteer'); } catch { puppeteer = require('puppeteer-core'); }
 const launch = () => process.env.CHROME_PATH ? puppeteer.launch({ executablePath: process.env.CHROME_PATH, headless: 'new', args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] }) : kit.launch();
 const shots = process.env.QA_SHOTS || ''; if (shots) fs.mkdirSync(shots, { recursive: true });
-const shot = (page, name, full = true) => shots ? page.screenshot({ path: path.join(shots, name + '.png'), fullPage: full }) : null;
+const shot = async (page, name, full = true) => shots ? kit.calm(page).then(() => page.screenshot({ path: path.join(shots, name + '.png'), fullPage: full })) : null;
 const results = []; let fails = 0;
 const check = (n, ok, info = '') => { results.push(`${ok ? 'ok  ' : 'FAIL'} ${n}${info ? ' — ' + info : ''}`); if (!ok) fails++; };
 // Clique no elemento depois de trazê-lo para a tela (no celular a barra do assistente fica fixa acima da navegação).
@@ -25,6 +25,8 @@ async function openAdmin(browser, base, { width = 390, height = 844, scenario = 
   await kit.interceptImages(page);
   await page.setViewport({ width, height, deviceScaleFactor: 1, isMobile: width < 768, hasTouch: width < 768 });
   await page.evaluateOnNewDocument(() => { try { localStorage.setItem('veconi-theme', 'light'); } catch {} });
+  // Dentro da prévia (iframe): guarda o visual da primeira loja desenhada, para provar que o clássico não pisca antes.
+  await page.evaluateOnNewDocument(() => { if (window.top === window) return; new MutationObserver((_, o) => { const s = document.querySelector('.sf'); if (s) { window.__firstLook = s.dataset.s2 || 'classica'; o.disconnect(); } }).observe(document, { childList: true, subtree: true }); });
   await page.goto(base + '/tests/desktop-shell-content.fixture.html?visual=inicio');
   await page.waitForFunction(() => document.body.dataset.visualReady === 'inicio', { timeout: 20000 });
   for (const src of ['/functions/src/shared/online-store.js', '/js/loja/store-kit.js']) await page.addScriptTag({ url: base + src });
@@ -78,9 +80,9 @@ async function creation(browser, base, w) {
   await tap(page, '.wz-pick[data-v="marca"]'); await tap(page, '[data-wz="go"][data-v="previa"]');
   await page.waitForSelector('.wz-frame', { timeout: 5000 });
   const fr = await frameOf(page, '.wz-frame'); await fr.waitForSelector('.sf[data-s2]', { timeout: 15000 }).catch(() => {}); await kit.sleep(800);
-  const pv = await fr.evaluate(() => ({ s2: document.querySelector('.sf')?.dataset.s2, items: document.querySelectorAll('[data-item]').length, fake: /avalia|estrelas|% off|desconto/i.test(document.body.innerText) }));
+  const pv = await fr.evaluate(() => ({ first: window.__firstLook, s2: document.querySelector('.sf')?.dataset.s2, items: document.querySelectorAll('[data-item]').length, fake: /avalia|estrelas|% off|desconto/i.test(document.body.innerText) }));
   const side = await page.evaluate(() => ({ used: document.querySelectorAll('.wz-box')[0]?.querySelectorAll('li').length, adj: document.querySelectorAll('.wz-box')[1]?.querySelectorAll('li').length || 0 }));
-  check(`criar${tag}: prévia real na Vitrine, sem gravar e sem conteúdo inventado`, pv.s2 === 'marca' && pv.items > 0 && !pv.fake && (await saves(page)) === 0, JSON.stringify({ ...pv, ...side }));
+  check(`criar${tag}: prévia real na Vitrine, sem gravar e sem conteúdo inventado`, pv.s2 === 'marca' && pv.first === 'marca' && pv.items > 0 && !pv.fake && (await saves(page)) === 0, JSON.stringify({ ...pv, ...side }));
   await shot(page, `assistente-3-previa-${w}`);
   if (w >= 1024) { await tap(page, '[data-wz="device"][data-v="phone"]'); await kit.sleep(600); await shot(page, `assistente-3-previa-${w}-celular`); }
   await tap(page, '[data-wz="create"]'); await page.waitForSelector('.wz-actions', { timeout: 15000 }).catch(() => {});

@@ -9,7 +9,7 @@ const kit = require('./loja-qa-kit.cjs');
 let puppeteer; try { puppeteer = require('puppeteer'); } catch { puppeteer = require('puppeteer-core'); }
 const launch = () => process.env.CHROME_PATH ? puppeteer.launch({ executablePath: process.env.CHROME_PATH, headless: 'new', args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] }) : kit.launch();
 const shots = process.env.QA_SHOTS || ''; if (shots) fs.mkdirSync(shots, { recursive: true });
-const shot = (page, name) => shots ? page.screenshot({ path: path.join(shots, name + '.png') }) : null;
+const shot = async (page, name) => shots ? kit.calm(page).then(() => page.screenshot({ path: path.join(shots, name + '.png') })) : null;
 const results = []; let fails = 0;
 const check = (n, ok, info = '') => { results.push(`${ok ? 'ok  ' : 'FAIL'} ${n}${info ? ' — ' + info : ''}`); if (!ok) fails++; };
 const UID = 'loja-qa-owner';

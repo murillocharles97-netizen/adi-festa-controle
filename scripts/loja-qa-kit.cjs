@@ -20,6 +20,8 @@ function serve(port = 0) {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     let file; try { file = path.resolve(root, '.' + decodeURIComponent(url.pathname)); } catch { return res.writeHead(400).end(); }
+    // A tela de teste do painel fica em /tests/: os caminhos ./assets/ do app apontam para a raiz, como em produção.
+    if (url.pathname.startsWith('/tests/assets/')) file = path.resolve(root, '.' + url.pathname.slice('/tests'.length));
     if (url.pathname === '/' ) file = path.join(root, 'catalogo.html');
     if (/^\/catalogo\/[^/]+\/?$/.test(url.pathname)) {
       res.writeHead(404, { 'Content-Type': types['.html'] });
@@ -61,6 +63,10 @@ function svgFor(pathname) {
   if (parts[0] === 'logo') return `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240"><rect width="240" height="240" rx="56" fill="#c23b6a"/><circle cx="120" cy="120" r="78" fill="none" stroke="#fbe7ee" stroke-width="5" opacity=".55"/><path d="M76 168 112 70h16l36 98h-20l-9-26H105l-9 26zm34-44h30l-15-46z" fill="#fff"/><circle cx="168" cy="72" r="8" fill="#ffd166"/></svg>`;
   if (parts[0] === 'cover') return `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="600" viewBox="0 0 1600 600"><rect width="1600" height="600" fill="#f7dbe5"/>${Array.from({ length: 26 }, (_, i) => `<circle cx="${(i * 197) % 1600}" cy="${(i * 113) % 600}" r="${40 + (i * 17) % 90}" fill="${['#f2b8cb', '#fbe7ee', '#e994b2', '#fff'][i % 4]}" opacity=".7"/>`).join('')}<path d="M0 470 C 400 400 800 560 1600 450 L1600 600 L0 600Z" fill="#e7a3bb" opacity=".6"/></svg>`;
   return art(parts[0], (parts[1] || '0').replace('.svg', ''));
+}
+// Captura parada: espera as entradas e transições terminarem (as que se repetem para sempre não contam).
+async function calm(page) {
+  await page.evaluate(() => Promise.race([Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished)), new Promise(done => setTimeout(done, 1500))]).then(() => 0));
 }
 async function interceptImages(page) {
   await page.setRequestInterception(true);
@@ -140,4 +146,4 @@ async function openAdmin(browser, base, { width = 390, height = 844, theme = 'li
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-module.exports = { root, serve, launch, openAdmin, openStore, interceptImages, svgFor, sleep };
+module.exports = { root, serve, launch, openAdmin, openStore, interceptImages, svgFor, sleep, calm };
