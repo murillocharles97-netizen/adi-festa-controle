@@ -224,3 +224,5 @@ ARQUIVOS.push('./css/online-orders.css?v=24228-loja','./js/online-orders-ui.js?v
 ARQUIVOS.push('./functions/src/shared/online-store.js?v=24242-loja','./js/online-store-ui.js?v=24242-loja','./css/online-store.css?v=24242-loja','./js/loja/template-studio.js?v=24242-loja','./js/loja/store-editor.js?v=24242-loja','./css/store-editor.css?v=24242-loja');
 // V242.43 (loja online): produto sem posição vai para o fim da vitrine, na loja pública, na prévia e na publicação.
 ARQUIVOS.push('./functions/src/shared/online-store.js?v=24243-ordem','./js/online-store-ui.js?v=24243-ordem','./js/catalogo-publico.js?v=24243-ordem');
+// Loja Online 2.0: estruturas Essencial, Shopping e Vitrine e o movimento delas (a loja só baixa quando usa uma estrutura 2.0).
+ARQUIVOS.push('./css/store-v2.css?v=loja2','./css/motion.css?v=loja2','./js/loja/motion.js?v=loja2','./js/loja/storefront-v2.js?v=loja2');

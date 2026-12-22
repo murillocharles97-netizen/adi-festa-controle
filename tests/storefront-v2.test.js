@@ -254,3 +254,52 @@ test('liberação: "Loja Online 2.0" exige templates e começa desligada', () =>
   assert.throws(() => grants.normalizeFeatures({ ...on, templates: false }), /exige/);
   assert.deepEqual(grants.normalizeFeatures({ storefront: true }), { storefront: true, bannerEditor: false, consumerAccess: false, onlineLoyalty: false, templates: false, storefront2: false }, 'painel anterior (sem a chave nova) continua aceito');
 });
+
+/* ---------- Etapa 2: loja pública das três estruturas ---------- */
+const fs = require('node:fs'), path = require('node:path');
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const NEW_FILES = ['css/store-v2.css', 'css/motion.css', 'js/loja/motion.js', 'js/loja/storefront-v2.js'];
+
+test('loja pública: só a loja com estrutura 2.0 baixa o código novo, e o pedido bate com o cache do app', () => {
+  const pilot = read('js/loja/storefront-pilot.js'), sw = read('service-worker.js');
+  const loads = [...pilot.matchAll(/import\('\.\/(motion|storefront-v2)\.js\?v=([\w-]+)'\)/g)];
+  assert.equal(loads.length, 2, 'dois módulos carregados sob demanda');
+  assert.match(pilot, /function ready\(\) \{[^\n]*if \(isV2\(\)\) return loadV2\(\);/, 'só a estrutura 2.0 chama loadV2');
+  assert.match(pilot, /const isV2 = \(\) => \{ const v = theme\(\); return !!v && T\.isV2\(v\.theme\.template\); \};/);
+  assert.equal((pilot.match(/(?<!function )loadV2\(\)/g) || []).length, 2, 'loadV2 só em ready() e rootAttrs() da loja 2.0');
+  const css = [...pilot.matchAll(/'\.\/(css\/(?:store-v2|motion)\.css\?v=[\w-]+)'/g)].map(m => m[1]);
+  const wanted = [...css, ...loads.map(m => `js/loja/${m[1]}.js?v=${m[2]}`)];
+  for (const url of wanted) assert.ok(sw.includes(`'./${url}'`), `cache do app com ${url}`);
+  assert.equal(wanted.length, 4);
+  const manifest = JSON.parse(read('public-site.manifest.json'));
+  const listed = JSON.stringify(manifest);
+  for (const file of NEW_FILES) assert.ok(listed.includes(`"${file}"`), `site público com ${file}`);
+});
+
+test('loja pública: as entradas da estrutura 2.0 ficam atrás de vitrine() e pilot.owns()', () => {
+  const pub = read('js/catalogo-publico.js');
+  assert.match(pub, /else if\(vitrine\(\)&&pilot\.owns\(\)\)body=pilot\.home\(/, 'página inicial da estrutura');
+  assert.match(pub, /if\(vitrine\(\)&&pilot\.owns\(\)\)return pilot\.footer\(\);/, 'rodapé da estrutura');
+  for (const call of ['pilot.painted(', 'pilot.paintCart(', 'pilot.added(']) {
+    const lines = pub.split(/\r?\n/).filter(l => l.includes(call));
+    assert.ok(lines.length, call);
+    for (const line of lines) assert.ok(line.split(call).slice(0, -1).every(part => /vitrine\(\)(&&|\))\s*(!?\(?)\s*$/.test(part.slice(-30))), `${call} protegido: ${line.trim().slice(0, 120)}`);
+  }
+  const v2 = read('js/loja/storefront-v2.js');
+  assert.match(v2, /closest\('\[data-s2\]:not\(\.sf\)'\)/, 'a raiz .sf[data-s2] não conta como botão de ação');
+  assert.doesNotMatch(v2, /startViewTransition/, 'sem View Transitions na loja (toques se perdem)');
+  for (const file of NEW_FILES) assert.doesNotMatch(read(file), /[^\r]\n/, `${file} em CRLF`);
+});
+
+test('cores 2.0 no escuro: preço e links legíveis no fundo, nos cartões e nas faixas suaves; templates anteriores iguais', () => {
+  for (const accent of ['#b4436c', '#c2185b', '#5b3cc4', '#1f6f5c', '#ffe600', '#0f9f94', '#111111', '#f5f5f5']) {
+    for (const id of T.V2_IDS) {
+      const v = T.vars({ template: id, colors: { accent } }).vars;
+      for (const bg of ['page', 'surface', 'soft']) assert.ok(T.contrast(v['--td-accentText'], v[`--td-${bg}`]) >= 4.5, `${id} ${accent}: destaque sobre ${bg} no escuro`);
+    }
+    for (const id of Object.keys(T.TEMPLATES)) {
+      const v = T.vars({ template: id, colors: { accent } }).vars;
+      if (v['--td-page'] !== v['--tl-page']) assert.equal(v['--td-accentText'], T.ensure(accent, v['--td-page'], 4.5), `${id} ${accent}: mesma conta de antes`);
+    }
+  }
+});

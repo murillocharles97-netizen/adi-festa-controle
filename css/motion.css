@@ -1,0 +1,122 @@
+/* VECONI Loja 2.0 — movimento reaproveitável.
+   Regras: só transform (scale/translate) e opacity; nada de animar tamanho, sombra grande ou filter.
+   Durações saem dos tokens e são multiplicadas por --mo-k (personalidade da estrutura).
+   Movimento reduzido: --mo-k vira 0, tudo fica instantâneo, e o JS não cria efeitos extras. */
+
+:root {
+  --mo-tap: 100ms;      /* resposta ao toque */
+  --mo-state: 180ms;    /* troca de estado */
+  --mo-swap: 220ms;     /* troca de conteúdo (categoria, prévia) */
+  --mo-screen: 280ms;   /* gaveta, ficha, ampliar */
+  --mo-step: 40ms;      /* passo de entrada em sequência (total <= 400ms) */
+  --mo-out: cubic-bezier(.2, .8, .2, 1);   /* entrada; mesma curva do tutorial atual */
+  --mo-in: cubic-bezier(.4, 0, 1, 1);      /* saída */
+  --mo-move: cubic-bezier(.4, 0, .2, 1);   /* deslocamento */
+  --mo-pop: cubic-bezier(.34, 1.56, .64, 1); /* só contador e selo */
+  --mo-k: 1;            /* multiplicador por estrutura */
+  --mo-lift: 1.03;      /* zoom da foto ao passar o mouse */
+  --mo-shift: 12px;     /* deslocamento lateral na troca de categoria */
+}
+[data-mo="a"] { --mo-k: .85; --mo-lift: 1.02; --mo-shift: 0px; }
+[data-mo="b"] { --mo-k: 1;   --mo-lift: 1.03; --mo-shift: 16px; }
+[data-mo="c"] { --mo-k: 1.15; --mo-lift: 1.04; --mo-shift: 10px; }
+@media (prefers-reduced-motion: reduce) { :root, [data-mo] { --mo-k: 0 !important; } }
+.mo-reduce, .mo-reduce [data-mo] { --mo-k: 0 !important; }
+
+/* 1. Toque: o botão afunda na hora e volta um pouco mais devagar. */
+.mo-press { transition: scale calc(var(--mo-tap) * 1.4 * var(--mo-k)) var(--mo-out); }
+.mo-press:active:not(:disabled) { scale: .96; transition-duration: calc(var(--mo-tap) * .6 * var(--mo-k)); }
+
+/* 2. Adicionar: o "+" vira a quantidade; o contador do carrinho pula quando o produto chega. */
+.mo-add { position: relative; overflow: hidden; }
+.mo-add > .mo-add-ic, .mo-add > .mo-add-qty { transition: opacity calc(var(--mo-state) * var(--mo-k)) var(--mo-out), scale calc(var(--mo-state) * var(--mo-k)) var(--mo-out); }
+.mo-add > .mo-add-qty { position: absolute; inset: 0; display: grid; place-items: center; opacity: 0; scale: .4; font-weight: 800; }
+.mo-add.has-qty > .mo-add-ic { opacity: 0; scale: .4; }
+.mo-add.has-qty > .mo-add-qty { opacity: 1; scale: 1; }
+.mo-ghost { position: fixed; left: 0; top: 0; z-index: 90; pointer-events: none; will-change: transform; } /* sem contain: paint, que cortaria o eixo Y do filho */
+.mo-ghost > i { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--mo-ghost-bg, #6d28d9) center / cover no-repeat; color: #fff; font: 800 13px/1 system-ui, sans-serif; font-style: normal; box-shadow: 0 6px 14px -6px rgba(20, 10, 40, .55); will-change: transform, opacity; }
+
+/* 3. Troca de conteúdo. Padrão: o conteúdo novo entra vivo (Web Animations) e já aceita toque.
+   View Transition só por opção (prévias do Studio e do assistente): o bloco fica intocável enquanto ela roda. */
+.mo-vt-scope { view-transition-name: none; }
+/* Durante a View Transition o bloco que troca não recebe toque (medido). Isto ao menos libera o resto da página. */
+::view-transition { pointer-events: none; }
+::view-transition-group(mo-swap) { animation-duration: calc(var(--mo-swap) * var(--mo-k)); }
+::view-transition-old(mo-swap) { animation: mo-out calc(90ms * var(--mo-k)) var(--mo-in) both; }
+::view-transition-new(mo-swap) { animation: mo-in calc(var(--mo-swap) * var(--mo-k)) var(--mo-out) both; }
+@keyframes mo-out { to { opacity: 0; } }
+@keyframes mo-in { from { opacity: 0; translate: var(--mo-dx, 0px) 6px; } }
+/* Marcador da aba ativa (estrutura C): barra fina, então scaleX não deforma. */
+.mo-ink { position: absolute; left: 0; bottom: 0; width: 100px; height: 2px; border-radius: 2px; background: currentColor; transform-origin: 0 50%; pointer-events: none; transition: transform calc(var(--mo-swap) * var(--mo-k)) var(--mo-move); }
+
+/* 4. Carrossel: rolagem nativa com encaixe; gesto, inércia e teclado vêm do navegador. */
+.mo-car-track, .mo-car-rail { position: relative; display: grid; grid-auto-flow: column; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.mo-car-track { grid-auto-columns: 100%; }
+.mo-car-track::-webkit-scrollbar, .mo-car-rail::-webkit-scrollbar { display: none; }
+.mo-car-track > * { scroll-snap-align: start; scroll-snap-stop: always; }
+/* trilho de produtos: sem snap-stop, o dedo pode passar vários de uma vez */
+.mo-car-rail > * { scroll-snap-align: start; }
+@media (prefers-reduced-motion: no-preference) { .mo-car-track, .mo-car-rail { scroll-behavior: smooth; } }
+.mo-reduce .mo-car-track, .mo-reduce .mo-car-rail { scroll-behavior: auto; }
+.mo-dot { position: relative; width: 24px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.mo-dot::before, .mo-dot::after { content: ""; position: absolute; left: 4px; right: 4px; top: 10px; height: 4px; border-radius: 2px; background: currentColor; opacity: .25; }
+.mo-dot::after { opacity: 0; transform: scaleX(0); transform-origin: 0 50%; }
+.mo-dot[aria-current="true"]::after { opacity: 1; transform: scaleX(1); transition: transform calc(var(--mo-state) * var(--mo-k)) var(--mo-out), opacity calc(var(--mo-state) * var(--mo-k)); }
+/* Progresso até o próximo banner: só enquanto a rotação automática está ativa. */
+.mo-car.is-playing .mo-dot[aria-current="true"]::after { transform: scaleX(0); animation: mo-progress var(--mo-interval, 6000ms) linear forwards; }
+.mo-car.is-held .mo-dot[aria-current="true"]::after { animation-play-state: paused; }
+@keyframes mo-progress { to { transform: scaleX(1); } }
+
+/* 5. Imagens: cor de fundo como espera (0 byte a mais), foto entra por opacidade quando carrega. */
+.mo-img { background: var(--mo-ph, #efeaf6); overflow: hidden; }
+.mo-img > img { transition: opacity calc(200ms * var(--mo-k)) var(--mo-out), scale calc(260ms * var(--mo-k)) var(--mo-out); }
+.mo-js .mo-img > img[loading="lazy"]:not(.is-ready) { opacity: 0; }
+.mo-js [data-mo="c"] .mo-img > img[loading="lazy"]:not(.is-ready) { scale: 1.03; }
+.mo-img > img.is-failed { visibility: hidden; }
+@media (hover: hover) and (pointer: fine) {
+  .mo-card:hover .mo-img > img.is-ready, .mo-card:hover .mo-img > img:not([loading]) { scale: var(--mo-lift); }
+}
+.mo-card:active .mo-img { scale: .985; transition: scale calc(var(--mo-tap) * var(--mo-k)) var(--mo-out); }
+
+/* 6. Entrada do destaque (estrutura C): a foto assenta e o texto sobe uma vez. Nunca repete. */
+.mo-hero-media > img { animation: mo-settle calc(var(--mo-screen) * 1.25 * var(--mo-k)) var(--mo-out) both; }
+.mo-hero-copy > * { animation: mo-rise calc(240ms * var(--mo-k)) var(--mo-out) both; animation-delay: calc(var(--i, 0) * var(--mo-step) * var(--mo-k)); }
+@keyframes mo-settle { from { scale: 1.04; } }
+@keyframes mo-rise { from { opacity: 0; translate: 0 10px; } }
+/* Parallax leve ligado à rolagem: roda fora da linha principal no Chrome; sem suporte, fica parado. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    html:not(.mo-reduce) .mo-parallax > img { animation: mo-settle calc(var(--mo-screen) * 1.25 * var(--mo-k)) var(--mo-out) both, mo-drift linear both; animation-timeline: auto, view(); animation-range: normal, exit 0% exit 100%; }
+    html:not(.mo-reduce) [data-mo="c"] .mo-reveal { animation: mo-reveal linear both; animation-timeline: view(); animation-range: entry 0% entry 30%; }
+  }
+}
+@keyframes mo-drift { to { translate: 0 8%; } }
+@keyframes mo-reveal { from { opacity: .6; translate: 0 12px; } }
+
+/* 7. Gaveta, ficha e ampliar. */
+.mo-sheet-in { animation: mo-sheet calc(var(--mo-screen) * var(--mo-k)) var(--mo-out) both; }
+.mo-sheet-out { animation: mo-sheet calc(var(--mo-screen) * .7 * var(--mo-k)) var(--mo-in) reverse both; }
+@keyframes mo-sheet { from { opacity: .4; translate: var(--mo-from, 100%) 0; } }
+.mo-fade-in { animation: mo-in-plain calc(var(--mo-state) * var(--mo-k)) var(--mo-out) both; }
+@keyframes mo-in-plain { from { opacity: 0; } }
+dialog.mo-zoom::backdrop { background: rgba(12, 8, 24, .78); animation: mo-in-plain calc(var(--mo-state) * var(--mo-k)) var(--mo-out) both; }
+
+/* 8. Confirmação (Studio, assistente): o visto aparece só depois do servidor responder. */
+.mo-check { display: inline-grid; place-items: center; }
+.mo-check.is-on { animation: mo-pop calc(var(--mo-state) * var(--mo-k)) var(--mo-pop) both; }
+@keyframes mo-pop { from { opacity: 0; scale: .4; } }
+
+/* Utilitário de leitor de tela. */
+.mo-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* Movimento reduzido: além do --mo-k 0, desliga o que é só enfeite. */
+@media (prefers-reduced-motion: reduce) {
+  .mo-ghost { display: none; }
+  .mo-car.is-playing .mo-dot[aria-current="true"]::after { animation: none; transform: scaleX(1); }
+  .mo-hero-media > img, .mo-hero-copy > * { animation: none; }
+  .mo-card:hover .mo-img > img { scale: 1 !important; }
+}
+.mo-reduce .mo-ghost { display: none; }
+.mo-reduce .mo-car.is-playing .mo-dot[aria-current="true"]::after { animation: none; transform: scaleX(1); }
+.mo-reduce .mo-hero-media > img, .mo-reduce .mo-hero-copy > * { animation: none; }
+.mo-reduce .mo-card:hover .mo-img > img, .mo-reduce .mo-card:active .mo-img { scale: 1 !important; }

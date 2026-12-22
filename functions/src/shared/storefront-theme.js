@@ -50,7 +50,7 @@
     shopping:Object.freeze({id:'shopping',name:'Shopping',v2:true,about:'Banners em carrossel, categorias com foto, mais vendidos e uma vitrine por departamento.',
       font:'moderna',density:'compacta',header:{logo:'livre',name:true,align:'inicio',nav:'faixa',mobileNav:'fotos'},card:{size:'m',style:'elevado',ratio:'paisagem',fit:'cover',info:{stock:true,options:true,desc:false},button:'sacola',radius:'suave',stockHint:true},price:'destaque',points:'junto',dark:'auto'}),
     marca:Object.freeze({id:'marca',name:'Vitrine',v2:true,about:'Loja de marca: abertura com foto grande, coleções em destaque, seleção da loja e a sua história.',
-      font:'classica',density:'arejada',header:{logo:'livre',name:true,align:'centro',nav:'links',mobileNav:'icones'},card:{size:'m',style:'plano',ratio:'retrato',fit:'cover',info:{stock:true,options:true,desc:false},button:'sacola',radius:'redondo',stockHint:true},price:'simples',points:'junto',dark:'auto'})
+      font:'moderna',density:'arejada',header:{logo:'livre',name:true,align:'centro',nav:'links',mobileNav:'icones'},card:{size:'m',style:'plano',ratio:'retrato',fit:'cover',info:{stock:true,options:true,desc:false},button:'sacola',radius:'redondo',stockHint:true},price:'simples',points:'junto',dark:'auto'})
   });
   // Estruturas da Loja 2.0 e os templates anteriores (que continuam valendo, com o rótulo "Modelos anteriores").
   const ALL=Object.freeze({...TEMPLATES,...STRUCTURES}),V2_IDS=Object.freeze(Object.keys(STRUCTURES)),LEGACY_IDS=Object.freeze(Object.keys(TEMPLATES));
@@ -304,6 +304,8 @@
     const darkSet=dark||t.dark==='claro'?light:{page:dpage,surface:dsurf,well:mix(dpage,PAPER,0.1),line:mix(dpage,PAPER,0.17),ink:'#f4f5f7',text:'#e6e8ec',text2:ensure('#a6adb8',dpage,4.5),
       accent:ensure(c.accent,dpage,3),onAccent:readable(ensure(c.accent,dpage,3)),accentText:ensure(c.accent,dpage,4.5),header:dhead,onHeader:readable(dhead),headerMuted:muted(readable(dhead),dhead),
       ...(v2?tones(ensure(c.accent,dpage,3),dpage):{})};
+    // Loja 2.0 no escuro: preço e links em cor de destaque aparecem também sobre cartões e faixas suaves, mais claros que o fundo.
+    if(v2&&darkSet!==light){const bg=[darkSet.page,darkSet.surface,darkSet.soft].reduce((a,b)=>lum(b)>lum(a)?b:a);darkSet.accentText=ensure(c.accent,bg,4.5);}
     const [ff,fw,ls]=FONTS[t.font],[gap,sec]=DENSITY[t.density],[col,mcol]=SIZES[t.card.size],r=RATIOS[t.card.ratio];
     const out={'--t-font':ff,'--t-font-w':fw,'--t-font-ls':ls,'--t-gap':gap+'px','--t-sec':sec+'px','--t-col':col+'px','--t-mcol':mcol,'--t-ratio':r.css,'--t-ratio-n':r.n,'--t-fit':t.card.fit};
     for(const [k,v] of Object.entries(light))out['--tl-'+k]=v;

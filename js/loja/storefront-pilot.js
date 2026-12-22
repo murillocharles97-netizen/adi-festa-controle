@@ -6,6 +6,8 @@ import '../../functions/src/shared/storefront-theme.js?v=24230-studio';
 const B = window.StoreBanners;
 const T = window.StorefrontTheme;
 const TPL_CSS = { base: './css/store-templates.css?v=24230-studio', essencial: './css/store-tpl-essencial.css?v=24228-loja', criativo: './css/store-tpl-criativo.css?v=24228-loja', imersivo: './css/store-tpl-imersivo.css?v=24225-enq' };
+// Loja 2.0 (Essencial, Shopping e Vitrine): CSS, movimento e desenho próprios, baixados só por essas lojas.
+const V2_CSS = './css/store-v2.css?v=loja2', MOTION_CSS = './css/motion.css?v=loja2';
 const cssLoads = new Map();
 // Só o CSS do template em uso é baixado. A primeira pintura espera o arquivo (no máximo 1,5 s) para não piscar sem estilo.
 function loadCss(href) {
@@ -103,9 +105,20 @@ export function createPilot(api) {
   const designed = () => { const l = cat()?.storefrontLayout; return l?.version === 2 && l.theme ? l : null; };
   let look = null;
   function theme() { const l = designed(); if (!l) return null; if (look?.src !== l.theme) look = { src: l.theme, ...T.vars(l.theme) }; return look; }
-  function ready() { const v = theme(); return v ? Promise.all([loadCss(TPL_CSS.base), loadCss(TPL_CSS[v.theme.template])]) : Promise.resolve(); }
+  const isV2 = () => { const v = theme(); return !!v && T.isV2(v.theme.template); };
+  let v2 = null, v2Loading = null;
+  // A estrutura 2.0 desenha a página inteira da loja; sem ela (arquivo não chegou), a loja segue com o desenho dos templates.
+  const owns = () => !!v2 && isV2();
+  function loadV2() {
+    v2Loading ||= Promise.all([loadCss(V2_CSS), loadCss(MOTION_CSS), import('./motion.js?v=loja2'), import('./storefront-v2.js?v=loja2')])
+      .then(([, , , m]) => { v2 = m.createStructure({ api, T, B, theme, designed, collections, members, homeSections, photo, layout, bannerContext, bannerBlock, loyaltyBlock, cardBadge, cardExtra, cardPoints, accountButtons }); return v2; })
+      .catch(error => { console.warn('[Loja 2.0]', error?.message); v2Loading = null; return null; });
+    return v2Loading;
+  }
+  function ready() { const v = theme(); if (!v) return Promise.resolve(); if (isV2()) return loadV2(); return Promise.all([loadCss(TPL_CSS.base), loadCss(TPL_CSS[v.theme.template])]); }
   function rootAttrs() {
     const v = theme(); if (!v) return '';
+    if (isV2()) { if (v2) return v2.rootAttrs(); void loadV2().then(m => m && api.render()); return ''; }
     void ready();
     const t = v.theme, info = t.card.info;
     return ` data-tpl="${t.template}" data-card="${t.card.style}" data-size="${t.card.size}" data-font="${t.font}" data-logo="${t.header.logo}" data-align="${t.header.align}" data-price="${t.price}" data-points="${t.points}" data-dark="${t.dark}"${v.darkPage ? ' data-page="dark"' : ''}${info.stock ? '' : ' data-hide-stock'}${info.options ? '' : ' data-hide-options'}`;
@@ -176,6 +189,7 @@ export function createPilot(api) {
   }
   // Página inicial montada pelas seções do template. ctx: card(), visible() (lotes), featured e sortItems da loja.
   function home(ctx) {
+    if (owns()) return v2.home(ctx);
     const category = api.category();
     if (category) {
       const c = collections().find(x => `col:${x.id}` === category);
@@ -200,21 +214,26 @@ export function createPilot(api) {
   }
 
   /* ---------- Cabeçalho, banners e cards ---------- */
-  function header() {
-    const c = cat(), name = c.publicName || 'Loja', n = api.count(), secs = theme() ? menu() : api.sections(), q = api.query(), category = api.category();
-    const t = theme()?.theme, plain = t && c.logoUrl && t.header.logo === 'livre';
-    const logo = c.logoUrl ? `<img src="${esc(c.logoUrl)}" alt="${plain && !t.header.name ? esc(name) : ''}">` : `<span>${esc(api.initials(name))}</span>`;
+  // Saldo de pontos e conta do cliente (só com o acesso do cliente ligado). A estrutura 2.0 usa os mesmos botões.
+  function accountButtons() {
     const chip = loyalty() && s.customer && Number.isFinite(s.wallet?.availablePoints)
       ? `<button type="button" class="vt-pts" data-pilot="account" data-tab="pontos" aria-label="Seu saldo: ${pts(s.wallet.availablePoints)}">${ICON.coin}<span>${pts(s.wallet.availablePoints)}</span></button>` : '';
     const who = !access() ? '' : s.customer
       ? `<button type="button" class="vt-login" data-pilot="account" aria-label="Minha conta">${ICON.user}<span>${esc(s.customer.firstName || 'Minha conta')}</span></button>`
       : `<button type="button" class="vt-login" data-pilot="login">${ICON.user}<span>Entrar</span></button>`;
+    return chip + who;
+  }
+  function header() {
+    if (owns()) return v2.header();
+    const c = cat(), name = c.publicName || 'Loja', n = api.count(), secs = theme() ? menu() : api.sections(), q = api.query(), category = api.category();
+    const t = theme()?.theme, plain = t && c.logoUrl && t.header.logo === 'livre';
+    const logo = c.logoUrl ? `<img src="${esc(c.logoUrl)}" alt="${plain && !t.header.name ? esc(name) : ''}">` : `<span>${esc(api.initials(name))}</span>`;
     const searching = s.searchOpen || !!q;
     return `<header class="vt-top${searching ? ' is-search' : ''}"><div class="vt-wrap"><div class="vt-row">
       <span class="vt-brand"><span class="vt-logo">${logo}</span><span class="vt-name${t && !t.header.name && c.logoUrl ? ' sf-sr' : ''}">${esc(name)}</span></span>
       <label class="vt-search">${I.search}<span class="sf-sr">Buscar produtos</span><input type="search" id="sf-search" value="${esc(q)}" placeholder="Buscar em ${esc(name)}" autocomplete="off" enterkeyhint="search"></label>
       <button type="button" class="vt-icon vt-m" data-pilot="search" aria-label="${searching ? 'Fechar busca' : 'Buscar'}" aria-expanded="${searching}">${searching ? I.x : I.search}</button>
-      ${chip}${who}
+      ${accountButtons()}
       <button type="button" class="vt-icon sf-cart-btn" data-go="cart" aria-label="${n ? `Ver sacola com ${n} ${n === 1 ? 'item' : 'itens'}` : 'Sacola vazia'}">${I.bag}<span class="sf-cart-n" ${n ? '' : 'hidden'}>${n > 99 ? '99+' : n}</span></button>
     </div>${secs.length > 1 ? `<nav class="sf-cats vt-cats" aria-label="Categorias" ${q ? 'hidden' : ''}><button type="button" data-cat="" aria-pressed="${!category}">Tudo</button>${secs.map(x => `<button type="button" data-cat="${esc(x.key)}" aria-pressed="${category === x.key}">${esc(x.name)}</button>`).join('')}</nav>` : ''}</div></header>`;
   }
@@ -238,6 +257,7 @@ export function createPilot(api) {
   }
   // slot "top": acima da vitrine (padrão). Com template, os banners podem ir para outra posição da página ("main").
   function banners(slot = 'top') {
+    if (owns()) return '';
     let sec = null;
     if (designed()) { const list = homeSections(), i = list.findIndex(s => s.type === 'banners'); if (i < 0 || (i === 0) !== (slot === 'top')) return ''; sec = list[i]; }
     // Banners colocados em um bloco próprio (entre as seções) saem do carrossel, mesmo com o bloco oculto.
@@ -260,6 +280,7 @@ export function createPilot(api) {
   }
   function setupRails() {
     s.timers.forEach(clearInterval); s.timers = [];
+    if (owns()) return v2.setup();
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     api.root.querySelectorAll('.sb-rail').forEach(rail => {
       const dots = rail.nextElementSibling?.classList.contains('sb-dots') ? rail.nextElementSibling : null;
@@ -278,8 +299,9 @@ export function createPilot(api) {
   function bannerClick(link) {
     const [, type, raw] = (link.getAttribute('href') || '').split(':'), id = decodeURIComponent(raw || '');
     if (type === 'product') { const item = cat().items.find(i => (i.productId || i.id) === id); if (item) api.openSheet(item.id, link); return; }
-    if (type === 'category') return api.setCategory(id);
+    if (type === 'category') return owns() ? v2.select(id) : api.setCategory(id);
     if (type === 'loyalty') { if (s.customer) { s.tab = 'pontos'; api.go('account'); } else if (access()) api.go('login'); return; }
+    if (owns()) return v2.showAll();
     api.setCategory('');
     const main = api.root.querySelector('#sf-main'); main?.scrollIntoView({ block: 'start' }); main?.focus({ preventScroll: true });
   }
@@ -412,6 +434,7 @@ export function createPilot(api) {
       else if (internal) bannerClick(banner);
       return true;
     }
+    if (owns() && v2.onClick(event)) return true;
     const b = t.closest('[data-pilot]'); if (!b) return false;
     const act = b.dataset.pilot;
     if (act === 'search') { s.searchOpen = !(s.searchOpen || api.query()); if (!s.searchOpen) api.clearSearch(); api.render(); if (s.searchOpen) api.root.querySelector('#sf-search')?.focus(); return true; }
@@ -458,5 +481,7 @@ export function createPilot(api) {
   }
   return { init, header, banners, setupRails, cardPoints, loginView, accountView, cartPanel, onClick, onSubmit, refreshWallet,
     ready, rootAttrs, rootStyle, composes, home, photo, cardBadge, cardExtra,
+    // Loja 2.0: a estrutura cuida da página, do rodapé, dos botões de adicionar e do movimento.
+    owns, footer: () => owns() ? v2.footer() : '', painted: () => owns() && v2.painted(), paintCart: id => owns() && v2.paintCart(id), added: (item, btn, variant) => owns() && v2.added(item, btn, variant),
     reset: () => { s.auth = 'login'; s.error = ''; } };
 }

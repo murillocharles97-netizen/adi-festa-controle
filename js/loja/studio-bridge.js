@@ -17,8 +17,8 @@ export function createStudioBridge({ root, post }) {
 
   // Cabeçalho e rodapé são estruturais: marcados aqui, sem mudar o HTML da loja publicada.
   function tag() {
-    root.querySelector('header.vt-top')?.setAttribute('data-block', 'header');
-    root.querySelector('footer.sf-footer')?.setAttribute('data-block', 'footer');
+    root.querySelector('header.vt-top, header.s2-hd')?.setAttribute('data-block', 'header');
+    root.querySelector('footer.sf-footer, footer.s2-ft')?.setAttribute('data-block', 'footer');
     root.querySelectorAll('[data-block]').forEach(el => {
       const id = el.dataset.block;
       if (id === selected) { el.setAttribute('data-vs-sel', ''); el.setAttribute('data-vs-label', labels[id] || ''); }
@@ -27,7 +27,7 @@ export function createStudioBridge({ root, post }) {
   }
   // Rola só a prévia (scrollIntoView também rolaria a página do painel que contém o iframe), parando abaixo do cabeçalho fixo.
   function reveal(el) {
-    const r = el.getBoundingClientRect(), top = (root.querySelector('header.vt-top')?.offsetHeight || 0) + 12;
+    const r = el.getBoundingClientRect(), top = (root.querySelector('header.vt-top, header.s2-hd')?.offsetHeight || 0) + 12;
     // Salto direto: uma rolagem suave seria interrompida pela próxima atualização da prévia.
     scrollTo({ top: Math.max(0, scrollY + r.top - Math.max(top, (innerHeight - r.height) / 2)), behavior: 'instant' });
   }
@@ -45,7 +45,7 @@ export function createStudioBridge({ root, post }) {
     event.preventDefault(); event.stopPropagation();
     // Foto: com o bloco já selecionado, o clique abre o editor de enquadramento; antes disso, só seleciona o bloco.
     const img = block.dataset.block === selected ? event.target.closest('.sf-card-img') : null, card = img?.closest('[data-item]');
-    const place = card && block.matches('.tp-featured') ? 'destaque' : 'loja';
+    const place = card && block.matches('.tp-featured, .s2-featured') ? 'destaque' : 'loja';
     post({ type: 'veconi-studio-select', block: block.dataset.block, ...(card ? { item: card.dataset.item, place } : {}) });
   }, true);
   return {
