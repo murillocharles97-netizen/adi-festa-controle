@@ -16,7 +16,9 @@ const KIND = {
   header: ['Cabeçalho', 'panel-top'], footer: ['Rodapé', 'panel-bottom'],
   banners: ['Carrossel de banners', 'gallery-horizontal'], banner: ['Banner', 'image'],
   featured: ['Destaques', 'star'], categories: ['Categorias em blocos', 'layout-grid'],
-  collection: ['Categoria', 'tag'], all: ['Todos os produtos', 'grid-3x3'], loyalty: ['Programa de fidelidade', 'gift']
+  collection: ['Categoria', 'tag'], all: ['Todos os produtos', 'grid-3x3'], loyalty: ['Programa de fidelidade', 'gift'],
+  // Loja 2.0
+  strip: ['Faixa de aviso', 'megaphone'], bestsellers: ['Mais vendidos', 'trending-up'], spotlights: ['Coleções em destaque', 'layout-panel-left'], story: ['Sobre a loja', 'book-open']
 };
 // Medidas reais do componente de banner em cada tamanho (css/store-templates.css). A mesma imagem serve aos dois aparelhos.
 const SIZES = {
@@ -25,12 +27,16 @@ const SIZES = {
   faixa: { name: 'Faixa', phone: [4, 1], desk: [8, 1], img: '1600 × 400 px', tip: 'Recado curto, como frete ou horário. Use pouco texto na imagem.' }
 };
 const DEFAULT_SECTIONS = [{ id: 's-banners', type: 'banners', title: '', hidden: false }, { id: 's-featured', type: 'featured', title: '', hidden: false }, { id: 's-all', type: 'all', title: '', hidden: false }];
-const PRODUCT_SECTIONS = new Set(['featured', 'collection', 'all']);
+const PRODUCT_SECTIONS = new Set(['featured', 'collection', 'all', 'bestsellers']);
+// Seções de página (não de produtos): só aceitam onde aparecem, largura, altura e proporção (mesma regra do servidor).
+const LAYOUT_LOOK = new Set(['banners', 'banner', 'strip', 'spotlights', 'story']);
+// Modo rápido (celular, Loja 2.0): seis atalhos e gavetas curtas sobre a prévia. O editor completo continua nas outras abas.
+const QUICK = [['colors', 'Cores e logo', 'palette'], ['opening', 'Abertura', 'gallery-horizontal'], ['sections', 'Seções', 'rows-3'], ['cards', 'Cartões', 'layout-grid'], ['cats', 'Categorias', 'tag'], ['devices', 'Celular e computador', 'monitor-smartphone']];
 const isTyping = el => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
 export function createStoreEditor(api) {
   const { esc, icon } = api, S = api.studio, P = S.parts;
-  const ui = { sel: '', pane: 'preview', device: 'phone', undo: [], typed: false, host: null, frame: null, canvas: null, insp: false, drag: null, observer: null, layout: null };
+  const ui = { drawer: '', quickSeen: false, sel: '', pane: 'preview', device: 'phone', undo: [], typed: false, host: null, frame: null, canvas: null, insp: false, drag: null, observer: null, layout: null };
   // Tablet: os ajustes ocupam o lugar da lista, ao lado da prévia (mesma regra do css/store-editor.css).
   const swapsList = () => matchMedia('(min-width: 768px) and (max-width: 1023px), (min-width: 768px) and (max-width: 1199px) and (pointer: coarse)').matches;
   const L = () => api.layout();
@@ -43,6 +49,8 @@ export function createStoreEditor(api) {
   const secs = () => (Array.isArray(L().sections) && L().sections.length ? L().sections : DEFAULT_SECTIONS);
   const find = id => secs().find(s => s.id === id);
   const loyaltyOn = () => api.pilot().onlineLoyalty === true;
+  const v2 = () => T.isV2(th()?.template);
+  const phone = () => matchMedia('(max-width: 767px)').matches;
   const placed = () => new Set(secs().filter(s => s.type === 'banner').map(s => s.banner));
 
   /* ---------- Nomes ---------- */
@@ -59,6 +67,9 @@ export function createStoreEditor(api) {
     if (s.type === 'collection') return 'Categoria de produtos';
     if (s.type === 'banners') { const n = bannersOf().filter(b => !placed().has(b.id)).length; return n ? `${n} ${n === 1 ? 'banner' : 'banners'}` : 'Sem banners'; }
     if (s.type === 'featured' && L().featured === false) return 'Destaques desligados';
+    if (s.type === 'strip') return String(s.text || '').trim() ? 'Faixa de aviso' : 'Faixa automática';
+    if (s.type === 'bestsellers') { const ex = new Set(s.exclude || []), n = (L().rank || []).filter(id => !ex.has(id)).length; return n >= T.RANK.minItems ? `Mais vendidos · ${n} produtos` : 'Aparece quando houver vendas'; }
+    if (s.type === 'spotlights') { const n = (s.collections || []).length; return n ? `${n} ${n === 1 ? 'coleção' : 'coleções'}` : 'Coleções com foto, automático'; }
     return KIND[s.type]?.[0] || '';
   }
   const labelOf = id => (id === 'header' ? 'Cabeçalho' : id === 'footer' ? 'Rodapé' : nameOf(find(id)));
@@ -75,7 +86,7 @@ export function createStoreEditor(api) {
     if (!Array.isArray(L().sections) || !L().sections.length) L().sections = structuredClone(DEFAULT_SECTIONS);
     fn(L());
     P.save();
-    paintTree(); paintBar();
+    paintTree(); paintBar(); if (ui.drawer) paintQuick();
     if (!keepInspector) paintInspector(); else syncLabels();
     return true;
   }
@@ -96,8 +107,17 @@ export function createStoreEditor(api) {
   function setSec(id, patch, opts) { return change(() => { const s = find(id); if (s) Object.assign(s, patch); }, opts); }
 
   /* ---------- Blocos: mover, esconder, duplicar, excluir, adicionar ---------- */
+  // Reordenar desliza as linhas até o lugar novo (lista e gaveta do modo rápido). Sem animação com movimento reduzido.
+  function flipRows(mutate) {
+    const rows = () => ui.host ? [...ui.host.querySelectorAll('[data-se-region="tree"] .se-row[data-id], [data-se-region="drawer"] .se-row[data-id]')] : [];
+    const key = r => (r.closest('[data-se-region]')?.dataset.seRegion || '') + ':' + r.dataset.id;
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches, before = still ? null : new Map(rows().map(r => [key(r), r.getBoundingClientRect().top]));
+    mutate();
+    if (!before) return;
+    for (const r of rows()) { const y = before.get(key(r)); if (y == null || !r.animate) continue; const dy = y - r.getBoundingClientRect().top; if (Math.abs(dy) > 1) r.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2, .7, .2, 1)' }); }
+  }
   function move(id, to) {
-    change(l => { const list = [...l.sections], from = list.findIndex(s => s.id === id); if (from < 0 || to < 0 || to >= list.length || to === from) return; const [x] = list.splice(from, 1); list.splice(to, 0, x); l.sections = list; });
+    flipRows(() => change(l => { const list = [...l.sections], from = list.findIndex(s => s.id === id); if (from < 0 || to < 0 || to >= list.length || to === from) return; const [x] = list.splice(from, 1); list.splice(to, 0, x); l.sections = list; }));
     focusRow(id);
   }
   function toggleHidden(id) {
@@ -148,7 +168,8 @@ export function createStoreEditor(api) {
       const id = kind.slice(4), sec = { id: uid('s-banner'), type: 'banner', title: '', hidden: false, banner: id, size: 'medio' };
       change(() => insertAt(sec)); select(sec.id, { scroll: true }); api.toast('Banner saiu do carrossel e virou um bloco próprio.'); return;
     }
-    const sec = kind.startsWith('c:') ? { id: uid('s-' + kind.slice(2)), type: 'collection', title: '', hidden: false, collection: kind.slice(2) } : { id: uid('s-' + kind), type: kind, title: '', hidden: false };
+    const own = { strip: { text: '' }, bestsellers: { exclude: [] }, spotlights: { collections: [] }, story: { text: '', button: 'whatsapp' } }[kind] || {};
+    const sec = kind.startsWith('c:') ? { id: uid('s-' + kind.slice(2)), type: 'collection', title: '', hidden: false, collection: kind.slice(2) } : { id: uid('s-' + kind), type: kind, title: '', hidden: false, ...own };
     change(l => { insertAt(sec); if (kind === 'featured') l.featured = true; });
     select(sec.id, { scroll: true }); api.toast(`${nameOf(find(sec.id))} adicionado.`);
   }
@@ -161,6 +182,10 @@ export function createStoreEditor(api) {
       ['Banner entre as seções', models.map(([m, n, h]) => opt('model:' + m, 'image-plus', n, h)).join('') + free.map(b => opt('use:' + b.id, 'image', `Usar “${b.title || B.MODELS[b.model].name}”`, 'Tira este banner do carrossel')).join('')],
       ['Produtos', [!have.has('featured') && opt('featured', 'star', 'Destaques', 'Produtos marcados com estrela'), ...cols().filter(c => !have.has('c:' + c.id)).map(c => opt('c:' + c.id, 'tag', c.name, 'Categoria da loja')), !have.has('all') && opt('all', 'grid-3x3', 'Todos os produtos', 'Lista completa, com filtros')].filter(Boolean).join('')],
       ['Outros', [!have.has('banners') && opt('banners', 'gallery-horizontal', 'Carrossel de banners', 'Banners que passam sozinhos'), !have.has('categories') && opt('categories', 'layout-grid', 'Categorias em blocos', 'Atalhos com foto para cada categoria'), loyaltyOn() && !have.has('loyalty') && opt('loyalty', 'gift', 'Programa de fidelidade', 'Convite para usar os pontos')].filter(Boolean).join('')]
+      , ...(v2() ? [['Seções da página', [!have.has('strip') && opt('strip', 'megaphone', 'Faixa de aviso', 'Retirada, entrega ou um recado curto'),
+        !have.has('bestsellers') && opt('bestsellers', 'trending-up', 'Mais vendidos', (L().rank || []).length >= T.RANK.minItems ? 'Ranking real das vendas' : `Precisa de vendas: ${T.RANK.minItems} produtos com ${T.RANK.minSales} vendas em ${T.RANK.days} dias`),
+        !have.has('spotlights') && opt('spotlights', 'layout-panel-left', 'Coleções em destaque', 'Até 3 categorias com foto grande'),
+        !have.has('story') && opt('story', 'book-open', 'Sobre a loja', 'Texto da loja com foto e WhatsApp')].filter(Boolean).join('')]] : [])
     ].filter(([, h]) => h);
     const where = ui.sel && find(ui.sel) ? `Entra logo abaixo de “${esc(nameOf(find(ui.sel)))}”.` : 'Entra no fim da página, antes do rodapé.';
     P.dialog(`<header class="ts-dlg-head"><div><h2>Adicionar bloco</h2><p>${where}</p></div><button type="button" class="lo-icon-btn" data-dlg="close" aria-label="Fechar">${icon('x')}</button></header>
@@ -181,7 +206,7 @@ export function createStoreEditor(api) {
 
   /* ---------- Seleção (lista e prévia) ---------- */
   function select(id, { scroll = false, from = 'tree' } = {}) {
-    ui.sel = id || '';
+    ui.sel = id || ''; ui.drawer = '';
     if (ui.sel && from === 'tree') ui.pane = matchMedia('(max-width: 767px)').matches ? 'settings' : ui.pane;
     ui.insp = !!ui.sel;
     paintTree(); paintInspector(); setPane(ui.pane);
@@ -225,9 +250,10 @@ export function createStoreEditor(api) {
       <div class="se-tree-acts"><button type="button" class="lo-btn lo-btn-primary se-add-btn" data-se="add"${dis()}>${icon('plus')}<span>Adicionar bloco</span></button><button type="button" class="lo-btn lo-btn-quiet" data-se="cols">${icon('tag')}<span>Categorias da loja</span></button></div>`;
   }
   // Controles do inspetor: "Padrão" deixa a seção seguir o template (nada é gravado).
-  function seg(label, key, choices, value, inherit, hint = '') {
-    const opts = [['', inherit ? `Padrão` : 'Padrão'], ...Object.entries(choices)];
-    return `<div class="se-field"><span class="se-label">${label}${hint ? `<small>${hint}</small>` : ''}</span><div class="ts-seg se-seg" role="radiogroup" aria-label="${esc(label)}">${opts.map(([v, n]) => `<button type="button" role="radio" aria-checked="${String(value ?? '') === String(v)}" data-se="look" data-k="${key}" data-v="${esc(v)}"${v === '' && inherit ? ` title="Do template: ${esc(inherit)}"` : ''}${dis()}>${esc(n)}</button>`).join('')}</div></div>`;
+  function seg(label, key, choices, value, inherit, hint = '', id = '') {
+    // 'Os dois' já é o padrão de onde a seção aparece: não repete a mesma escolha com outro nome.
+    const both = inherit === 'Os dois', opts = [['', both ? 'Os dois' : 'Padrão'], ...Object.entries(choices).filter(([v]) => !(both && v === 'todos'))];
+    return `<div class="se-field"><span class="se-label">${label}${hint ? `<small>${hint}</small>` : ''}</span><div class="ts-seg se-seg" role="radiogroup" aria-label="${esc(label)}">${opts.map(([v, n]) => `<button type="button" role="radio" aria-checked="${String(value ?? '') === String(v)}" data-se="look" data-k="${key}" data-v="${esc(v)}"${id ? ` data-id="${esc(id)}"` : ''}${v === '' && inherit ? ` title="Do template: ${esc(inherit)}"` : ''}${dis()}>${esc(n)}</button>`).join('')}</div></div>`;
   }
   const group = (title, body, open = true) => `<details class="se-group"${open ? ' open' : ''}><summary><b>${title}</b>${icon('chevron-down')}</summary><div class="se-group-body">${body}</div></details>`;
   const visToggle = s => `<label class="lo-toggle ts-toggle se-vis"><input type="checkbox" data-se-vis="${esc(s.id)}" ${hiddenOf(s) ? '' : 'checked'}${dis()}${s.type === 'loyalty' && !loyaltyOn() ? ' disabled' : ''}><span class="lo-switch" aria-hidden="true"></span><span><b>Mostrar na loja</b><small>${s.type === 'loyalty' && !loyaltyOn() ? 'O programa de fidelidade está desligado nesta loja.' : 'Se ocultar, o bloco continua guardado no rascunho.'}</small></span></label>`;
@@ -235,7 +261,8 @@ export function createStoreEditor(api) {
   function lookGroups(s) {
     const k = s.look || {}, t = th() || {}, prod = PRODUCT_SECTIONS.has(s.type);
     const titleG = group('Título', `${seg('Fonte', 'font', T.CHOICES.font, k.font, T.CHOICES.font[t.font])}${seg('Tamanho', 'tsize', T.LOOK.tsize, k.tsize, 'Médio')}${seg('Peso', 'weight', T.LOOK.weight, k.weight, 'do template')}${seg('Alinhamento', 'align', T.LOOK.align, k.align, 'do template')}`);
-    const prodG = prod ? group('Produtos', `${seg('Exibição', 'display', T.LOOK.display, k.display, 'do template')}
+    const display = s.type === 'collection' && v2() ? T.LOOK.display : { grade: T.LOOK.display.grade, carrossel: T.LOOK.display.carrossel };
+    const prodG = prod ? group('Produtos', `${seg('Exibição', 'display', display, k.display, 'do template', s.type === 'collection' && v2() ? 'Painel: foto grande da categoria ao lado dos produtos.' : '')}
       ${seg('Por linha no celular', 'colsM', Object.fromEntries(T.COLS_M.map(n => [n, String(n)])), k.colsM, 'automático')}
       ${seg('Por linha no computador', 'colsD', Object.fromEntries(T.COLS_D.map(n => [n, String(n)])), k.colsD, 'automático', 'Sem escolha, a loja encaixa quantos couberem.')}
       ${seg('Tamanho do card', 'card', T.CHOICES.size, k.card, T.CHOICES.size[t.card?.size])}${seg('Proporção da imagem', 'ratio', T.CHOICES.ratio, k.ratio, T.CHOICES.ratio[t.card?.ratio])}
@@ -244,8 +271,19 @@ export function createStoreEditor(api) {
     const spaceG = group('Espaço e fundo', `${seg('Espaçamento', 'gap', T.CHOICES.density, k.gap, T.CHOICES.density[t.density])}
       <div class="se-field"><span class="se-label">Cor de fundo<small>O texto se ajusta para continuar legível.</small></span><div class="se-bg"><label class="se-swatch"><input type="color" data-se-bg="${esc(s.id)}" value="${esc(bg || '#f4f7f7')}"${dis()}><span>${bg ? esc(bg) : 'Sem fundo'}</span></label>${bg ? `<button type="button" class="lo-btn lo-btn-quiet lo-btn-sm" data-se="look" data-k="bg" data-v=""${dis()}>Remover fundo</button>` : ''}</div></div>`, false);
     const reset = s.look ? `<button type="button" class="lo-link-btn se-reset" data-se="reset" data-v="${esc(s.id)}"${dis()}>${icon('rotate-ccw')}<span>Voltar ao padrão do template</span></button>` : '';
-    return titleG + prodG + spaceG + reset;
+    return titleG + prodG + spaceG + (v2() ? v2Look(s) : '') + reset;
   }
+  // Loja 2.0: onde a seção aparece, como fica no celular e o tamanho dos blocos de página.
+  function v2Look(s) {
+    const k = s.look || {}, lay = LAYOUT_LOOK.has(s.type);
+    const size = lay ? group('Tamanho', `${s.type !== 'strip' ? seg('Altura', 'height', T.LOOK.height, k.height, 'da estrutura') : ''}${seg('Largura', 'width', T.LOOK.width, k.width, 'da estrutura', 'Tela inteira vai de ponta a ponta no computador.')}${s.type === 'spotlights' ? seg('Proporção', 'split', T.LOOK.split, k.split, 'da estrutura') : ''}`) : '';
+    const dev = group('Celular e computador', `${seg('Mostrar em', 'showOn', T.LOOK.showOn, k.showOn, 'Os dois')}${PRODUCT_SECTIONS.has(s.type) ? seg('No celular', 'displayM', T.LOOK.displayM, k.displayM, 'da estrutura', 'Como os produtos aparecem só no celular.') : ''}${s.type === 'categories' ? seg('Formato', 'shape', T.LOOK.shape, k.shape, 'da estrutura') : ''}`);
+    return size + dev;
+  }
+  const layoutReset = s => s.look ? `<button type="button" class="lo-link-btn se-reset" data-se="reset" data-v="${esc(s.id)}"${dis()}>${icon('rotate-ccw')}<span>Voltar ao padrão da estrutura</span></button>` : '';
+  const spotPicker = s => { const on = s.collections || [], list = cols().filter(c => !c.hidden);
+    return `<div class="se-field"><span class="se-label">Coleções em destaque<small>Até 3. Sem escolha, a loja usa as primeiras categorias com foto.</small></span><div class="ts-chips se-chips">${list.map(c => `<button type="button" aria-pressed="${on.includes(c.id)}" data-se="spot" data-id="${esc(s.id)}" data-v="${esc(c.id)}"${dis()}>${esc(c.name)}</button>`).join('')}</div></div>`; };
+  const stripField = s => `<label class="se-input"><span class="se-label">Texto da faixa<small>Vazio: a loja escreve sozinha com as formas de receber e de pedir.</small></span><input data-se-field="text" data-id="${esc(s.id)}" value="${esc(s.text || '')}" placeholder="Ex.: Encomendas com 2 dias de antecedência" maxlength="90"${dis()}></label>`;
   function sizeFrames(size) {
     const z = SIZES[size];
     return `<div class="se-frames" aria-hidden="true"><span style="aspect-ratio:${z.phone[0]}/${z.phone[1]}"><i>Celular ${z.phone[0]}:${z.phone[1]}</i></span><span style="aspect-ratio:${z.desk[0]}/${z.desk[1]}"><i>Computador ${z.desk[0]}:${z.desk[1]}</i></span></div>`;
@@ -275,7 +313,22 @@ export function createStoreEditor(api) {
       const list = bannersOf().filter(b => !placed().has(b.id));
       body = `<p class="se-note">${icon('info')}<span>${list.length ? `${list.length} ${list.length === 1 ? 'banner passa' : 'banners passam'} neste carrossel. Banners colocados em blocos próprios saem dele.` : 'Nenhum banner no carrossel. Crie em Banners ou adicione um banner entre as seções.'}</span></p>
         <dl class="se-specs"><div><dt>Imagem recomendada</dt><dd>1800 × 800 px (celular 9:4, computador 4:1)</dd></div></dl>
-        <button type="button" class="lo-btn lo-btn-quiet" data-se="banner" data-v="${esc(list[0]?.id || '')}"${dis()}>${icon('pencil')}<span>Editar banners do carrossel</span></button>`;
+        <button type="button" class="lo-btn lo-btn-quiet" data-se="banner" data-v="${esc(list[0]?.id || '')}"${dis()}>${icon('pencil')}<span>Editar banners do carrossel</span></button>${v2() ? v2Look(s) + layoutReset(s) : ''}`;
+    } else if (s.type === 'strip') {
+      body = `${stripField(s)}${v2Look(s)}${layoutReset(s)}`;
+    } else if (s.type === 'bestsellers') {
+      const rank = L().rank || [], ex = new Set(s.exclude || []), items = api.products(), name = id => items.find(p => p.id === id)?.name || 'Produto fora da loja', shown = rank.filter(id => !ex.has(id)).length;
+      body = `${titleInput(s, 'Mais vendidos')}<p class="se-note">${icon('trending-up')}<span>Montado quando você publica, com as vendas dos últimos ${T.RANK.days} dias deste espaço. Entra quem vendeu ${T.RANK.minSales} vezes ou mais; a seção aparece com pelo menos ${T.RANK.minItems} produtos.</span></p>
+        ${rank.length ? `<ol class="se-rank">${rank.map(id => `<li class="${ex.has(id) ? 'is-out' : ''}"><b>${esc(name(id))}</b><button type="button" class="lo-link-btn" data-se="rank-ex" data-id="${esc(s.id)}" data-v="${esc(id)}"${dis()}>${ex.has(id) ? 'Voltar para a lista' : 'Tirar da lista'}</button></li>`).join('')}</ol>${shown < T.RANK.minItems ? `<p class="lo-warn se-warn">${icon('eye-off')}<span>Com menos de ${T.RANK.minItems} produtos a seção não aparece na loja.</span></p>` : ''}`
+          : '<p class="se-note">' + icon('info') + '<span>Ainda não há ranking. Ele aparece depois de uma publicação com vendas suficientes; até lá a seção fica fora da loja.</span></p>'}
+        <p class="se-hint">Não dá para incluir produto: o título “Mais vendidos” precisa ser verdadeiro.</p>${lookGroups(s)}`;
+    } else if (s.type === 'spotlights') {
+      body = `${titleInput(s, 'Coleções em destaque')}${spotPicker(s)}${v2Look(s)}${layoutReset(s)}`;
+    } else if (s.type === 'story') {
+      const photos = api.products().filter(p => p.image), img = s.image?.type === 'product' ? s.image.id : '';
+      body = `${titleInput(s, 'Sobre a loja')}<label class="se-input"><span class="se-label">Texto<small>Até 400 caracteres. Vazio: usa o texto de boas-vindas da loja.</small></span><textarea data-se-field="text" data-id="${esc(s.id)}" rows="5" maxlength="400" placeholder="${esc(api.settings().welcomeText || 'Conte a história da loja.')}"${dis()}>${esc(s.text || '')}</textarea></label>
+        <div class="se-field"><span class="se-label">Botão</span><div class="ts-seg se-seg" role="radiogroup" aria-label="Botão">${[['whatsapp', 'Falar no WhatsApp'], ['nenhum', 'Sem botão']].map(([v, n]) => `<button type="button" role="radio" aria-checked="${(s.button || 'whatsapp') === v}" data-se="set" data-k="button" data-v="${v}"${dis()}>${n}</button>`).join('')}</div></div>
+        <label class="se-input"><span class="se-label">Foto<small>Uma foto de produto da loja. Nenhum arquivo novo.</small></span><select data-se-img="${esc(s.id)}"${dis()}><option value="">Automática</option>${photos.map(p => `<option value="${esc(p.id)}" ${p.id === img ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>${v2Look(s)}${layoutReset(s)}`;
     } else if (s.type === 'loyalty') {
       body = `<label class="se-input"><span class="se-label">Título</span><input data-se-field="title" data-id="${esc(s.id)}" value="${esc(s.title || '')}" placeholder="Seus pontos viram produtos" maxlength="60"${dis()}></label>
         <label class="se-input"><span class="se-label">Texto</span><input data-se-field="text" data-id="${esc(s.id)}" value="${esc(s.text || '')}" placeholder="Junte pontos em cada compra e troque por produtos." maxlength="110"${dis()}></label>
@@ -310,7 +363,7 @@ export function createStoreEditor(api) {
     const gone = Number(info.gone) || 0;
     return `${icon('cloud-off')}<p><b>Não salvo.</b> ${esc(info.reason || 'Suas alterações continuam aqui.')}</p>${info.conflict ? '<button type="button" class="lo-btn lo-btn-primary" data-act="open-current">Descartar meu layout e abrir a versão atual</button>' : gone ? `<button type="button" class="lo-btn lo-btn-primary" data-act="remove-gone">Retirar ${gone} ${gone === 1 ? 'produto' : 'produtos'} da loja</button>` : '<button type="button" class="lo-btn lo-btn-primary" data-act="retry-save">Tentar de novo</button>'}`;
   }
-  const navHtml = () => `${[['tree', 'Estrutura', 'list-tree'], ['preview', 'Prévia', 'smartphone'], ['settings', 'Ajustes', 'sliders-horizontal']].map(([v, n, ic]) => `<button type="button" data-se="pane" data-v="${v}" aria-pressed="${ui.pane === v}"><span class="se-nav-ic">${icon(ic)}</span><span>${n}</span></button>`).join('')}`;
+  const navHtml = () => `${[...(v2() ? [['quick', 'Rápido', 'zap']] : []), ['tree', 'Estrutura', 'list-tree'], ['preview', 'Prévia', 'smartphone'], ['settings', 'Ajustes', 'sliders-horizontal']].map(([v, n, ic]) => `<button type="button" data-se="pane" data-v="${v}" aria-pressed="${ui.pane === v}"><span class="se-nav-ic">${icon(ic)}</span><span>${n}</span></button>`).join('')}`;
   function shellHtml() {
     return `<div class="se" data-device="${ui.device}" data-pane="${ui.pane}" role="region" aria-label="Editor da página inicial">
       <header class="se-bar" data-se-region="bar">${barHtml()}</header>
@@ -319,10 +372,40 @@ export function createStoreEditor(api) {
         <aside class="se-tree" data-se-region="tree" aria-label="Estrutura da página">${treeHtml()}</aside>
         <main class="se-canvas" data-se-canvas><div class="se-device-frame"><iframe class="lo-preview-frame se-frame" src="${esc(api.previewSrc())}" title="Prévia da loja (clique num bloco para editar)"></iframe></div><div class="se-chip-sel" data-se-region="chip"></div></main>
         <aside class="se-insp" data-se-region="insp" aria-label="Ajustes do bloco">${inspectorHtml()}</aside>
+        ${v2() ? `<section class="se-quick" data-se-region="quick" aria-label="Modo rápido">${quickHtml()}</section><div class="se-drawer" data-se-region="drawer" role="region" aria-label="Ajustes rápidos" hidden></div>` : ''}
       </div>
       <nav class="se-nav" data-se-region="nav" aria-label="Áreas do editor">${navHtml()}</nav></div>`;
   }
   const region = name => ui.host?.querySelector(`[data-se-region="${name}"]`);
+  function quickHtml() {
+    return `<div class="se-q-head"><span>Estrutura: <b>${esc(T.info(th()?.template)?.name || '')}</b></span><button type="button" class="lo-link-btn" data-se="go" data-v="design">Trocar estrutura</button></div>
+      <div class="se-q-grid">${QUICK.map(([v, n, ic]) => `<button type="button" class="se-q-btn" data-se="drawer" data-v="${v}" aria-expanded="${ui.drawer === v}">${icon(ic)}<span>${n}</span></button>`).join('')}</div>`;
+  }
+  function drawerHtml(kind) {
+    const title = QUICK.find(q => q[0] === kind)?.[1]; if (!title) return '';
+    let body = '';
+    if (kind === 'colors' || kind === 'cards') body = `<div data-se-studio="quick-${kind}"></div>`;
+    else if (kind === 'cats') { const sp = secs().find(x => x.type === 'spotlights'); body = `<div data-se-studio="quick-cats"></div>${sp ? spotPicker(sp) : ''}<button type="button" class="lo-btn lo-btn-quiet" data-se="cols">${icon('tag')}<span>Categorias da loja</span></button>`; }
+    else if (kind === 'opening') {
+      const strip = secs().find(x => x.type === 'strip'), car = secs().find(x => x.type === 'banners');
+      body = `${strip ? stripField(strip) : ''}${car ? seg('Altura dos banners', 'height', T.LOOK.height, car.look?.height, 'da estrutura', '', car.id) : ''}<button type="button" class="lo-btn lo-btn-quiet" data-se="banner" data-v="${esc(bannersOf()[0]?.id || '')}"${dis()}>${icon('pencil')}<span>${bannersOf().length ? 'Editar banners' : 'Criar banner'}</span></button>`;
+    } else if (kind === 'sections') { const list = secs(); body = `<p class="se-hint">A ordem da lista é a ordem na loja. O olho esconde sem apagar. Toque no nome para todos os ajustes.</p><ol class="se-blocks se-q-list" aria-label="Seções da página">${list.map((x, i) => rowHtml(x, i, list.length)).join('')}</ol>`; }
+    else if (kind === 'devices') body = `<p class="se-hint">Onde cada seção aparece.</p><ul class="se-q-dev">${secs().filter(x => !hiddenOf(x)).map(x => `<li><b>${esc(nameOf(x))}</b>${seg(nameOf(x), 'showOn', T.LOOK.showOn, x.look?.showOn, 'Os dois', '', x.id)}</li>`).join('')}</ul>`;
+    return `<header class="se-dr-head"><h2>${title}</h2><button type="button" class="se-ic" data-se="drawer-close" aria-label="Fechar ${esc(title)}">${icon('x')}</button></header><div class="se-dr-body">${body}</div>`;
+  }
+  // Repinta atalhos e gaveta sem perder rolagem e foco; "opening" anima a entrada da gaveta.
+  function paintQuick(opening = false) {
+    const q = region('quick'), d = region('drawer'); if (!q || !d) return;
+    q.innerHTML = quickHtml(); icons(q);
+    if (!ui.drawer) { d.hidden = true; d.classList.remove('is-open'); d.innerHTML = ''; return; }
+    const a = document.activeElement, key = d.contains(a) && a.dataset.se ? `[data-se="${a.dataset.se}"][data-v="${CSS.escape(a.dataset.v || '')}"]${a.dataset.id ? `[data-id="${CSS.escape(a.dataset.id)}"]` : ''}` : '';
+    const y = d.querySelector('.se-dr-body')?.scrollTop || 0;
+    d.hidden = false; d.innerHTML = drawerHtml(ui.drawer); icons(d);
+    d.querySelectorAll('[data-se-studio]').forEach(el => S.mount(el, el.dataset.seStudio));
+    const body = d.querySelector('.se-dr-body'); if (body) body.scrollTop = y;
+    if (key) d.querySelector(key)?.focus({ preventScroll: true });
+    if (opening) { d.classList.remove('is-open'); requestAnimationFrame(() => d.classList.add('is-open')); } else d.classList.add('is-open');
+  }
   function icons(el) { if (el?.querySelector('[data-lucide]')) window.lucide?.createIcons?.(); }
   function paintTree() {
     const el = region('tree'); if (!el) return;
@@ -347,11 +430,12 @@ export function createStoreEditor(api) {
   }
   function setPane(p) {
     ui.pane = p; const root = ui.host?.querySelector('.se'); if (!root) return;
+    if (p !== 'quick' && ui.drawer) { ui.drawer = ''; paintQuick(); }
     root.dataset.pane = p; root.dataset.insp = ui.insp && ui.sel ? 'open' : 'closed';
     ui.host.querySelectorAll('.se-nav [data-se="pane"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === p)));
-    if (p === 'preview') { paintChip(); requestAnimationFrame(() => { fit(); api.sendPreview(); }); }
+    if (p === 'preview' || p === 'quick') { paintChip(); requestAnimationFrame(() => { fit(); api.sendPreview(); }); }
   }
-  function paint() { paintBar(); paintTree(); paintInspector(); paintChip(); post({ type: 'veconi-studio-focus', block: ui.sel, scroll: false }); }
+  function paint() { paintBar(); paintTree(); paintInspector(); paintChip(); paintQuick(); post({ type: 'veconi-studio-focus', block: ui.sel, scroll: false }); }
 
   /* ---------- Prévia: tamanho real do aparelho, ajustado ao espaço ---------- */
   function fit() {
@@ -393,12 +477,17 @@ export function createStoreEditor(api) {
     const v = b.dataset.v;
     switch (b.dataset.se) {
       case 'select': select(v, { scroll: true }); return;
+      case 'drawer': { const was = ui.drawer; ui.drawer = was === v ? '' : v; paintQuick(!was); if (ui.drawer) region('drawer')?.querySelector('.se-dr-head .se-ic')?.focus({ preventScroll: true }); return; }
+      case 'drawer-close': { const k = ui.drawer; ui.drawer = ''; paintQuick(); region('quick')?.querySelector(`[data-se="drawer"][data-v="${CSS.escape(k)}"]`)?.focus({ preventScroll: true }); return; }
+      case 'set': if (b.dataset.k) setSec(b.dataset.id || ui.sel, { [b.dataset.k]: v }); return;
+      case 'rank-ex': { const id = b.dataset.id || ui.sel, x = find(id); if (!x) return; const ex = new Set(x.exclude || []); if (ex.has(v)) ex.delete(v); else ex.add(v); setSec(id, { exclude: [...ex] }); return; }
+      case 'spot': { const id = b.dataset.id, x = find(id); if (!x) return; const list = [...(x.collections || [])], i = list.indexOf(v); if (i >= 0) list.splice(i, 1); else if (list.length >= 3) { api.toast('Escolha até 3 coleções.', true); return; } else list.push(v); setSec(id, { collections: list }); return; }
       case 'up': case 'down': { const i = secs().findIndex(s => s.id === v); move(v, i + (b.dataset.se === 'up' ? -1 : 1)); return; }
       case 'hide': toggleHidden(v); return;
       case 'add': addMenu(b); return;
       case 'cols': collectionsDialog(); return;
       case 'col': S.parts.editCollection(v, b); return;
-      case 'look': setLook(ui.sel, b.dataset.k, b.dataset.k === 'colsM' || b.dataset.k === 'colsD' ? (v ? Number(v) : '') : v); return;
+      case 'look': setLook(b.dataset.id || ui.sel, b.dataset.k, b.dataset.k === 'colsM' || b.dataset.k === 'colsD' ? (v ? Number(v) : '') : v); return;
       case 'reset': change(() => { const s = find(v); if (s) delete s.look; }); api.toast('A seção voltou ao padrão do template.'); return;
       case 'size': setSec(ui.sel, { size: v }); return;
       case 'banner': if (v) editBanner(v, b); else api.go('banners'); return;
@@ -426,6 +515,7 @@ export function createStoreEditor(api) {
     const el = e.target; if (ro()) return;
     if (el.dataset.seVis) { toggleHidden(el.dataset.seVis); return; }
     if (el.dataset.sePick) { setSec(el.dataset.sePick, { banner: el.value }); return; }
+    if (el.dataset.seImg) { const v = el.value; change(() => { const x = find(el.dataset.seImg); if (!x) return; if (v) x.image = { type: 'product', id: v }; else delete x.image; }, { keepInspector: true }); return; }
     if (el.dataset.seBg) { clearTimeout(typingTimer); change(() => { const s = find(el.dataset.seBg); if (s) s.look = { ...(s.look || {}), bg: el.value }; }, { undo: !ui.typed }); ui.typed = false; }
   }
   function onKey(e) {
@@ -435,6 +525,7 @@ export function createStoreEditor(api) {
       e.preventDefault(); const i = secs().findIndex(s => s.id === row.dataset.id); move(row.dataset.id, i + (e.key === 'ArrowUp' ? -1 : 1));
     }
     if (e.key === 'Escape' && ui.drag) dragEnd(true);
+    else if (e.key === 'Escape' && ui.drawer) { const k = ui.drawer; ui.drawer = ''; paintQuick(); region('quick')?.querySelector(`[data-se="drawer"][data-v="${CSS.escape(k)}"]`)?.focus({ preventScroll: true }); }
   }
   // Os controles do estúdio (cabeçalho) também entram no Desfazer.
   function beforeStudio(e) { if (e.target.closest?.('[data-se-studio] [data-ts], [data-se-studio] input')) { if (e.type === 'click' || !ui.typed) pushUndo(); if (e.type !== 'click') ui.typed = true; queueMicrotask(paintBar); } }
@@ -447,6 +538,8 @@ export function createStoreEditor(api) {
     }
     // Versão nova carregada do servidor (conflito, outro espaço): os passos guardados são da versão anterior.
     if (ui.layout !== L()) { ui.layout = L(); ui.undo = []; }
+    if (v2() && phone() && !ui.quickSeen) { ui.quickSeen = true; ui.pane = 'quick'; }
+    if (!v2() && ui.pane === 'quick') ui.pane = 'preview';
     ui.host = host; host.innerHTML = shellHtml(); icons(host); paintAlert();
     ui.frame = host.querySelector('.se-frame'); ui.canvas = host.querySelector('[data-se-canvas]');
     if (!ui.sel) { ui.sel = secs()[0]?.id || ''; ui.insp = !!ui.sel && !swapsList(); }

@@ -142,7 +142,83 @@ async function compatibility(browser, base) {
     if (s2) check('loja antiga com 2.0 liberada: nada muda sozinho, modelos anteriores abertos', r.s2panel && r.legacyOpen === true && r.tpl === 'essencial' && n === 0, JSON.stringify({ ...r, saves: n }));
     else check('loja antiga sem 2.0: painel de templates de antes', !r.s2panel && /Template da loja/.test(r.legacyTitle) && r.tpl === 'essencial' && n === 0, JSON.stringify({ ...r, saves: n }));
     if (s2) await shot(page, 'studio-loja-antiga-1366', false);
+    if (s2) {
+      await page.setViewport({ width: 390, height: 844 }); await kit.sleep(600); await page.evaluate(() => document.querySelector('#store-v2 [data-act="view"][data-v="layout"]')?.click());
+      await page.waitForSelector('.se', { timeout: 15000 }).catch(() => {}); await kit.sleep(1200);
+      const e = await page.evaluate(() => ({ pane: document.querySelector('.se')?.dataset.pane, quick: !!document.querySelector('.se-quick'), nav: document.querySelectorAll('.se-nav button').length }));
+      check('loja antiga com 2.0 liberada: editor sem modo rápido (igual ao de antes)', e.pane && e.pane !== 'quick' && !e.quick && e.nav === 3, JSON.stringify(e));
+    }
     check(`loja antiga (${s2 ? 'com' : 'sem'} 2.0): sem erros`, errors.length === 0, errors.join(' / '));
+    await page.close();
+  }
+}
+
+// Studio (editor da página) na Loja 2.0: modo rápido no celular e controles novos no computador.
+const savedLayout = page => page.evaluate(() => [...window.__lojaQA.stores.values()].pop()?.presentation?.storefrontLayout);
+async function createAndEdit(browser, base, w, structure) {
+  const r = await openAdmin(browser, base, { width: w, height: w < 768 ? 844 : 900 }), page = r.page;
+  await tap(page, '#store-v2 form[data-create] button.lo-btn-primary'); await page.waitForSelector(`.wz-pick[data-v="${structure}"]`);
+  await tap(page, `.wz-pick[data-v="${structure}"]`); await tap(page, '[data-wz="go"][data-v="previa"]'); await page.waitForSelector('[data-wz="create"]'); await kit.sleep(300);
+  await tap(page, '[data-wz="create"]'); await page.waitForSelector('.wz-actions', { timeout: 15000 });
+  await tap(page, '[data-wz="done"][data-v="studio"]'); await page.waitForSelector('.se', { timeout: 15000 }); await kit.sleep(1500);
+  return r;
+}
+async function studioEditor(browser, base) {
+  { // celular: modo rápido
+    const { page, errors } = await createAndEdit(browser, base, 390, 'shopping');
+    const st = await page.evaluate(() => ({ pane: document.querySelector('.se')?.dataset.pane, nav: [...document.querySelectorAll('.se-nav button')].map(b => b.textContent.trim()).join('/'), quick: document.querySelectorAll('.se-q-btn').length }));
+    check('studio@390: abre no modo rápido com 6 atalhos', st.pane === 'quick' && st.quick === 6 && st.nav.startsWith('Rápido/'), JSON.stringify(st));
+    await shot(page, 'studio-rapido-390', false);
+    let worst = 999, opened = 0;
+    for (const d of ['colors', 'opening', 'sections', 'cards', 'cats', 'devices']) {
+      await page.click(`.se-q-btn[data-v="${d}"]`); await kit.sleep(450);
+      const g = await page.evaluate(() => { const dr = document.querySelector('.se-drawer'), c = document.querySelector('.se-canvas').getBoundingClientRect(); return { open: !dr.hidden, top: dr.getBoundingClientRect().top, ctop: c.top }; });
+      if (g.open) opened++; worst = Math.min(worst, Math.round(g.top - g.ctop));
+      await shot(page, `studio-rapido-${d}-390`, false);
+      await page.keyboard.press('Escape'); await kit.sleep(250);
+    }
+    check('studio@390: as 6 gavetas abrem, deixam a prévia visível e fecham com Esc', opened === 6 && worst >= 280 && await page.evaluate(() => document.querySelector('.se-drawer').hidden), `prévia livre mínima ${worst}px`);
+    const before = (await savedLayout(page)).sections.map(x => x.id);
+    await page.click('.se-q-btn[data-v="sections"]'); await kit.sleep(400);
+    await page.click(`.se-drawer [data-se="down"][data-v="${before[0]}"]`); await kit.sleep(300);
+    await page.click('.se-drawer [data-se="drawer-close"]'); await kit.sleep(200);
+    await page.evaluate(() => document.querySelector('.se-nav [data-v="preview"]')?.click()); await kit.sleep(1800);
+    const after = (await savedLayout(page)).sections.map(x => x.id);
+    check('studio@390: subir/descer pela gaveta muda a ordem no rascunho', after[1] === before[0] && after[0] === before[1], `${before.slice(0, 2)} → ${after.slice(0, 2)}`);
+    check('studio@390: sem erros', errors.length === 0, errors.join(' / '));
+    await page.close();
+  }
+  { // computador: seções novas
+    const { page, errors } = await createAndEdit(browser, base, 1366, 'marca');
+    const save = async () => { await page.click('[data-se="save"]').catch(() => {}); await kit.sleep(1800); };
+    await page.click('.se-tree .se-row[data-id="s-spotlights"] .se-row-main'); await kit.sleep(400);
+    for (const [k, v] of [['split', 'destaque'], ['height', 'alta'], ['showOn', 'computador']]) { await tap(page, `.se-insp [data-se="look"][data-k="${k}"][data-v="${v}"]`); await kit.sleep(150); }
+    await tap(page, '.se-insp [data-se="spot"][data-v="c-bolos"]'); await kit.sleep(150);
+    await shot(page, 'studio-inspetor-colecoes-1366', false);
+    await save();
+    let l = await savedLayout(page); const sp = l.sections.find(x => x.id === 's-spotlights');
+    check('studio@1366: coleções em destaque (proporção, altura, aparelho e coleções)', sp.look?.split === 'destaque' && sp.look?.height === 'alta' && sp.look?.showOn === 'computador' && sp.collections?.join() === 'c-bolos', JSON.stringify({ look: sp.look, c: sp.collections }));
+    await page.click('[data-se="add"]'); await page.waitForSelector('.se-add-dialog'); await kit.sleep(200);
+    await page.click('.se-add-opt[data-v="story"]'); await kit.sleep(500);
+    const sid = await page.evaluate(() => document.querySelector('.se-row.is-on')?.dataset.id);
+    await page.type('.se-insp textarea[data-se-field="text"]', 'Receitas de família, feitas no dia.');
+    const pid = await page.evaluate(() => document.querySelector('.se-insp select[data-se-img] option:nth-child(2)')?.value || '');
+    if (pid) await page.select('.se-insp select[data-se-img]', pid);
+    await tap(page, '.se-insp [data-se="set"][data-k="button"][data-v="nenhum"]'); await kit.sleep(200);
+    await shot(page, 'studio-inspetor-sobre-1366', false);
+    await save();
+    l = await savedLayout(page); const story = l.sections.find(x => x.id === sid);
+    check('studio@1366: "Sobre a loja" com texto, foto de produto e botão', story?.text === 'Receitas de família, feitas no dia.' && story.button === 'nenhum' && story.image?.id === pid, JSON.stringify(story));
+    await page.click('.se-tree .se-row[data-id="s-c-bolos"] .se-row-main'); await kit.sleep(300);
+    await tap(page, '.se-insp [data-se="col"]'); await page.waitForSelector('dialog.ts-dialog [data-col="text"]');
+    await page.type('dialog.ts-dialog [data-col="text"]', 'Bolos caseiros do dia');
+    await page.click('dialog.ts-dialog [data-dlg="icon"][data-v="presente"]'); await kit.sleep(150);
+    await page.click('dialog.ts-dialog [data-dlg="save"]'); await kit.sleep(300); await save();
+    l = await savedLayout(page); const col = l.collections.find(c => c.id === 'c-bolos');
+    check('studio@1366: categoria com texto e ícone', col?.text === 'Bolos caseiros do dia' && col.icon === 'presente', JSON.stringify(col));
+    const add = await page.evaluate(() => { document.querySelector('[data-se="add"]').click(); return new Promise(r => setTimeout(() => r([...document.querySelectorAll('.se-add-opt b')].map(b => b.textContent)), 300)); });
+    check('studio@1366: adicionar bloco oferece as seções da estrutura que faltam', add.includes('Mais vendidos') && add.includes('Faixa de aviso') && !add.includes('Sobre a loja'), add.join('/'));
+    check('studio@1366: sem erros', errors.length === 0, errors.join(' / '));
     await page.close();
   }
 }
@@ -178,6 +254,7 @@ async function ranking(browser, base) {
   try {
     for (const w of (process.argv[2] || '390,1366').split(',').map(Number)) await creation(browser, base, w);
     await compatibility(browser, base);
+    await studioEditor(browser, base);
     await ranking(browser, base);
   } finally { await browser.close(); server.close(); }
   console.log(results.join('\n')); console.log(fails ? `${fails} falha(s)` : 'tudo ok');

@@ -220,8 +220,12 @@ export function createStudio(api) {
       ${color('Cor do cabeçalho', 'colors.header', 'Use a cor do fundo da logo para ela não parecer um quadrado solto.')}
       ${ui.logo.sample?.edge && ui.logo.sample.edge !== t.colors.header ? `<button type="button" class="lo-link-btn" data-ts="logo-bg" ${dis()}><span class="ts-dot" style="background:${ui.logo.sample.edge}"></span><span>Usar a cor de fundo da logo</span></button>` : ''}
       ${seg('Moldura da logo', 'header.logo', T.CHOICES.logo)}${toggle('Mostrar o nome ao lado da logo', 'header.name', t.header.name)}${seg('Posição no computador', 'header.align', T.CHOICES.align)}
+      ${isV2() ? navGroup() : ''}
       ${low ? `<p class="lo-warn ts-warn">${icon('triangle-alert')}<span>O texto do cabeçalho fica com contraste ${ratio(v['--tl-onHeader'], v['--tl-header'])}:1, um pouco abaixo do ideal (4,5:1). Um tom um pouco mais escuro ou mais claro melhora a leitura.</span><button type="button" class="lo-link-btn" data-ts="fix-header" ${dis()}>Ajustar o tom</button></p>` : ''}`;
   }
+  // Loja 2.0: campos que só as estruturas novas leem (o servidor também só aceita neles).
+  const isV2 = () => T.isV2(th()?.template);
+  const navGroup = () => `<div class="ts-sub"><h3>Categorias no cabeçalho</h3>${seg('No computador', 'header.nav', T.CHOICES.nav)}${seg('No celular', 'header.mobileNav', T.CHOICES.mobileNav, { hint: 'Com fotos usa a foto de um produto; com ícones usa o ícone da categoria.' })}</div>`;
   function colorsGroup() {
     const t = th(), v = T.vars(t).vars;
     const row = (label, a, b) => `<li><span>${label}</span><b class="${T.contrast(a, b) >= 4.5 ? 'is-ok' : 'is-low'}">${ratio(a, b)}:1</b></li>`;
@@ -233,6 +237,7 @@ export function createStudio(api) {
   function cardsGroup() {
     const t = th(), r = T.RATIOS[t.card.ratio];
     return `${seg('Tamanho', 'card.size', T.CHOICES.size, { hint: 'No celular: 3, 2 ou 1 por linha.' })}${seg('Estilo', 'card.style', T.CHOICES.style)}
+      ${isV2() ? `${seg('Botão de compra', 'card.button', T.CHOICES.button, { hint: '“Adicionar” fica abaixo do preço, na largura do card.' })}${seg('Cantos', 'card.radius', T.CHOICES.radius)}` : ''}
       ${seg('Formato da foto', 'card.ratio', T.CHOICES.ratio, { hint: `Fotos ideais: ${r.w} × ${r.h} px.` })}${seg('Encaixe da foto', 'card.fit', T.CHOICES.fit, { hint: 'Cada produto pode ter um ajuste próprio em Produtos.' })}
       <div class="ts-sub"><h3>Informações no card</h3>${toggle('Aviso de últimas unidades', 'card.info.stock', t.card.info.stock)}${toggle('Número de opções', 'card.info.options', t.card.info.options)}${toggle('Descrição curta', 'card.info.desc', t.card.info.desc)}</div>`;
   }
@@ -298,7 +303,17 @@ export function createStudio(api) {
   }
 
   // 'header' e 'collections' servem ao editor por blocos (VECONI Studio), que reaproveita os mesmos controles.
-  function html(area) { return area === 'design' ? designHtml() : area === 'layout' ? layoutHtml() : area === 'header' ? (th() ? headerGroup() : '') : area === 'collections' ? collectionsPanel() : bannersHtml(); }
+  function quickHtml(area) {
+    const t = th(); if (!t) return '';
+    if (area === 'quick-colors') { const v = T.vars(t).vars;
+      return `${color('Botões e destaques', 'colors.accent')}${color('Fundo da página', 'colors.page')}${color('Cor do cabeçalho', 'colors.header')}
+        <p class="ts-hint">Contraste dos textos: ${ratio(v['--tl-text'], v['--tl-page'])}:1 · botões: ${ratio(v['--tl-onAccent'], v['--tl-accent'])}:1. Tons ilegíveis são ajustados na loja.</p>
+        ${toggle('Acompanhar o modo escuro do celular', 'dark', t.dark === 'auto', '', 'data-ts-dark')}`; }
+    if (area === 'quick-cards') return `${seg('Formato da foto', 'card.ratio', T.CHOICES.ratio)}${seg('Tamanho', 'card.size', T.CHOICES.size, { hint: 'No celular: 3, 2 ou 1 por linha.' })}${isV2() ? `${seg('Botão de compra', 'card.button', T.CHOICES.button)}${seg('Cantos', 'card.radius', T.CHOICES.radius)}` : seg('Estilo', 'card.style', T.CHOICES.style)}`;
+    if (area === 'quick-cats') return isV2() ? navGroup() : '';
+    return '';
+  }
+  function html(area) { return String(area).startsWith('quick-') ? quickHtml(area) : area === 'design' ? designHtml() : area === 'layout' ? layoutHtml() : area === 'header' ? (th() ? headerGroup() : '') : area === 'collections' ? collectionsPanel() : bannersHtml(); }
 
   /* ---------- Gerar, trocar e desfazer ---------- */
   const KEYS = ['theme', 'sections', 'collections', 'banners', 'photos'];
@@ -363,6 +378,7 @@ export function createStudio(api) {
   function editCollection(id, opener) {
     const existing = cols().find(c => c.id === id), products = api.products(), cats = [...new Set(products.map(p => p.category))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
     const w = existing ? { ...clone(existing), include: new Set(existing.include), exclude: new Set(existing.exclude) } : { id: '', name: '', mode: 'manual', category: cats[0] || '', include: new Set(), exclude: new Set(), order: [], menu: true, hidden: false };
+    const v2 = isV2();
     let q = '', confirmDelete = false;
     const isIn = p => w.mode === 'auto' ? (p.category === w.category && !w.exclude.has(p.id)) || w.include.has(p.id) : w.include.has(p.id);
     // Mesma conta da loja (storefront-theme): a ordem mostrada aqui é a que o cliente vê.
@@ -371,6 +387,8 @@ export function createStudio(api) {
       const list = products.filter(p => !q || p.name.toLowerCase().includes(q.toLowerCase())), sel = chosen();
       return `<header class="ts-dlg-head"><h2>${existing ? 'Editar categoria' : 'Nova categoria'}</h2><button type="button" class="lo-icon-btn" data-dlg="close" aria-label="Fechar">${icon('x')}</button></header>
       <div class="ts-dlg-body"><label class="lo-field"><span>Nome na loja</span><input data-col="name" maxlength="40" value="${esc(w.name)}" placeholder="Ex.: Aniversário infantil" ${dis()}></label>
+      ${v2 ? `<label class="lo-field"><span>Texto curto <small>(opcional)</small></span><input data-col="text" maxlength="110" value="${esc(w.text || '')}" placeholder="Ex.: Feitos no dia, sob encomenda" ${dis()}></label>
+      <fieldset class="ts-icons"><legend>Ícone <small>(usado no menu do celular com ícones)</small></legend><div class="ts-chips">${[['', `Automático${T.iconFor(w.name) ? ` (${T.ICONS[T.iconFor(w.name)]})` : ''}`], ...Object.entries(T.ICONS)].map(([v, n]) => `<button type="button" aria-pressed="${(w.icon || '') === v}" data-dlg="icon" data-v="${v}" ${dis()}>${esc(n)}</button>`).join('')}</div></fieldset>` : ''}
       <fieldset class="ts-choice ts-choice-inline"><legend>Como escolher os produtos</legend><label><input type="radio" name="colmode" value="auto" ${w.mode === 'auto' ? 'checked' : ''} ${dis()}><span><b>Pela categoria do cadastro</b><small>Produtos novos dessa categoria entram sozinhos. Você pode incluir ou tirar produtos.</small></span></label><label><input type="radio" name="colmode" value="manual" ${w.mode === 'manual' ? 'checked' : ''} ${dis()}><span><b>Escolher um por um</b><small>Só os produtos marcados.</small></span></label></fieldset>
       ${w.mode === 'auto' ? `<label class="lo-field"><span>Categoria do cadastro</span><select data-col="category" ${dis()}>${cats.map(c => `<option ${c === w.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` : ''}
       <div class="ts-picker"><div class="ts-picker-head"><b data-col-count>${sel.length} ${sel.length === 1 ? 'produto' : 'produtos'}</b><label class="lo-search"><span class="lo-sr">Buscar produto</span><input type="search" data-col="q" value="${esc(q)}" placeholder="Buscar produto"></label></div>
@@ -382,11 +400,14 @@ export function createStudio(api) {
     const toggleRow = () => `<label class="lo-toggle ts-toggle"><input type="checkbox" data-col="hidden" ${w.hidden ? 'checked' : ''} ${dis()}><span class="lo-switch" aria-hidden="true"></span><span><b>Ocultar da loja</b><small>Fica guardada para usar depois.</small></span></label>`;
     const d = dialog(body(), (act, dlg, b) => {
       if (act === 'order') { const sel = chosen().map(p => p.id), i = sel.indexOf(b.dataset.v), j = i + Number(b.dataset.dir); if (j < 0 || j >= sel.length) return; [sel[i], sel[j]] = [sel[j], sel[i]]; w.order = sel; paint(`[data-dlg="order"][data-v="${CSS.escape(b.dataset.v)}"][data-dir="${b.dataset.dir}"]`); return; }
+      if (act === 'icon') { w.icon = b.dataset.v; paint(`[data-dlg="icon"][data-v="${CSS.escape(w.icon)}"]`); return; }
       if (act === 'delete') { if (!confirmDelete) { confirmDelete = true; paint('[data-dlg="delete"]'); return; } const l = L(); l.collections = cols().filter(c => c.id !== id); l.sections = secs().filter(s => s.collection !== id); save(); rerender(); api.toast('Categoria excluída do rascunho.'); return true; }
       if (act === 'save') {
         const name = w.name.trim(); if (!name) { dlg.querySelector('[data-col="name"]')?.focus(); api.toast('Dê um nome para a categoria.', true); return; }
         const l = L(), used = new Set(cols().map(c => c.id));
-        const value = { id: w.id || uniqueId(name, used), name, mode: w.mode, category: w.mode === 'auto' ? w.category : '', include: [...w.include], exclude: w.mode === 'auto' ? [...w.exclude] : [], order: w.order, menu: w.menu, hidden: w.hidden };
+        const keep = existing ? Object.fromEntries(Object.entries(existing).filter(([k]) => ['text', 'icon', 'image'].includes(k))) : {};
+        const extra = v2 ? { ...(String(w.text || '').trim() ? { text: String(w.text).trim().slice(0, 110) } : {}), ...(w.icon ? { icon: w.icon } : {}), ...(keep.image ? { image: keep.image } : {}) } : keep;
+        const value = { ...extra, id: w.id || uniqueId(name, used), name, mode: w.mode, category: w.mode === 'auto' ? w.category : '', include: [...w.include], exclude: w.mode === 'auto' ? [...w.exclude] : [], order: w.order, menu: w.menu, hidden: w.hidden };
         if (existing) l.collections = cols().map(c => c.id === id ? value : c);
         else { l.collections = [...cols(), value]; l.sections = [...secs(), { id: uniqueId('s-' + value.id, new Set(secs().map(s => s.id))), type: 'collection', title: '', hidden: false, collection: value.id }]; }
         save(); rerender(); api.toast(existing ? 'Categoria salva no rascunho.' : 'Categoria criada e adicionada à página inicial.'); return true;
@@ -397,6 +418,7 @@ export function createStudio(api) {
     d.addEventListener('input', e => {
       const el = e.target;
       if (el.dataset.col === 'name') w.name = el.value;
+      if (el.dataset.col === 'text') w.text = el.value;
       if (el.dataset.col === 'q') { q = el.value; const pos = el.selectionStart; paint(); const s = d.querySelector('[data-col="q"]'); s?.focus(); s?.setSelectionRange(pos, pos); }
     });
     d.addEventListener('change', e => {

@@ -231,3 +231,9 @@
 .ts-legacy[open] > summary > svg:last-child { transform: rotate(180deg); }
 .ts-legacy-body { display: grid; gap: 12px; padding: 0 14px 14px; }
 @media (prefers-reduced-motion: reduce) { .ts-legacy > summary > svg { transition: none; } }
+/* Loja 2.0: ícone da categoria (conjunto fixo) no editor de categorias. */
+.ts-icons { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.ts-icons legend { margin-bottom: 6px; padding: 0; color: var(--vf-ink); font-size: 13px; font-weight: 700; }
+.ts-icons legend small { color: var(--vf-text-2); font-weight: 500; }
+.ts-icons .ts-chips { flex-wrap: wrap; overflow: visible; }
+.ts-chips button[aria-pressed="true"] { border-color: var(--vf-brand-deep); background: var(--vf-brand-soft); color: var(--vf-accent-text); }
