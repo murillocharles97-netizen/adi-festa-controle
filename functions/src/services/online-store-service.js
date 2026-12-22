@@ -39,8 +39,9 @@ function documentBytes(v){
 // Sem liberação, a loja publicada fica idêntica à atual (layout 1 ou nenhum).
 // Template, seções, categorias da loja e fotos (motor de templates): só com a liberação "templates".
 const TEMPLATE_KEYS=['theme','sections','collections','photos','rank'];
-// Banner guardado num bloco oculto continua oculto: sem as seções, ele voltaria para o carrossel.
-const withoutTemplate=layout=>{const out={...layout,banners:visibleBanners(layout)};for(const k of TEMPLATE_KEYS)delete out[k];return out;};
+const dropTemplate=layout=>{const out={...layout};for(const k of TEMPLATE_KEYS)delete out[k];return out;};
+// Só para o documento público: banner guardado num bloco oculto continua oculto (sem as seções, ele voltaria para o carrossel).
+const withoutTemplate=layout=>dropTemplate({...layout,banners:visibleBanners(layout)});
 function publicStorefront(layout,pilot,loyaltyCampaignId,productIds){
   const loyalty=pilot.onlineLoyalty===true&&!!loyaltyCampaignId;
   if(!pilot.storefront)return layout&&layout.version!==2?{storefrontLayout:publicLayout(layout)}:{};
@@ -256,7 +257,7 @@ function onlineStoreService(db){
         // Sem a liberação de templates, o painel de antes não mexe no template guardado: ele fica como estava.
         if(next.version===2&&pilot.templates!==true){
           const kept=prior?.version===2?prior:presentation.storefrontLayoutV2||{};
-          next=withoutTemplate(next);for(const k of TEMPLATE_KEYS)if(kept[k]!==undefined)next[k]=kept[k];
+          next=dropTemplate(next);for(const k of TEMPLATE_KEYS)if(kept[k]!==undefined)next[k]=kept[k];
         }
         // Sem o editor novo liberado (tela antiga ou piloto desligado), banners universais ficam só guardados, nunca na loja.
         if(next.version===2&&!pilot.bannerEditor)presentation.storefrontLayoutV2=next;

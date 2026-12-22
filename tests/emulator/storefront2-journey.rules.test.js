@@ -107,6 +107,14 @@ test('liberação desligada depois: a próxima publicação não traz de volta o
   await db.runTransaction(tx => pilotGrants.setStorePilot({ db, tx, uid: 'qa-master', now: () => Date.now(), data: { businessId: f.bid, workspaceGeneration: 0, expectedRevision: 1, features: { ...ALL, storefront2: false } } }));
   const off = await publish(on.store.revision);
   assert.deepEqual(await titles(off.store.publicToken), ['À mostra']);
+  // Com "templates" também desligado, salvar o texto da loja não apaga o banner guardado: ele só não vai para a loja.
+  await db.runTransaction(tx => pilotGrants.setStorePilot({ db, tx, uid: 'qa-master', now: () => Date.now(), data: { businessId: f.bid, workspaceGeneration: 0, expectedRevision: 2, features: { ...ALL, templates: false, storefront2: false } } }));
+  const text = await store.save(f.request({ ...f.params, action: 'save', revision: off.store.revision, layoutBlocks: 2, settings: { ...f.params.settings, welcomeText: 'Texto novo' }, presentation: { storefrontLayout: off.store.presentation.storefrontLayout } }));
+  const draft = text.store.presentation.storefrontLayout;
+  assert.deepEqual(draft.banners.map(b => b.title), ['À mostra', 'Guardado'], 'o rascunho mantém o banner guardado');
+  assert.ok(draft.sections.some(s => s.banner === 'b-oculto' && s.hidden));
+  const last = await publish(text.store.revision);
+  assert.deepEqual(await titles(last.store.publicToken), ['À mostra']);
 });
 
 test('troca de estrutura: guarda uma versão anterior, lida só pelo proprietário e só quando ele pede', async () => {
