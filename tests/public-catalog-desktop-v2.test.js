@@ -75,7 +75,7 @@ test("apresentação pública preserva enquadramento sem leituras de metadata", 
 test("SEO básico e cache bust da loja estão versionados", () => {
   assert.match(html, /meta name="description"/);
   assert.match(html, /catalogo\.css\?v=24228-loja/);
-  assert.match(html, /catalogo-publico\.js\?v=24244-loja2/);
-  assert.match(html, /loja\/store-kit\.js\?v=24244-loja2/);
+  assert.match(html, /catalogo-publico\.js\?v=24243-ordem/);
+  assert.match(html, /loja\/store-kit\.js\?v=24225-enq/);
   assert.match(portal, /document\.title=`\$\{brand\} — Catálogo online`/);
 });

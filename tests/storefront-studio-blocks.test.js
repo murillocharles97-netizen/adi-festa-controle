@@ -103,7 +103,7 @@ test('cache: arquivos do Studio com a etiqueta em uso estão na lista do service
   const list = vm.runInContext('ARQUIVOS', ctx).map(f => f.replace(/^\.\//, '')), set = new Set(list);
   assert.equal(set.size, list.length, 'sem itens repetidos (addAll falharia)');
   // [quem referencia, como aparece no código, caminho servido]
-  const refs = [['catalogo.html', 'js/catalogo-publico.js?v=24244-loja2'], ['index.html', 'js/online-store-ui.js?v=24244-loja2'],
+  const refs = [['catalogo.html', 'js/catalogo-publico.js?v=24243-ordem'], ['index.html', 'js/online-store-ui.js?v=24244-loja2'],
     ['js/catalogo-publico.js', 'loja/storefront-pilot.js?v=24244-loja2', 'js/loja/storefront-pilot.js?v=24244-loja2'],
     ['js/catalogo-publico.js', 'loja/studio-bridge.js?v=24244-loja2', 'js/loja/studio-bridge.js?v=24244-loja2'],
     ['js/loja/storefront-pilot.js', 'functions/src/shared/storefront-theme.js?v=24244-loja2'], ['js/loja/template-studio.js', 'functions/src/shared/storefront-theme.js?v=24244-loja2'],
@@ -113,5 +113,16 @@ test('cache: arquivos do Studio com a etiqueta em uso estão na lista do service
     assert.ok(read(file).includes(text), `${file} referencia ${text}`);
     assert.ok(set.has(served), `faltando no cache: ${served}`);
     assert.ok(fs.existsSync(path.join(__dirname, '..', served.split('?')[0])), `arquivo ausente: ${served}`);
+  }
+});
+
+test('página pública da loja: toda etiqueta pedida por catalogo.html está no cache da versão', () => {
+  const ctx = vm.createContext({ self: { addEventListener() {} } });
+  vm.runInContext(read('service-worker.js'), ctx);
+  const set = new Set(vm.runInContext('ARQUIVOS', ctx)), all = [...set];
+  for (const [, url] of read('catalogo.html').matchAll(/(?:src|href)="(\.\/[^"]+\.(?:js|css)(?:\?[^"]*)?)"/g)) {
+    const file = url.split('?')[0], variants = all.filter(f => f.split('?')[0] === file);
+    if (!variants.length) continue; // fora do cache: vem da rede
+    assert.ok(set.has(url) || (variants.length === 1 && variants[0] === file), `service worker recusaria ${url}`);
   }
 });
