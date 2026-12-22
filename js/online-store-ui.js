@@ -1296,6 +1296,8 @@
     const action=window.FirebaseAuthActions?.updateTutorialVersion;if(!action)return;
     tutorialSync=true;Promise.resolve(action('catalog',info.local)).catch(e=>{tutorialSync=false;console.warn('[Tutorial da loja] Sincroniza depois.',e?.code||e?.message);});
   }
+  // A demonstração troca os dados da tela: com edição esperando para salvar, ela apagaria o que a pessoa fez.
+  const unsettled=()=>!!(state.ops.length||state.inflight||state.flushing||state.busy||state.saveConflict);
   async function maybeTutorial(){
     const info=tutorialInfo();syncTutorial(info);
     const asked=tutorialAsk;tutorialAsk=null;
@@ -1304,14 +1306,21 @@
     if(!asked&&(info.done||!info.profile))return;
     const M2=window.VeconiTutorialManager;if(!M2||M2.isOpen())return;
     const ticket=state.sequence;
+    // Pedido pela pessoa: tenta salvar antes. Automático: fica para o próximo acesso.
+    if(unsettled()){
+      if(!asked)return;
+      await settle();
+      if(ticket!==state.sequence)return;
+      if(unsettled()){toast('Há alterações da loja esperando para salvar. Resolva isso e abra o tutorial de novo.',true);return;}
+    }
     let mod;try{mod=await import(new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/store-tutorial.js?v=loja2`,document.baseURI).href);}
     catch(e){console.warn('[Tutorial da loja]',e?.message);return;}
-    if(ticket!==state.sequence||demo||!document.querySelector('#store-v2')||M2.isOpen())return;
+    if(ticket!==state.sequence||demo||!document.querySelector('#store-v2')||M2.isOpen()||unsettled())return;
     mod.startStoreTutorial(tutorialApi(),{...(asked||{}),mandatory:!asked,info});
   }
   function enterDemo(next){
     if(!demo)demoReal={data:state.data,view:state.view,live:state.live,liveMissing:state.liveMissing,unpublished:state.unpublished};
-    clearTimeout(state.saveTimer);demo=next;
+    clearTimeout(state.saveTimer);demo=next;state.sequence++;
     Object.assign(state,{ops:[],inflight:null,saveState:'idle',saveError:'',saveConflict:false,busy:false,sheet:null,wizard:null,errors:{},selecting:false,receptionConfirm:null,receptionMessage:'',filter:{q:'',scope:'all',category:''}});
     state.picked=new Set();document.body.classList.remove('lo-sheet-open');
     adopt(next.data);state.live=null;state.liveMissing=false;state.unpublished=next.data.store?.published?false:null;

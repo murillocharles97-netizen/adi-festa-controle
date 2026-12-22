@@ -194,6 +194,8 @@
     const controls = [...active.root.querySelectorAll("button:not([disabled])")];
     if (!controls.length) return;
     const first = controls[0], last = controls[controls.length - 1];
+    // O toque no alvo ("Sua vez") leva o foco para a tela: o Tab volta para o cartão, sem passear pelo app por trás.
+    if (!active.root.contains(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return; }
     if (event.shiftKey && (document.activeElement === first || document.activeElement === active.root.querySelector(".veconi-tour-card"))) {
       event.preventDefault(); last.focus();
     } else if (!event.shiftKey && document.activeElement === last) {

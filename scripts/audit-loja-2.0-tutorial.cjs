@@ -151,11 +151,54 @@ async function team(browser, base) {
   await page.close();
 }
 
+// O tutorial não pode custar trabalho da loja real: edição pendente, Desfazer da demonstração e foco do teclado.
+async function safety(browser, base) {
+  const T = require('../functions/src/shared/storefront-theme.js'), g = T.generate('marca', { items: [], categories: [], brand: { accent: '#1f6f5c' }, storeName: 'Doceria Aurora' });
+  const layout = { version: 2, featured: true, banners: [], theme: g.theme, sections: g.sections, collections: g.collections };
+  const go = async (page, v) => { await page.evaluate(v => document.querySelector(`#store-v2 [data-act="view"][data-v="${v}"]`)?.click(), v); await kit.sleep(900); };
+  const start = async () => {
+    const r = await open(browser, base, { width: 1366, height: 900, versions: { appIntro: 1, catalog: 1 } }), { page } = r;
+    await page.waitForSelector('#store-v2 .lo-head', { timeout: 20000 });
+    await page.evaluate(l => { window.__lojaQA.stores.get('qa-space-a').presentation.storefrontLayout = l; Router.ir('inicio'); }, layout); await kit.sleep(400);
+    await page.evaluate(() => Router.ir('catalogo')); await page.waitForSelector('#store-v2 .lo-head', { timeout: 20000 }); await kit.sleep(900);
+    return r;
+  };
+  { // conflito de layout e texto esperando para salvar: o tutorial automático espera o próximo acesso
+    const { page } = await start(); await go(page, 'layout');
+    await page.evaluate(() => { window.__lojaQA.conflictNext = true; document.querySelector('#store-v2 .se-tree [data-se="hide"]')?.click(); }); await kit.sleep(400); await go(page, 'design');
+    await page.evaluate(() => { const i = document.querySelector('#store-v2 [data-field="welcomeText"]'); i.value = 'TEXTO PENDENTE'; i.dispatchEvent(new Event('input', { bubbles: true })); }); await kit.sleep(2300);
+    await page.evaluate(uid => { localStorage.setItem('veconi:tutorialVersions:' + uid, JSON.stringify({ appIntro: 1 })); Router.ir('inicio'); }, UID); await kit.sleep(400);
+    await page.evaluate(() => Router.ir('catalogo')); await kit.sleep(2300); await go(page, 'design');
+    const r = await page.evaluate(() => ({ open: window.VeconiTutorialManager.isOpen(), text: document.querySelector('#store-v2 [data-field="welcomeText"]')?.value, save: /outro aparelho/.test(document.querySelector('#store-v2 [data-region="save"]')?.textContent || '') }));
+    check('tutorial automático não descarta edição pendente', !r.open && r.text === 'TEXTO PENDENTE' && r.save, JSON.stringify(r));
+    await page.close();
+  }
+  { // Tab depois do toque no alvo volta ao cartão; Desfazer da demonstração não aparece na loja real
+    const { page } = await start(); await go(page, 'design');
+    await page.evaluate(() => window.OnlineStoreUI.openTutorial({ at: 'c4-subir' })); await page.waitForSelector('.veconi-tour-root', { timeout: 15000 }); await settle(page, 1200);
+    const focus = [];
+    for (const shift of [false, true]) {
+      await page.evaluate(() => document.querySelector('#store-v2 .se-row-main')?.focus());
+      if (shift) await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); if (shift) await page.keyboard.up('Shift');
+      focus.push(await page.evaluate(() => !!document.activeElement?.closest('.veconi-tour-root')));
+    }
+    check('tutorial: Tab fora do cartão volta para ele', focus.every(Boolean), JSON.stringify(focus));
+    await go(page, 'design'); await page.evaluate(() => document.querySelector('#store-v2 [data-ts="structure"]')?.click());
+    await page.waitForSelector('[data-wz="apply"]', { timeout: 10000 }).catch(() => {}); await kit.sleep(600); await page.evaluate(() => document.querySelector('[data-wz="apply"]')?.click()); await kit.sleep(1200);
+    const demo = await page.evaluate(() => !!document.querySelector('[data-ts="undo"]'));
+    await page.$eval('.veconi-tour-close', b => b.click()); await kit.sleep(1200); await go(page, 'design');
+    const real = await page.evaluate(() => ({ undo: !!document.querySelector('[data-ts="undo"]'), notice: document.querySelector('.ts-notice')?.textContent || '', tpl: window.__lojaQA.stores.get('qa-space-a').presentation.storefrontLayout.theme.template }));
+    check('tutorial: Desfazer da demonstração não chega à loja real', demo && !real.undo && !real.notice && real.tpl === 'marca', JSON.stringify({ demo, ...real }));
+    await page.close();
+  }
+}
+
 (async () => {
   const { server, base } = await kit.serve(), browser = await launch();
   try {
     for (const w of (process.argv[2] || '390,1366').split(',').map(Number)) await owner(browser, base, w);
     await team(browser, base);
+    await safety(browser, base);
   } catch (e) { check('execução', false, String(e.message).split(/\n/)[0]); } finally { await browser.close(); server.close(); }
   console.log(results.join('\n')); console.log(fails ? `${fails} falha(s)` : 'tudo ok');
   process.exit(fails ? 1 : 0);

@@ -165,7 +165,7 @@ export function createStudio(api) {
       apply: (id, mode, layout) => {
         const before = snapshot(), l = L();
         for (const k of KEYS) { if (layout[k] == null) delete l[k]; else l[k] = clone(layout[k]); }
-        ui.undo = before; ui.pick = '';
+        ui.undo = before; ui.layout = l; ui.pick = '';
         ui.notice = mode === 'manter' ? `Estrutura ${T.info(id).name} aplicada ao rascunho, com os seus ajustes. A versão anterior ficou guardada.` : `Estrutura ${T.info(id).name} montada no rascunho com o padrão. Banners e fotos foram mantidos.`;
         save({ keepPrevious: true }); rerender(); api.toast('Confira na prévia e publique quando estiver pronto.');
       } })).catch(() => api.toast('Não foi possível abrir as estruturas. Verifique a conexão.', true));
@@ -183,7 +183,7 @@ export function createStudio(api) {
       <div class="ts-dlg-body"><p>Estrutura <b>${esc(name)}</b>${when ? `, guardada em ${esc(when)}` : ''}. Página, cores, coleções e banners voltam como estavam. Produtos, preços e pedidos não mudam.</p><p class="ts-hint">Vai para o rascunho e a versão atual fica guardada no lugar dela.</p></div>
       <footer class="ts-dlg-foot"><button type="button" class="lo-btn lo-btn-quiet" data-dlg="close">Cancelar</button><button type="button" class="lo-btn lo-btn-primary" data-dlg="apply">Voltar para esta versão</button></footer>`,
       act => { if (act !== 'apply') return; const before = snapshot(), l = L(); for (const k of KEYS) { if (saved[k] == null) delete l[k]; else l[k] = clone(saved[k]); }
-        ui.undo = before; ui.pick = ''; ui.notice = `Versão anterior (${name}) aplicada ao rascunho.`; save({ keepPrevious: true }); rerender(); return true; });
+        ui.undo = before; ui.layout = l; ui.pick = ''; ui.notice = `Versão anterior (${name}) aplicada ao rascunho.`; save({ keepPrevious: true }); rerender(); return true; });
   }
   function legacyPanel(inner = false) {
     const t = th(), current = t?.template || '', pick = legacyPick(), name = T.TEMPLATES[pick].name;
@@ -342,7 +342,7 @@ export function createStudio(api) {
     l.theme = g.theme;
     if (mode !== 'style' || !Array.isArray(l.sections)) { l.sections = g.sections; l.collections = g.collections; }
     if (g.banners?.length && !l.banners.length) l.banners = g.banners.map(b => B.normalize(b)).filter(Boolean);
-    ui.undo = before; ui.pick = id;
+    ui.undo = before; ui.layout = l; ui.pick = id;
     ui.notice = mode === 'style' ? `Visual ${T.TEMPLATES[id].name} aplicado ao rascunho. Seções, categorias, banners e fotos foram mantidos.` : `Rascunho criado com o template ${T.TEMPLATES[id].name}. Confira na prévia e publique quando estiver pronto.`;
     if (fromV2) ui.notice += ' A versão anterior ficou guardada.';
     save(fromV2 ? { keepPrevious: true } : undefined); rerender();
@@ -512,7 +512,7 @@ export function createStudio(api) {
       case 'generate': if (!ro()) run('all'); return;
       case 'example': example(v); return;
       case 'ask-apply': if (!ro()) askApply(v === 'regen'); return;
-      case 'undo': if (ui.undo) { restore(ui.undo); ui.undo = null; ui.pick = th()?.template || ''; ui.notice = 'Alteração desfeita.'; save(); rerender(); } return;
+      case 'undo': if (ui.undo && ui.layout === l) { restore(ui.undo); ui.undo = null; ui.pick = th()?.template || ''; ui.notice = 'Alteração desfeita.'; save(); rerender(); } return;
       case 'set': if (ro()) return; setPath(b.dataset.path, v); save(); rerender(); return;
       case 'sugg': { if (ro()) return; const x = suggestions()[Number(v)]; Object.assign(l.theme.colors, x.colors); l.theme.header.logo = x.logo; save(); rerender(); api.toast('Cores aplicadas ao rascunho.'); return; }
       case 'fix-header': if (ro()) return; l.theme.colors.header = T.legible(l.theme.colors.header); save(); rerender(); api.toast('Tom do cabeçalho ajustado para leitura.'); return;
@@ -558,6 +558,8 @@ export function createStudio(api) {
   function onToggle(e) { if (e.target.matches?.('.ts-legacy')) { ui.legacyOpen = e.target.open; return; } const g = e.target.closest?.('.ts-group'); if (g?.open) ui.group = g.dataset.group; }
 
   function mount(el, area) {
+    // Loja recarregada (outro espaço, conflito, saída da demonstração): o Desfazer guardado é da loja anterior.
+    if (ui.layout !== L()) { ui.layout = L(); ui.undo = null; ui.notice = ''; ui.pick = ''; }
     ui.els.add(el); el.dataset.studio = area;
     el.innerHTML = html(area); window.lucide?.createIcons?.();
     if (!el.dataset.tsBound) {
