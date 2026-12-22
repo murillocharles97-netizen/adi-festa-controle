@@ -5,7 +5,7 @@ const {FieldPath}=require('firebase-admin/firestore');
 const {assertWritable,validId}=require('./workspace-reset-policy');
 const {computeAccess}=require('./subscription-service');
 const Model=require('../shared/online-store');
-const {readLayout,publicLayout,keepStudioBlocks,keepStorefront2,withoutStorefront2}=require('./storefront-layout');
+const {readLayout,publicLayout,visibleBanners,keepStudioBlocks,keepStorefront2,withoutStorefront2}=require('./storefront-layout');
 const Theme=require('../shared/storefront-theme');
 const {readStorePilot}=require('./store-pilot-grants');
 const {loyaltyPlanAllows,projectPublishedOffers}=require('./online-loyalty-config');
@@ -39,8 +39,9 @@ function documentBytes(v){
 // Sem liberação, a loja publicada fica idêntica à atual (layout 1 ou nenhum).
 // Template, seções, categorias da loja e fotos (motor de templates): só com a liberação "templates".
 const TEMPLATE_KEYS=['theme','sections','collections','photos','rank'];
-const withoutTemplate=layout=>{const out={...layout};for(const k of TEMPLATE_KEYS)delete out[k];return out;};
-function publicStorefront(layout,pilot,loyaltyCampaignId){
+// Banner guardado num bloco oculto continua oculto: sem as seções, ele voltaria para o carrossel.
+const withoutTemplate=layout=>{const out={...layout,banners:visibleBanners(layout)};for(const k of TEMPLATE_KEYS)delete out[k];return out;};
+function publicStorefront(layout,pilot,loyaltyCampaignId,productIds){
   const loyalty=pilot.onlineLoyalty===true&&!!loyaltyCampaignId;
   if(!pilot.storefront)return layout&&layout.version!==2?{storefrontLayout:publicLayout(layout)}:{};
   // Sem a liberação, a loja publica os banners universais de sempre; o template guardado volta quando religar.
@@ -48,7 +49,7 @@ function publicStorefront(layout,pilot,loyaltyCampaignId){
   // Loja 2.0 só com a liberação "storefront2": sem ela, uma estrutura nova vira os banners universais (como sem
   // templates) e os ajustes novos ficam só guardados. Religar traz tudo de volta na próxima publicação.
   else if(layout?.version===2&&pilot.storefront2!==true)layout=Theme.isV2(layout.theme?.template)?withoutTemplate(layout):withoutStorefront2(layout);
-  return {...(layout?{storefrontLayout:publicLayout(layout,{loyalty})}:{}),
+  return {...(layout?{storefrontLayout:publicLayout(layout,{loyalty,productIds})}:{}),
     storefrontPilot:{visual:2,consumerAccess:pilot.consumerAccess===true,onlineLoyalty:loyalty}};
 }
 function onlineStoreService(db){
@@ -296,7 +297,7 @@ function onlineStoreService(db){
         const publicPresentation=Model.publicPresentation(presentation);
         if(live)publicPresentation.banners=[];
         else if(settings.bannerUrl)publicPresentation.banners.unshift({id:'store-brand-banner',title:settings.publicName,subtitle:settings.welcomeText,imageUrl:settings.bannerUrl,active:true,order:-1});
-        publicCatalog={catalogToken:store.publicToken,documentId:store.publicToken,schemaVersion:6,catalogType:'space_store',businessId:c.businessId,spaceId:c.spaceId,visitId:store.id,publicName:settings.publicName,...settings,publicSettings:settings,items,unplacedLast:true,...publicPresentation,...(loyaltyCampaignId?{loyaltyCampaignId}:{}),...publicStorefront(live,pilot,loyaltyCampaignId),active:store.published,catalogVisible:store.published,acceptingOrders:store.published&&store.checkoutEnabled,serviceModes:[...(settings.pickupEnabled?[{id:'pickup',type:'pickup',label:'Retirada',active:true}]:[]),...(settings.deliveryEnabled?[{id:'delivery',type:'delivery',label:'Entrega',active:true}]:[])],closedBehavior:'view_only',status:store.checkoutEnabled?'active':'paused',workspaceGeneration:c.workspaceGeneration,revision:store.revision,updatedAt:timestamp};
+        publicCatalog={catalogToken:store.publicToken,documentId:store.publicToken,schemaVersion:6,catalogType:'space_store',businessId:c.businessId,spaceId:c.spaceId,visitId:store.id,publicName:settings.publicName,...settings,publicSettings:settings,items,unplacedLast:true,...publicPresentation,...(loyaltyCampaignId?{loyaltyCampaignId}:{}),...publicStorefront(live,pilot,loyaltyCampaignId,new Set(items.map(i=>i.productId))),active:store.published,catalogVisible:store.published,acceptingOrders:store.published&&store.checkoutEnabled,serviceModes:[...(settings.pickupEnabled?[{id:'pickup',type:'pickup',label:'Retirada',active:true}]:[]),...(settings.deliveryEnabled?[{id:'delivery',type:'delivery',label:'Entrega',active:true}]:[])],closedBehavior:'view_only',status:store.checkoutEnabled?'active':'paused',workspaceGeneration:c.workspaceGeneration,revision:store.revision,updatedAt:timestamp};
         if(documentBytes(publicCatalog)>PUBLIC_BYTES)fail('resource-exhausted','Esta vitrine passou do tamanho que o servidor consegue publicar. Nada foi publicado; retire alguns produtos ou variações e tente de novo.');
       }
       // All reads precede writes. Only V2 aliases are retained.

@@ -4,7 +4,7 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || 'demo-loja';
 const T = require('../functions/src/shared/storefront-theme');
-const { readLayout, publicLayout, keepStudioBlocks, keepStorefront2, withoutStorefront2 } = require('../functions/src/services/storefront-layout');
+const { readLayout, publicLayout, visibleBanners, keepStudioBlocks, keepStorefront2, withoutStorefront2 } = require('../functions/src/services/storefront-layout');
 const grants = require('../functions/src/services/store-pilot-grants');
 
 const item = (id, name, category, photo = true, extra = {}) => ({ productId: id, productName: name, category, salePrice: 10, productImage: photo ? `https://img.exemplo.test/${id}.webp` : '', active: true, ...extra });
@@ -241,7 +241,25 @@ test('loja pública: sem a liberação, partes da Loja 2.0 ficam só guardadas',
   assert.equal(pub.rank, undefined); assert.ok(!pub.collections.some(c => c.text || c.image));
   assert.equal(pub.banners[0].options.mobileText, undefined);
   assert.deepEqual(pub.sections.find(s => s.type === 'featured').look, { colsD: 5 }, 'ajuste anterior continua');
-  assert.deepEqual(publicLayout(lay).rank, lay.rank, 'com a liberação, o ranking vai para a loja');
+  assert.equal(publicLayout(lay).rank, undefined, 'sem a seção "Mais vendidos", o ranking não vai para o documento público');
+  const withRank = extra => ({ ...lay, sections: [...lay.sections, { id: 's-mv', type: 'bestsellers', exclude: [], ...extra }] });
+  assert.deepEqual(publicLayout(withRank()).rank, lay.rank, 'com a seção visível, o ranking vai para a loja');
+  assert.equal(publicLayout(withRank({ hidden: true })).rank, undefined, 'seção oculta não expõe o ranking');
+  assert.deepEqual(publicLayout(withRank({ exclude: ['do0'] })).rank, ['bo0', 'to0', 'bo1'], 'produto retirado pelo lojista fica de fora');
+  assert.deepEqual(publicLayout(withRank(), { productIds: new Set(['bo0', 'bo1']) }).rank, ['bo0', 'bo1'], 'só produtos publicados');
+});
+
+test('segurança: banner de bloco oculto não volta ao público e texto malformado é recusado sem erro interno', () => {
+  const lay = readLayout({ version: 2, featured: true, banners: [banner('b1'), banner('b2')], theme: T.theme({ template: 'shopping' }),
+    sections: [{ id: 's-b', type: 'banner', banner: 'b2', hidden: true }, { id: 's-t', type: 'all' }] }, scope, new Set(), { productIds: all });
+  assert.deepEqual(visibleBanners(lay).map(b => b.id), ['b1']);
+  assert.deepEqual(publicLayout(lay).banners.map(b => b.id), ['b1']);
+  // Objeto no lugar do texto: vira vazio ou é recusado como pedido inválido, nunca derruba a Function.
+  const odd = { toString: null, valueOf: null };
+  for (const section of [{ id: 's-x', type: 'strip', text: odd }, { id: odd, type: 'all' }, { id: 's-x', type: 'story', text: odd }, { id: 's-x', type: 'collection', collection: odd }]) {
+    try { readLayout({ version: 2, featured: true, banners: [], theme: T.theme({ template: 'shopping' }), sections: [section] }, scope, new Set(), { productIds: all }); }
+    catch (e) { assert.equal(e.code, 'invalid-argument', JSON.stringify(section)); }
+  }
 });
 
 // A prova em navegador fica em scripts/audit-loja-2.0.cjs e audit-loja-2.0-painel.cjs; aqui, a trava contra a volta do trecho.

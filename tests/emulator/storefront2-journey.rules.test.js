@@ -52,6 +52,7 @@ const previousDoc = f => f.ref.collection('layoutVersions').doc('anterior').get(
 test('com a liberação: a Vitrine é guardada e publicada com mais vendidos só da loja', async () => {
   const f = await company(ALL);
   const layout = layoutFor(f, 'marca', { rank: ['qa-bolos-0', 'qa-doces-1', 'qa-outra-empresa', 'qa-tortas-0', 'qa-bolos-1'] });
+  layout.sections.push({ id: 's-mv', type: 'bestsellers', exclude: ['qa-tortas-0'] });
   const saved = await created(f, layout);
   const draft = saved.store.presentation.storefrontLayout;
   assert.equal(draft.theme.template, 'marca');
@@ -61,7 +62,7 @@ test('com a liberação: a Vitrine é guardada e publicada com mais vendidos só
   const live = (await db.doc('publicCatalogs/' + pub.store.publicToken).get()).data();
   assert.equal(live.storefrontLayout.theme.template, 'marca');
   assert.ok(live.storefrontLayout.sections.some(s => s.type === 'story'));
-  assert.deepEqual(live.storefrontLayout.rank, draft.rank);
+  assert.deepEqual(live.storefrontLayout.rank, ['qa-bolos-0', 'qa-doces-1', 'qa-bolos-1'], 'o público só recebe o que a loja mostra');
   assert.equal((await previousDoc(f)).exists, false, 'criar a loja não guarda versão anterior');
 });
 
@@ -91,6 +92,21 @@ test('sem a liberação "storefront2": nada da Loja 2.0 é criado nem publicado'
   const live = (await db.doc('publicCatalogs/' + pub.store.publicToken).get()).data();
   assert.doesNotMatch(JSON.stringify(live.storefrontLayout || {}), /"(strip|bestsellers|spotlights|story)"|"rank"/);
   assert.equal((await previousDoc(f)).exists, false);
+});
+
+test('liberação desligada depois: a próxima publicação não traz de volta o banner de um bloco oculto', async () => {
+  const f = await company(ALL), image = { source: 'product', productId: 'qa-bolos-0' };
+  const banner = (id, title) => ({ id, model: 'split', active: true, kicker: '', title, text: '', button: 'Ver', target: { type: 'catalog' }, images: [image], colors: { bg: '#fff1cc', fg: '#4a2a00' } });
+  const layout = layoutFor(f, 'shopping', { banners: [banner('b-ok', 'À mostra'), banner('b-oculto', 'Guardado')] });
+  layout.sections.push({ id: 's-guardado', type: 'banner', banner: 'b-oculto', hidden: true });
+  const saved = await created(f, layout);
+  const publish = revision => store.save(f.request({ ...f.params, action: 'publish', confirmed: true, published: true, revision, layoutBlocks: 2 }));
+  const titles = async token => (await db.doc('publicCatalogs/' + token).get()).data().storefrontLayout.banners.map(b => b.title);
+  const on = await publish(saved.store.revision);
+  assert.deepEqual(await titles(on.store.publicToken), ['À mostra']);
+  await db.runTransaction(tx => pilotGrants.setStorePilot({ db, tx, uid: 'qa-master', now: () => Date.now(), data: { businessId: f.bid, workspaceGeneration: 0, expectedRevision: 1, features: { ...ALL, storefront2: false } } }));
+  const off = await publish(on.store.revision);
+  assert.deepEqual(await titles(off.store.publicToken), ['À mostra']);
 });
 
 test('troca de estrutura: guarda uma versão anterior, lida só pelo proprietário e só quando ele pede', async () => {

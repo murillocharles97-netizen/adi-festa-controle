@@ -91,7 +91,8 @@ function readLayoutV2(input,scope,legacyImages,options={}){
   });
   const home=readHome(input);
   // Template, seções, categorias da loja e fotos: só apresentação. Referências a produtos fora da loja são podadas.
-  const extra=Theme.extras(input,{productIds:products});
+  let extra;
+  try{extra=Theme.extras(input,{productIds:products});}catch{invalid('A organização da loja tem um campo inválido.');}
   for(const photo of Object.values(extra.photos||{}))if(photo.source==='store'){
     photo.url=image(photo.url,scope,legacyImages,'product');
     photo.thumb=photo.thumb?image(photo.thumb,scope,legacyImages,'product'):'';
@@ -117,16 +118,27 @@ function readLayout(input,scope,legacyImages=new Set(),options={}){
   }
   return {version:1,slides:input.slides.map(slide),featured:input.featured,secondary:slide(input.secondary),...(home?{home}:{})};
 }
+// Banner colocado num bloco próprio que está oculto: fica fora da loja (não volta para o carrossel), como na prévia.
+function visibleBanners(layout){
+  const parked=new Set((layout.sections||[]).filter(s=>s.type==='banner'&&s.hidden).map(s=>s.banner));
+  return (layout.banners||[]).filter(b=>!parked.has(b.id));
+}
+// Mais vendidos: o documento público leva só o que a loja mostra (seção visível, sem os retirados e sem produto fora da loja).
+function publicRank(layout,productIds){
+  const secs=(layout.sections||[]).filter(s=>s.type==='bestsellers'&&!s.hidden);
+  if(!Array.isArray(layout.rank)||!secs.length)return [];
+  const out=new Set((secs.length===1?secs[0].exclude:[])||[]);
+  return layout.rank.filter(id=>!out.has(id)&&(!productIds||productIds.has(id)));
+}
 // Na loja pública: só os banners ligados; o de fidelidade só aparece com o programa ativo no espaço.
-function publicLayout(layout,{loyalty=false}={}){
+function publicLayout(layout,{loyalty=false,productIds=null}={}){
   if(layout.version===2){
     const home=layout.home?{home:{...layout.home,placeholder:layout.home.search?layout.home.placeholder:'',featuredTitle:layout.featured?layout.home.featuredTitle:''}}:{};
     // Seções e categorias ocultas não vão para a loja pública.
     const cols=layout.collections?{collections:layout.collections.filter(c=>!c.hidden)}:{};
     const secs=layout.sections?{sections:layout.sections.filter(s=>!s.hidden&&(s.type!=='collection'||(cols.collections||[]).some(c=>c.id===s.collection)))}:{};
-    // Banner colocado num bloco próprio que está oculto: fica fora da loja (não volta para o carrossel), como na prévia.
-    const parked=new Set((layout.sections||[]).filter(s=>s.type==='banner'&&s.hidden).map(s=>s.banner));
-    return {...layout,...home,...cols,...secs,banners:layout.banners.filter(b=>b.active&&!parked.has(b.id)&&(b.model!=='loyalty'||loyalty)).map(b=>b.target.type==='loyalty'&&!loyalty?{...b,target:{type:'catalog'}}:b)};
+    const {rank,...rest}=layout,top=publicRank(layout,productIds);
+    return {...rest,...home,...cols,...secs,...(top.length?{rank:top}:{}),banners:visibleBanners(layout).filter(b=>b.active&&(b.model!=='loyalty'||loyalty)).map(b=>b.target.type==='loyalty'&&!loyalty?{...b,target:{type:'catalog'}}:b)};
   }
   const active=layout.slides.filter(s=>s.active);
   return {...layout,...(layout.home?{home:{...layout.home,placeholder:layout.home.search?layout.home.placeholder:'',featuredTitle:layout.featured?layout.home.featuredTitle:''}}:{}),slides:active,secondary:layout.secondary.active?layout.secondary:{active:false}};
@@ -224,4 +236,4 @@ function withoutStorefront2(layout){
   if(Array.isArray(out.banners))out.banners=out.banners.map(b=>{if(!b.options?.mobileText)return b;const {mobileText,...o}=b.options;return {...b,options:o};});
   return out;
 }
-module.exports={readLayout,publicLayout,keepStudioBlocks,keepStorefront2,withoutStorefront2};
+module.exports={readLayout,publicLayout,visibleBanners,keepStudioBlocks,keepStorefront2,withoutStorefront2};

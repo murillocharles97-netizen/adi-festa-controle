@@ -108,7 +108,7 @@
 
   /* ---------- Normalização (servidor e painel usam a mesma) ---------- */
   const pick=(v,list,fb)=>Object.hasOwn(list,v)?v:fb;
-  const clean=(v,max)=>String(v??'').replace(/[\u0000-\u001f]/g,' ').trim().slice(0,max);
+  const clean=(v,max)=>(typeof v==='string'||typeof v==='number'?String(v):'').replace(/[\u0000-\u001f]/g,' ').trim().slice(0,max);
   const num=(v,min,max,fb)=>{const n=Number(v);return Number.isFinite(n)?Math.round(Math.min(max,Math.max(min,n))*100)/100:fb;};
   const ID=/^[A-Za-z0-9_-]{1,40}$/,PID=/^[A-Za-z0-9_-]{1,100}$/;
   function theme(input){
