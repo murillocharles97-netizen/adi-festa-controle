@@ -337,6 +337,8 @@
 .sf[data-s2] .s2-spot .s2-outline { justify-content: center; min-width: 44px; padding: 0 12px; }
 .sf[data-s2] .s2-spot-img { position: relative; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 30%); mask-image: linear-gradient(90deg, transparent 0, #000 30%); background: none; }
 .sf[data-s2] .s2-spot-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* Tema escuro: foto de fundo claro não passa por um degradê cinza; fica emoldurada dentro do cartão. */
+html[data-store-theme="dark"] .sf[data-s2] .s2-spot-img { margin: 10px 10px 10px 0; overflow: hidden; border-radius: 12px; -webkit-mask-image: none; mask-image: none; }
 @media (min-width: 1024px) {
   .sf[data-s2] .s2-spots { margin-top: 24px; }
   .sf[data-s2] .s2-spots-in { grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); gap: 20px; }
