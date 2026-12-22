@@ -355,8 +355,9 @@
       if(lead)list.push(banner(1,'split',{title:clean(ctx.storeName||'Nossa loja',60),text:clean(ctx.welcomeText,110),button:'Ver produtos'},lead));
       // Foto da categoria diferente da do primeiro slide (a mesma foto duas vezes no carrossel parece erro).
       const other=c=>withPhoto.find(i=>(i.category||'Outros')===c.category&&i!==lead);
+      // Texto de um lado e foto do outro: por cima da foto, o produto (que costuma vir no centro) atrapalha a leitura.
       if(items.length>=RANK_MIN_STORE)for(const c of cols.filter(other).slice(0,2))
-        list.push(banner(list.length+1,'spotlight',{kicker:clean(c.name,28),title:clean(`Conheça ${c.name}`,60),button:clean(`Ver ${c.name.toLowerCase()}`,22),target:{type:'category',id:c.category}},other(c)));
+        list.push(banner(list.length+1,'split',{kicker:clean(c.name,28),title:clean(`Conheça ${c.name}`,60),button:clean(`Ver ${c.name.toLowerCase()}`,22),target:{type:'category',id:c.category}},other(c)));
       out.banners=list;
     }
     return out;

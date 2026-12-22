@@ -130,7 +130,7 @@ test('geração: cada estrutura monta a própria página só com dados reais', (
   assert.equal(T.generate('direto', ctx()).banners, undefined);
   assert.equal(T.generate('marca', ctx()).banners, undefined);
   const shop = T.generate('shopping', ctx());
-  assert.deepEqual(shop.banners.map(b => [b.model, b.target.type, b.target.id || '']), [['split', 'catalog', ''], ['spotlight', 'category', 'Bolos'], ['spotlight', 'category', 'Doces']]);
+  assert.deepEqual(shop.banners.map(b => [b.model, b.target.type, b.target.id || '']), [['split', 'catalog', ''], ['split', 'category', 'Bolos'], ['split', 'category', 'Doces']], 'texto nunca fica sobre a foto do produto');
   assert.match(shop.banners[0].title, /Doceria Exemplo/);
   for (const b of shop.banners) { assert.ok(b.images.every(i => all.has(i.productId) && doceria.find(x => x.productId === i.productId).productImage), 'só fotos reais do cadastro'); assert.equal(b.button.length <= 22, true); }
   assert.equal(shop.banners[1].text, '', 'quantidade e preço vêm da loja na hora de mostrar, nunca gravados');

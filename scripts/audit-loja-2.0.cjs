@@ -101,6 +101,14 @@ const ONLY = process.argv[2] ? process.argv[2].split(',') : ['direto', 'shopping
       check(`${tag} sem erros`, errors.length === 0, errors.join(' / '));
       await page.close();
     }
+    // Shopping: nos banners montados sozinhos, o texto não encosta na foto do produto.
+    if (ONLY.includes('shopping')) for (const w of [320, 390, 1366]) {
+      const { page } = await open({ structure: 'shopping', n: 24, longNames: true }, { w });
+      const over = await q(page, () => [...document.querySelectorAll('.s2-hero .sb[data-banner^="b-auto"]')].filter(b => { const t = b.querySelector('.sb-text').getBoundingClientRect(), m = b.querySelector('.sb-media').getBoundingClientRect(); return t.right > m.left + 1 && m.right > t.left + 1; }).length);
+      const total = await q(page, () => document.querySelectorAll('.s2-hero .sb[data-banner^="b-auto"]').length);
+      check(`shopping@${w} texto do banner automático fora da foto`, total === 3 && over === 0, `${over} de ${total}`);
+      await page.close();
+    }
     // Shopping: carrossel automático, pausa e movimento reduzido
     if (ONLY.includes('shopping')) {
       const { page } = await open({ structure: 'shopping', banners: null }, { w: 1366 });
