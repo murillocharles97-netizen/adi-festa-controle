@@ -127,10 +127,15 @@ export function createStructure(p) {
     return `<article class="s2-rowc${out ? ' is-out' : ''}" data-item="${esc(item.id)}"><button type="button" class="s2-open" data-open="${esc(item.id)}" aria-label="${esc(openLabel(item, out))}"></button>`
       + `<span class="s2-rowc-main"><span class="s2-cname">${esc(item.productName)}</span><span class="s2-meta">${meta.join(' · ')}</span></span>${price(item)}${addBtn(item, out)}</article>`;
   }
+  // Celular: quando o preço não cabe ao lado do botão, a lista inteira põe o botão embaixo, para os cartões ficarem iguais.
+  function stacked(list, dm) {
+    const wide = n => list.filter(i => h.priceLabel(i).replace('a partir de ', '').length > n).length;
+    return dm === 'carrossel' ? wide(8) > 0 : dm === 'grade' && wide(9) * 4 > list.length;
+  }
   // Mesmo bloco de cartões para computador (display) e celular (displayM): o CSS decide a forma em cada tela.
   function items(list, { d = 'grade', dm = 'grade', cls = '', eager = 0, rail = false, style = '' } = {}) {
     if (rowsMode()) return `<div class="s2-rows${cls ? ' ' + cls : ''}">${list.map(row).join('')}</div>`;
-    return `<div class="s2-items${rail || d === 'carrossel' ? ' mo-car-rail' : ''}${cls ? ' ' + cls : ''}" data-d="${d}" data-dm="${dm}"${style ? ` style="${style}"` : ''}>${list.map((i, k) => card(i, { eager: k < eager, cls: d === 'painel' ? 'is-mini' : '' })).join('')}</div>`;
+    return `<div class="s2-items${rail || d === 'carrossel' ? ' mo-car-rail' : ''}${stacked(list, dm) ? ' is-stack' : ''}${cls ? ' ' + cls : ''}" data-d="${d}" data-dm="${dm}"${style ? ` style="${style}"` : ''}>${list.map((i, k) => card(i, { eager: k < eager, cls: d === 'painel' ? 'is-mini' : '' })).join('')}</div>`;
   }
   const railNav = () => '<div class="s2-railnav" aria-hidden="true"><button type="button" tabindex="-1" data-rail="prev">' + IC.left + '</button><button type="button" tabindex="-1" data-rail="next">' + IC.right + '</button></div>';
   const more = (key, label = 'Ver mais', extra = '') => `<button type="button" class="s2-more mo-press" ${key === null ? 'data-s2="all"' : `data-cat="${esc(key)}"`}${extra}>${esc(label)}${IC.right}</button>`;

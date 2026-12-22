@@ -1,5 +1,5 @@
 // QA da loja pública da Loja Online 2.0 (Essencial, Shopping e Vitrine) com Firebase simulado e dados fictícios.
-// Uso: node scripts/audit-loja-2.0.cjs            (com CHROME_PATH apontando para o Chrome quando só houver puppeteer-core)
+// Uso: node scripts/audit-loja-2.0.cjs [estruturas, ex. shopping]   (com CHROME_PATH apontando para o Chrome quando só houver puppeteer-core)
 // Cobre: carrinho, categoria, busca, filtro, ordenação, "mostrar mais", ficha, carrossel com pausa, movimento reduzido,
 // catálogo de 3 e de 400 produtos, sem fotos, nomes longos, uma categoria e contraste no claro e no escuro.
 'use strict';
@@ -41,13 +41,15 @@ function build({ seg = 'doceria', n = 24, photos = 1, longNames = false, longSto
 const SEL = ['.s2-name', '.s2-price', '.s2-cname', '.s2-add', '.s2-btn', '.s2-strip', '.s2-band button', '.s2-links button', '.s2-more', '.s2-outline', '.s2-sh h2', '#s2-cat-t', '.s2-count', '.s2-ft a', '.s2-ft p', '.s2-flag', '.s2-tile-name', '.s2-dept h2', '.s2-spot h2', '.s2-spot p', '.s2-story p', '.s2-chero-copy h1', '.s2-chero-copy p', '.s2-chips button', '.s2-catsbtn', '.s2-allcats', '.s2-tool', '.sf-cart-n', '.s2-textslide h2', '.s2-textslide p', '.s2-chero-copy .s2-btn'];
 const results = []; let fails = 0;
 const check = (name, ok, info = '') => { results.push(`${ok ? 'ok  ' : 'FAIL'} ${name}${info ? ' — ' + info : ''}`); if (!ok) fails++; };
+// Uma estrutura por processo (ex.: shopping) para rodar as três em paralelo; sem argumento, roda todas.
+const ONLY = process.argv[2] ? process.argv[2].split(',') : ['direto', 'shopping', 'marca'];
 (async () => {
   const { server, base } = await kit.serve();
   const browser = await launch();
   const open = async (data, o = {}) => { const r = await kit.openStore(browser, base, { width: o.w || 390, height: o.h || 844, slug: 'qa-' + (data.structure || 'x'), doc: o.doc || build(data) }); if (o.reduced) await r.page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]); await r.page.waitForSelector('.sf[data-s2], .sf-card', { timeout: 8000 }).catch(() => {}); await kit.sleep(500); return r; };
   const q = (page, fn, ...a) => page.evaluate(fn, ...a);
   try {
-    for (const structure of ['direto', 'shopping', 'marca']) for (const w of [390, 1366]) {
+    for (const structure of ONLY) for (const w of [390, 1366]) {
       const tag = `${structure}@${w}`;
       const { page, errors } = await open({ structure, n: 40 }, { w });
       check(`${tag} raiz 2.0`, await q(page, () => document.querySelector('.sf')?.dataset.s2) === structure);
@@ -100,7 +102,7 @@ const check = (name, ok, info = '') => { results.push(`${ok ? 'ok  ' : 'FAIL'} $
       await page.close();
     }
     // Shopping: carrossel automático, pausa e movimento reduzido
-    {
+    if (ONLY.includes('shopping')) {
       const { page } = await open({ structure: 'shopping', banners: null }, { w: 1366 });
       const car = await q(page, () => ({ auto: !!document.querySelector('.s2-hero.is-auto'), dots: document.querySelectorAll('.s2-hero .mo-dot').length, play: !!document.querySelector('.s2-hero [data-car="play"], .s2-hero .mo-car-play, .s2-hero [aria-label*="ausar"]') }));
       check('shopping carrossel automático com pausa', car.auto && car.dots >= 2 && car.play, JSON.stringify(car));
@@ -112,7 +114,7 @@ const check = (name, ok, info = '') => { results.push(`${ok ? 'ok  ' : 'FAIL'} $
       await r.page.close();
     }
     // Catálogo pequeno, sem fotos, nomes longos, loja de nome longo, 400 produtos
-    for (const structure of ['direto', 'shopping', 'marca']) {
+    for (const structure of ONLY) {
       for (const [label, data] of [['3 produtos', { n: 3, featured: 1, rank: false }], ['sem fotos', { n: 18, photos: 0, rank: false }], ['nomes longos', { n: 20, longNames: true, longStore: true }], ['uma categoria', { n: 10, oneCat: true, rank: false }]]) {
         for (const w of [360, 1366]) {
           const { page, errors } = await open({ structure, ...data }, { w });
@@ -121,6 +123,13 @@ const check = (name, ok, info = '') => { results.push(`${ok ? 'ok  ' : 'FAIL'} $
           check(`${structure}@${w} ${label}`, info.s2 === structure && info.over <= 0 && info.empty === 0 && info.brandOver <= 1 && (label === 'sem fotos' ? info.rows > 0 : true) && errors.length === 0, JSON.stringify(info) + (errors.length ? ' ' + errors.join(' / ') : ''));
           await page.close();
         }
+      }
+      // Celular: na mesma fileira, o botão fica sempre no mesmo lugar (todos ao lado do preço ou todos embaixo).
+      for (const prices of [null, [8, 15.9, 99.9, 7.5], [89.9, 249.9, 1299.9, 45]]) for (const w of [360, 390]) {
+        const { page } = await open({ structure, n: 24, prices }, { w });
+        const mixed = await q(page, () => [...document.querySelectorAll('#sf-main .s2-items[data-dm="carrossel"], #sf-main .s2-items.is-stack')].filter(l => l.offsetParent).map(l => [...new Set([...l.querySelectorAll('.s2-foot')].filter(f => f.querySelector('.s2-add')).map(f => f.querySelector('.s2-add').getBoundingClientRect().top >= f.querySelector('.s2-price').getBoundingClientRect().bottom))].length).filter(n => n > 1).length);
+        check(`${structure}@${w} botão no mesmo lugar em cada fileira (${prices ? prices.join('/') : 'padrão'})`, mixed === 0, `${mixed} fileira(s) misturada(s)`);
+        await page.close();
       }
       // Preços do varejo: o preço e o botão da sacola cabem inteiros no cartão, sem corte e sem sobreposição.
       for (const w of [320, 390, 1024, 1366]) {
@@ -135,7 +144,7 @@ const check = (name, ok, info = '') => { results.push(`${ok ? 'ok  ' : 'FAIL'} $
       await page.close();
     }
     // Categoria com marcação HTML no nome: aparece como texto, com e sem fotos (a lista sem foto tem outro desenho).
-    for (const structure of ['direto', 'shopping', 'marca']) for (const photos of [0, 1]) {
+    for (const structure of ONLY) for (const photos of [0, 1]) {
       const evil = '<b><img src=x onerror=window.__pwn=1>', data = build({ structure, n: 12, photos, rank: false });
       const was = data.categories[0].internalName;
       data.items.forEach(i => { if (i.category === was) i.category = evil; }); data.categories.forEach(c => { if (c.internalName === was) { c.internalName = evil; c.publicName = evil; } });
@@ -144,7 +153,7 @@ const check = (name, ok, info = '') => { results.push(`${ok ? 'ok  ' : 'FAIL'} $
       check(`${structure} categoria com HTML ${photos ? 'com' : 'sem'} fotos vira texto`, r.ran === 0 && r.img === 0 && r.cards > 0, JSON.stringify(r));
       await page.close();
     }
-    for (const seg of ['doceria', 'papelaria', 'moda']) for (const structure of ['direto', 'shopping', 'marca']) for (const dark of [false, true]) {
+    for (const seg of ['doceria', 'papelaria', 'moda']) for (const structure of ONLY) for (const dark of [false, true]) {
       const { page } = await kit.openStore(browser, base, { width: 1366, slug: 'qa-contraste', doc: build({ seg, structure }) });
       await page.evaluate(d => { if (d) document.documentElement.dataset.storeTheme = 'dark'; }, dark);
       await kit.sleep(600);
