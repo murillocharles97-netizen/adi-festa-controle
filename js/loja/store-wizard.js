@@ -83,10 +83,10 @@ function notes(id, data, items, layout) {
 
 /* ---------- Peças comuns ---------- */
 function cards(esc, { pick, current, rec, why }) {
-  return `<div class="wz-models" role="radiogroup" aria-label="Estruturas da loja">${IDS.map(id => {
+  return `<div class="wz-models" role="radiogroup" aria-label="Estruturas da loja" data-tour="structure-cards">${IDS.map(id => {
     const k = KINDS[id], on = pick === id, [w, h] = k.size;
     return `<article class="wz-model${on ? ' is-on' : ''}"><button type="button" class="wz-pick" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-wz="pick" data-v="${id}" aria-label="${esc(nameOf(id))}. ${esc(k.desc)}"></button>
-      <div class="wz-shot"><img src="${shot(id, 'miniatura')}" width="${w}" height="${h}" alt="" loading="lazy" decoding="async"><button type="button" class="wz-zoom" data-wz="zoom" data-v="${id}" aria-label="Ampliar o exemplo da estrutura ${esc(nameOf(id))}">${SVG.zoom}<span>Ampliar</span></button></div>
+      <div class="wz-shot"><img src="${shot(id, 'miniatura')}" width="${w}" height="${h}" alt="" loading="lazy" decoding="async"><button type="button" class="wz-zoom" data-wz="zoom" data-v="${id}" data-tour="structure-zoom" aria-label="Ampliar o exemplo da estrutura ${esc(nameOf(id))}">${SVG.zoom}<span>Ampliar</span></button></div>
       <div class="wz-model-body"><div class="wz-model-title"><h3>${esc(nameOf(id))}</h3>${current === id ? '<span class="wz-chip is-quiet">Em uso</span>' : rec === id ? '<span class="wz-chip">Indicada para você</span>' : ''}<span class="wz-radio" aria-hidden="true">${on ? SVG.check : ''}</span></div>
       <p>${esc(k.desc)}</p>${rec === id && current !== id && why ? `<p class="wz-why">${esc(why)}</p>` : ''}<ul aria-label="Funciona bem para">${k.good.map(g => `<li>${esc(g)}</li>`).join('')}</ul></div></article>`;
   }).join('')}</div><p class="wz-note">${SVG.info}<span>As imagens são exemplos com uma marca fictícia. A sua loja usa só os seus produtos, preços e fotos.</span></p>`;
@@ -175,7 +175,7 @@ export function mountCreator(el, api) {
     if (ui.step === 'previa') {
       const p = plan_();
       return `${head(3, 'Prévia', `Sua loja na estrutura ${nameOf(ui.pick)}`, 'Ainda não foi salvo nada. Confira no celular e no computador.')}
-        <div class="wz-pv"><div><div class="wz-pv-bar">${seg(esc, 'Aparelho', [['phone', 'Celular'], ['desktop', 'Computador']], ui.device, 'device')}</div>${stage(esc, api.previewSrc(), ui.device, `Prévia da loja na estrutura ${nameOf(ui.pick)}`)}</div>
+        <div class="wz-pv"><div><div class="wz-pv-bar" data-tour="structure-preview">${seg(esc, 'Aparelho', [['phone', 'Celular'], ['desktop', 'Computador']], ui.device, 'device')}</div>${stage(esc, api.previewSrc(), ui.device, `Prévia da loja na estrutura ${nameOf(ui.pick)}`)}</div>
         <aside class="wz-side">${notesHtml(esc, p.notes)}</aside></div>
         <footer class="wz-foot"><button type="button" class="lo-btn lo-btn-quiet" data-wz="go" data-v="escolha">${SVG.left}<span>Voltar</span></button><button type="button" class="lo-btn lo-btn-primary" data-wz="create">${SVG.check}<span>Usar a ${esc(nameOf(ui.pick))}</span></button></footer>`;
     }
@@ -246,7 +246,7 @@ export function openSwitch(api) {
         <label><input type="radio" name="wz-mode" value="manter" ${ui.mode === 'manter' ? 'checked' : ''}><span><b>Manter meus ajustes</b><small>Seções escondidas, títulos, textos, coleções, banners e cores seguem, adaptados à ${esc(nameOf(ui.pick))}.</small></span></label>
         <label><input type="radio" name="wz-mode" value="padrao" ${ui.mode === 'padrao' ? 'checked' : ''}><span><b>Começar do padrão da ${esc(nameOf(ui.pick))}</b><small>Gera a página de novo com o cadastro. Banners e fotos ficam guardados.</small></span></label></fieldset>`;
     return `${top}<div class="wz-dlg-body"><p class="wz-lead">${fresh ? 'Ainda não foi salvo nada. Confira no celular e no computador.' : 'A troca vai para o rascunho. A loja publicada continua igual até você publicar.'}</p>
-      <div class="wz-pv"><div><div class="wz-pv-bar">${fresh ? '' : seg(esc, 'Versão', [['atual', `Atual · ${label(current)}`], ['nova', `Nova · ${nameOf(ui.pick)}`]], ui.ver, 'ver')}${seg(esc, 'Aparelho', [['phone', 'Celular'], ['desktop', 'Computador']], ui.device, 'device')}</div>${stage(esc, api.previewSrc(), ui.device, 'Prévia da loja')}</div>
+      <div class="wz-pv"><div><div class="wz-pv-bar" data-tour="structure-preview">${fresh ? '' : seg(esc, 'Versão', [['atual', `Atual · ${label(current)}`], ['nova', `Nova · ${nameOf(ui.pick)}`]], ui.ver, 'ver')}${seg(esc, 'Aparelho', [['phone', 'Celular'], ['desktop', 'Computador']], ui.device, 'device')}</div>${stage(esc, api.previewSrc(), ui.device, 'Prévia da loja')}</div>
       <aside class="wz-side">${fresh ? notesHtml(esc, p.notes) : `<section class="wz-box"><h3>Fica igual</h3><ul class="wz-list is-ok">${['Produtos, preços, estoque e opções', 'Pedidos, pagamentos e clientes', 'Link, logo, cores e fotos', 'Categorias, coleções e banners'].map(x => `<li>${SVG.check}<span>${x}</span></li>`).join('')}</ul></section>
         <section class="wz-box"><h3>Muda</h3><ul class="wz-list">${['Organização da página inicial e do cabeçalho', 'Formato dos cartões e tamanho dos blocos'].map(x => `<li>${SVG.info}<span>${x}</span></li>`).join('')}</ul></section>${keep}
         <p class="wz-honest">A versão atual fica guardada. Dá para voltar em Templates e aparência › Versões anteriores.</p>`}</aside></div></div>

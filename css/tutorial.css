@@ -62,3 +62,38 @@
   .veconi-tour-card { animation: none; }
   .veconi-tour-spotlight { transition: none; }
 }
+/* Tutoriais por capítulos (Loja Online): capítulo e passos, demonstração, "Sua vez", lista de capítulos e faixa do modo demonstração. */
+.veconi-tour-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 2; display: flex; justify-content: center; padding: calc(6px + env(safe-area-inset-top)) 12px 6px; background: #fff1d6; color: #5c2e00; font-size: 13px; font-weight: 750; text-align: center; pointer-events: none; }
+.veconi-tour-banner.is-bottom { top: auto; bottom: 0; padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); }
+.veconi-tour-root.is-busy .veconi-tour-card { opacity: .6; }
+.veconi-tour-spotlight.is-try { box-shadow: 0 0 0 9999px rgba(3, 14, 25, .70), 0 0 0 3px #2be0d0, 0 0 0 9px rgba(43, 224, 208, .28); }
+.veconi-tour-card.is-wide { width: min(440px, calc(100vw - 24px)); }
+.tour-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 40px 10px 0; }
+.tour-meta .veconi-tour-progress { margin: 0; }
+.tour-steps { display: flex; gap: 4px; flex: none; }
+.tour-steps i { width: 14px; height: 4px; border-radius: 2px; background: #d6e6e8; }
+.tour-steps i.on { background: #087e78; }
+.tour-try { display: inline-flex; align-items: center; margin-bottom: 10px; padding: 4px 10px; border-radius: 999px; background: #fff1d6; color: #7a3d00; font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.veconi-tour-card .tour-done { color: #087d77; font-weight: 700; }
+.tour-demo { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; padding: 8px 8px 8px 12px; border-radius: 12px; background: #eef7f7; color: #24505a; font-size: 13px; font-weight: 650; }
+.tour-demo button { min-height: 40px; padding: 0 12px; border: 1px solid #cbdde0; border-radius: 10px; background: #fff; color: #163847; font: inherit; font-weight: 700; cursor: pointer; }
+.veconi-tour-primary:disabled { opacity: .45; cursor: default; }
+.veconi-tour-ghost { position: fixed; z-index: 3; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: rgba(255, 255, 255, .35); box-shadow: 0 0 0 3px #fff, 0 0 0 7px rgba(43, 224, 208, .55); pointer-events: none; animation: veconi-tour-tap 820ms cubic-bezier(.2,.8,.2,1) both; }
+.veconi-tour-ghost::after { content: ""; position: absolute; inset: 14px; border-radius: 50%; background: #fff; }
+@keyframes veconi-tour-tap { 0% { opacity: 0; transform: scale(1.5); } 30% { opacity: 1; transform: scale(1); } 55% { transform: scale(.82); } 100% { opacity: 0; transform: scale(1); } }
+.tour-chapters { display: grid; gap: 2px; margin: 14px 0 0; padding: 0; list-style: none; }
+.tour-chapters button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 6px 8px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tour-chapters button:hover { background: #f3f8f8; }
+.tour-chapters button:focus-visible { outline: 3px solid #2be0d0; outline-offset: 1px; }
+.tour-chapters li.now button { background: #eef7f7; }
+.tour-chapters .n { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #eef3f4; color: #3c5966; font-size: 13px; font-weight: 800; }
+.tour-chapters li.done .n { background: #087e78; color: #fff; }
+.tour-chapters li.now .n { background: #fff; color: #087e78; box-shadow: 0 0 0 2px #087e78; }
+.tour-chapters b { display: block; color: #07141b; font-size: 14.5px; }
+.tour-chapters small { color: #58717d; font-size: 12.5px; }
+.tour-chapters .t { margin-left: auto; color: #58717d; font-size: 12px; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .veconi-tour-ghost { animation: none; opacity: 0; } }
+/* Configurações › Ajuda e tutoriais: progresso de um tutorial por capítulos. */
+.tutorial-progress { display: block; height: 6px; margin: 8px 0 10px; overflow: hidden; border-radius: 3px; background: var(--vf-surface-3, #e6eef0); }
+.tutorial-progress i { display: block; height: 100%; border-radius: inherit; background: var(--vf-brand-deep, #087e78); }
+.tutorial-actions { display: flex; flex-wrap: wrap; gap: 8px; }

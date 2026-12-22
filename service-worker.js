@@ -228,3 +228,5 @@ ARQUIVOS.push('./functions/src/shared/online-store.js?v=24243-ordem','./js/onlin
 ARQUIVOS.push('./css/store-v2.css?v=loja2','./css/motion.css?v=loja2','./js/loja/motion.js?v=loja2','./js/loja/storefront-v2.js?v=loja2');
 // Loja Online 2.0: assistente de criação e troca de estrutura (as imagens de referência ficam fora: só cache ao usar).
 ARQUIVOS.push('./js/loja/store-wizard.js?v=loja2','./css/store-wizard.css?v=loja2');
+// Tutorial da Loja Online: roteiro, loja de demonstração (dados e ilustrações no próprio arquivo) e estilos dos pedidos fictícios.
+ARQUIVOS.push('./js/loja/store-tutorial.js?v=loja2','./js/loja/store-demo.js?v=loja2','./css/store-tutorial.css?v=loja2');

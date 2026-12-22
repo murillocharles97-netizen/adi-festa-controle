@@ -17,10 +17,21 @@
   const business=()=>window.BusinessContext?.getCurrentBusinessId?.()||window.FirebaseSession?.businessId||window.FirebaseSession?.profile?.businessId||'';
   const spaces=()=>window.SpaceContext?.salesSpaces?.()||[];
   const scope=()=>({businessId:business(),spaceId:state.spaceId,workspaceGeneration:window.WorkspaceRuntime?.capture?.().workspaceGeneration??window.DB?.getWorkspaceGeneration?.()??0});
-  async function call(name,data){if(navigator.onLine===false)throw Error('Conecte-se à internet para configurar a loja.');if(!window.FirebaseCallable)throw Error('A conexão ainda não está pronta. Tente novamente.');const r=await window.FirebaseCallable(name,data);return r.data;}
+  // Tutorial da Loja Online: loja de demonstração montada no aparelho. Nada sai daqui enquanto ela estiver aberta.
+  let demo=null,demoReal=null;
+  const DEMO_TEXT='Modo demonstração: nada aqui é salvo, publicado ou enviado.';
+  const demoRefusal=()=>Object.assign(Error(DEMO_TEXT),{code:'functions/failed-precondition',demo:true});
+  function demoCall(name,data){
+    window.__lojaDemoCalls?.push?.({name,action:data?.action||''});
+    if(name==='getOnlineStore')return structuredClone(demo.data);
+    if(name==='saveOnlineStore'&&data?.action==='layout_support')return {storefrontLayoutVersion:2};
+    if(name==='saveOnlineStore'&&data?.action==='layout_previous')return {layout:null};
+    throw demoRefusal();
+  }
+  async function call(name,data){if(demo)return demoCall(name,data);if(navigator.onLine===false)throw Error('Conecte-se à internet para configurar a loja.');if(!window.FirebaseCallable)throw Error('A conexão ainda não está pronta. Tente novamente.');const r=await window.FirebaseCallable(name,data);return r.data;}
   // productPages: este app sabe mostrar lista parcial. Um servidor anterior ignora a marca e devolve a lista inteira ou recusa.
   const fetchStore=c=>call('getOnlineStore',{...c,productPages:1});
-  const spaceName=()=>spaces().find(s=>s.id===state.spaceId)?.name||'este espaço';
+  const spaceName=()=>demo?demo.spaceName:spaces().find(s=>s.id===state.spaceId)?.name||'este espaço';
   const owner=()=>state.data?.owner===true;
   const store=()=>state.data?.store||null;
   function status(){
@@ -36,18 +47,25 @@
       return 'A empresa tem mais de 1.000 variações. O limite conta todos os espaços e impede salvar ou publicar este rascunho.';
     return window.Utils?.friendlyError?.(e,message||'Tente novamente.')??(message||'Tente novamente.');
   };
-  const publicUrl=()=>store()?.slug?M.url(store().slug):'';
+  const publicUrl=()=>demo?demo.url:store()?.slug?M.url(store().slug):'';
   const previewSrc=()=>window.OnlineStorePreviewUrl||'catalogo.html?preview=1';
+  const uploadAsset=(...args)=>{if(demo)throw demoRefusal();return CatalogImageStorage.upload(...args);};
+  // Na demonstração as fotos são ilustrações do próprio app (data:), que o modelo público não aceita como URL.
+  const product=(raw,variants,presentation)=>{const item=M.product(raw,variants,presentation);if(demo&&raw?.demoImage&&!item.productImage)item.productImage=raw.demoImage;return item;};
   const shortUrl=u=>String(u||'').replace(/^https?:\/\//,'');
 
   /* ---------- Carregamento ---------- */
+  // A tela da loja foi refeita (outra empresa, outro usuário, nova abertura): a demonstração termina antes.
+  function leaveDemo(){if(!demo)return;window.VeconiTutorialManager?.close?.('paused');exitDemo();}
   function render(){
+    leaveDemo();
     const key=`${business()}:${window.FirebaseSession?.user?.uid||''}`;
     if(state.key!==key){Object.assign(state,{key,spaceId:'',view:'home',data:null,base:null,draft:null,ops:[],inflight:null,saveState:'idle',saveError:'',saveConflict:false,live:null,busy:false,receptionConfirm:null,receptionMessage:'',selecting:false,sheet:null,errors:{}});state.picked=new Set();state.sequence++;}
     if(!spaces().some(s=>s.id===state.spaceId))state.spaceId=spaces().find(s=>s.id===window.SpaceContext?.salesId?.())?.id||spaces()[0]?.id||'';
     return '<section class="lo" id="store-v2" aria-label="Loja online"><div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Carregando a loja deste espaço…</div></section>';
   }
   async function load(){
+    leaveDemo();
     const root=document.querySelector('#store-v2');
     if(!state.spaceId){if(root)root.innerHTML=emptySpaces();return;}
     if(state.flushing)await state.flushing.catch(()=>{});
@@ -59,7 +77,9 @@
       // O cadastro de produtos só mostra os enquadramentos da loja para quem usa os templates (js/product-images.js).
       try{localStorage.setItem('veconi.loja.templates.'+c.businessId,data?.pilot?.templates===true?'1':'0');}catch{}
       if(!state.base.settings.publicName)state.base.settings.publicName=spaceName();
+      try{localStorage.setItem('veconi.loja.storefront2.'+c.businessId,s2On()?'1':'0');}catch{}
       buildIndex();refreshDraft();if(state.saveConflict)hold();draw();readLive();
+      void maybeTutorial();
     }catch(e){
       if(ticket!==state.sequence)return;
       const el=document.querySelector('#store-v2');
@@ -125,6 +145,7 @@
     }
   }
   async function readLive(){
+    if(demo)return;
     const s=store(),ticket=state.sequence,request=++liveRead;
     if(!s?.publicToken||!(s.published||s.activation)||typeof window.FirebasePublicCatalogReader!=='function')return;
     try{
@@ -136,7 +157,7 @@
       paint('head');paint('save');if(state.view==='home')paint('main');
     }catch{/* Continua mostrando a última situação confirmada. */}
   }
-  function local(){try{const d=window.DB?.carregar?.()||{};return {products:new Map((d.produtos||[]).map(p=>[p.id,p])),variants:(d.variacoesProdutos||[]).filter(v=>!v.deleted&&!v.deletedAt&&v.active!==false)};}catch{return {products:new Map(),variants:[]};}}
+  function local(){if(demo)return demo.local;try{const d=window.DB?.carregar?.()||{};return {products:new Map((d.produtos||[]).map(p=>[p.id,p])),variants:(d.variacoesProdutos||[]).filter(v=>!v.deleted&&!v.deletedAt&&v.active!==false)};}catch{return {products:new Map(),variants:[]};}}
   function buildIndex(){
     const loc=local(),byParent=new Map();
     for(const v of loc.variants){const list=byParent.get(v.parentProductId)||[];list.push(v);byParent.set(v.parentProductId,list);}
@@ -210,6 +231,7 @@
       }
       state.ops.push(op);
     }
+    if(demo){state.base=K.applyOps(state.base,state.ops.splice(0));refreshDraft();state.saveState='saved';state.savedAt=Date.now();if(store()?.published)state.unpublished=true;paint('save');paint('head');schedulePreview();return;}
     refreshDraft();
     if(state.saveConflict){hold();schedulePreview();return;}
     state.saveState=state.inflight?'saving':'pending';state.saveError='';
@@ -237,6 +259,7 @@
   }
   async function doFlush(){
     clearTimeout(state.saveTimer);
+    if(demo)return;
     if(state.inflight||!state.ops.length||!state.data)return;
     if(state.saveConflict){hold();return;}
     if(!owner()){state.ops=[];refreshDraft();fail('Somente o proprietário pode alterar a loja.');return;}
@@ -339,7 +362,7 @@
   }
 
   function head(){
-    const st=status(),d=state.draft.settings,t=K.theme(d),name=d.publicName||spaceName(),url=publicUrl(),pending=pendingPublish(),many=spaces().length>1;
+    const st=status(),d=state.draft.settings,t=K.theme(d),name=d.publicName||spaceName(),url=publicUrl(),pending=pendingPublish(),many=spaces().length>1&&!demo;
     const mark=d.logoUrl?`<img src="${esc(d.logoUrl)}" alt="">`:`<span>${esc(initials(name))}</span>`;
     return `<header class="lo-head"><div class="lo-head-top"><div class="lo-head-title"><h1>Loja online</h1><p>Sua vitrine com pedidos pelo WhatsApp.</p></div>${many?`<label class="lo-space"><span>Espaço</span><select data-space aria-label="Espaço da loja" ${state.busy||state.inflight?'disabled':''}>${spaces().map(s=>`<option value="${esc(s.id)}" ${s.id===state.spaceId?'selected':''}>${esc(s.name)}</option>`).join('')}</select></label>`:''}</div>
       ${st==='new'?'':`<div class="lo-identity"><span class="lo-mark" style="--mark-bg:${t.band};--mark-fg:${t.onBand}">${mark}</span><div class="lo-identity-copy"><div class="lo-identity-name"><strong>${esc(name)}</strong><span class="lo-status lo-status-${st}">${STATUS[st]}</span>${pending?'<span class="lo-status lo-status-pending">Alterações não publicadas</span>':''}</div>${url?`<span class="lo-link">${icon('link')}<span>${esc(shortUrl(url))}</span></span>`:''}</div>
@@ -348,20 +371,20 @@
   function primaryAction(){
     const st=status(),r=readiness(),dis=state.busy||!owner()?'disabled':'';
     if(state.busy)return `<button type="button" class="lo-btn lo-btn-primary" disabled><span class="lo-spinner" aria-hidden="true"></span>Publicando…</button>`;
-    if(st==='draft')return `<button type="button" class="lo-btn lo-btn-primary" data-act="ask-publish" ${dis}>${icon('globe')}<span>Publicar loja</span></button>`;
-    if(st==='paused')return `<button type="button" class="lo-btn lo-btn-primary" data-act="ask-publish" ${dis}>${icon('play')}<span>Retomar loja</span></button>`;
-    if(pendingPublish()||publicationUnknown())return `<button type="button" class="lo-btn lo-btn-primary" data-act="ask-publish" ${dis}>${icon('upload-cloud')}<span>Publicar alterações</span></button>`;
+    if(st==='draft')return `<button type="button" class="lo-btn lo-btn-primary" data-act="ask-publish" data-tour="publish" ${dis}>${icon('globe')}<span>Publicar loja</span></button>`;
+    if(st==='paused')return `<button type="button" class="lo-btn lo-btn-primary" data-act="ask-publish" data-tour="publish" ${dis}>${icon('play')}<span>Retomar loja</span></button>`;
+    if(pendingPublish()||publicationUnknown())return `<button type="button" class="lo-btn lo-btn-primary" data-act="ask-publish" data-tour="publish" ${dis}>${icon('upload-cloud')}<span>Publicar alterações</span></button>`;
     return r.done?`<button type="button" class="lo-btn lo-btn-primary" data-act="share">${icon('send')}<span>Divulgar loja</span></button>`:'';
   }
   // Cinco áreas: visão geral, aparência (templates), produtos, organização da página e banners.
   function tabs(){
     if(!tplOn())return `<nav class="lo-tabs" aria-label="Seções da loja">${[['home','Painel','layout-dashboard'],['products','Produtos','package'],['layout','Layout e Banners','layers'],['design','Aparência','palette']].map(([id,label,ic])=>`<button type="button" data-act="view" data-v="${id}" aria-current="${state.view===id?'page':'false'}">${icon(ic)}<span>${label}</span>${id==='products'?`<b data-count="tab">${state.sel.size}</b>`:''}</button>`).join('')}${customersTab()}</nav>`;
     const items=[['home','Visão geral','Geral','layout-dashboard'],['design','Templates e aparência','Aparência','palette'],['products','Produtos','Produtos','package'],['layout','Layout e categorias','Layout','layout-grid'],['banners','Banners','Banners','image']];
-    return `<nav class="lo-tabs" aria-label="Seções da loja">${items.map(([id,label,short,ic])=>`<button type="button" data-act="view" data-v="${id}" aria-current="${state.view===id?'page':'false'}">${icon(ic)}<span class="lo-tab-full">${label}</span><span class="lo-tab-short" aria-hidden="true">${short}</span>${id==='products'?`<b data-count="tab">${state.sel.size}</b>`:''}</button>`).join('')}${customersTab()}</nav>`;
+    return `<nav class="lo-tabs" aria-label="Seções da loja">${items.map(([id,label,short,ic])=>`<button type="button" data-act="view" data-v="${id}" data-tour="store-${id}-tab" aria-current="${state.view===id?'page':'false'}">${icon(ic)}<span class="lo-tab-full">${label}</span><span class="lo-tab-short" aria-hidden="true">${short}</span>${id==='products'?`<b data-count="tab">${state.sel.size}</b>`:''}</button>`).join('')}${customersTab()}</nav>`;
   }
   // "Clientes e acessos": só com o acesso de clientes liberado no painel master (o servidor confirma; até lá, escondida).
   function customersTab(){
-    const on=window.StoreCustomerAccessAdmin?.available?.()===true||state.view==='customers';
+    const on=!demo&&(window.StoreCustomerAccessAdmin?.available?.()===true||state.view==='customers');
     return `<button type="button" data-act="view" data-v="customers" data-store-customers-tab aria-current="${state.view==='customers'?'page':'false'}"${on?'':' hidden'}>${icon('users')}<span class="lo-tab-full">Clientes e acessos</span><span class="lo-tab-short" aria-hidden="true">Clientes</span></button>`;
   }
   function view(){
@@ -397,7 +420,7 @@
       // Salva o layout inteiro no rascunho (mesma fila dos banners) e atualiza a prévia.
       commit:(opts)=>{bannerCtxCache=null;changedLayout(opts);},
       // Loja 2.0: estruturas, troca com prévia e versão anterior guardada no servidor (uma leitura, só quando pedida).
-      s2:()=>s2On(),previewSrc:()=>previewSrc(),previous:()=>call('saveOnlineStore',{...scope(),action:'layout_previous'}),
+      s2:()=>s2On(),demo:()=>!!demo,previewSrc:()=>previewSrc(),previous:()=>call('saveOnlineStore',{...scope(),action:'layout_previous'}),
       catalog:()=>previewCatalog(),settings:()=>state.draft.settings,pilot:()=>state.data?.pilot||{},
       products:()=>M.publicOrder(state.draft.productIds.map(id=>index.byId.get(id)).filter(Boolean).map(p=>({id:p.id,name:p.name,image:p.image,category:categoryOf(p),displayOrder:Number(pres(p.id).order)||0}))),
       productIds:()=>[...state.draft.productIds],
@@ -405,7 +428,7 @@
       featuredCount:()=>[...state.sel].filter(id=>featured(id)).length,
       upload:async file=>{const ticket=state.sequence,spaceId=state.spaceId,processed=await ProductImages.processImage(file,{keepAlpha:true});
         if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
-        const asset=await CatalogImageStorage.upload('store',{spaceId,slot:'product'},processed);
+        const asset=await uploadAsset('store',{spaceId,slot:'product'},processed);
         if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
         return {url:asset.imageUrl,thumb:asset.imageThumbUrl||''};},
       fullPreview:()=>openSheet('preview'),go:v=>goView(v),repaint:()=>paint('main'),
@@ -451,15 +474,15 @@
   /* ---------- Criação ---------- */
   function createView(){
     if(s2On()&&state.wizard)return '<div class="wz-host" data-store-wizard></div>';
-    const brand=window.SpaceBranding?.resolve?.({spaceId:state.spaceId})||{},name=state.errors.createName??(brand.name&&brand.name!=='VECONI'?brand.name:spaceName()),count=index.list.length;
+    const brand=demo?demo.brand||{}:window.SpaceBranding?.resolve?.({spaceId:state.spaceId})||{},name=state.errors.createName??(brand.name&&brand.name!=='VECONI'?brand.name:spaceName()),count=index.list.length;
     const slug=state.errors.createSlugValue??K.slugify(name),phone=state.errors.createPhone??(brand.phone||'');
     if(!owner())return `<section class="lo-panel lo-create"><h2>A loja deste espaço ainda não foi criada</h2><p>Somente o proprietário pode criar e publicar a loja.</p></section>`;
     return `<section class="lo-panel lo-create" aria-labelledby="lo-create-title"><div class="lo-create-copy"><h2 id="lo-create-title">Crie a loja de ${esc(spaceName())}</h2><p>Seus clientes escolhem os produtos pelo link e enviam o pedido direto para o seu WhatsApp. Nada fica visível até você publicar.</p></div>
       <form class="lo-form" data-create novalidate>
-        ${fieldHtml({key:'createName',label:'Nome da loja',value:name,max:100,required:true,autocomplete:'organization'})}
+        ${fieldHtml({key:'createName',label:'Nome da loja',value:name,max:100,required:true,autocomplete:'organization',tour:'store-create-name'})}
         <div class="lo-field"><label for="lo-createSlug">Endereço da loja</label><div class="lo-affix"><span>…/catalogo.html?loja=</span><input id="lo-createSlug" name="createSlug" value="${esc(slug)}" maxlength="48" autocapitalize="off" spellcheck="false" aria-describedby="lo-createSlug-hint lo-createSlug-error"></div><small id="lo-createSlug-hint">Letras minúsculas, números e hífens. Dá para trocar depois.</small><small class="lo-error" id="lo-createSlug-error" role="alert">${esc(state.errors.createSlug||'')}</small></div>
-        ${fieldHtml({key:'createPhone',label:'WhatsApp que recebe os pedidos',value:phone,type:'tel',inputmode:'tel',autocomplete:'tel',placeholder:'(11) 91234-5678',hint:'Opcional agora. Sem ele, o cliente vê a loja mas não consegue enviar o pedido.'})}
-        ${count?`<label class="lo-check"><input type="checkbox" name="createAll" ${count<=60&&!partial()?'checked':''} ${count>LIMIT?'disabled':''}><span><b>${partial()?`Começar com os ${count} produtos já carregados`:`Começar com ${count>LIMIT?'':'todos os '}${count} produtos deste espaço`}</b><small>${count>LIMIT?`A loja aceita até ${LIMIT}. Você escolhe no próximo passo.`:partial()?'Este espaço pode ter mais produtos. Você carrega o restante e escolhe no próximo passo.':'Você pode tirar qualquer um depois. O cadastro dos produtos não muda.'}</small></span></label>`:partial()?'<p class="lo-note">A empresa tem muitos produtos. Crie a loja e carregue os deste espaço no próximo passo.</p>':'<p class="lo-note">Este espaço ainda não tem produtos. Você pode criar a loja agora e cadastrar produtos em Produtos.</p>'}
+        ${fieldHtml({key:'createPhone',label:'WhatsApp que recebe os pedidos',value:phone,type:'tel',inputmode:'tel',autocomplete:'tel',tour:'store-create-whatsapp',placeholder:'(11) 91234-5678',hint:'Opcional agora. Sem ele, o cliente vê a loja mas não consegue enviar o pedido.'})}
+        ${count?`<label class="lo-check" data-tour="store-create-products"><input type="checkbox" name="createAll" ${count<=60&&!partial()?'checked':''} ${count>LIMIT?'disabled':''}><span><b>${partial()?`Começar com os ${count} produtos já carregados`:`Começar com ${count>LIMIT?'':'todos os '}${count} produtos deste espaço`}</b><small>${count>LIMIT?`A loja aceita até ${LIMIT}. Você escolhe no próximo passo.`:partial()?'Este espaço pode ter mais produtos. Você carrega o restante e escolhe no próximo passo.':'Você pode tirar qualquer um depois. O cadastro dos produtos não muda.'}</small></span></label>`:partial()?'<p class="lo-note">A empresa tem muitos produtos. Crie a loja e carregue os deste espaço no próximo passo.</p>':'<p class="lo-note">Este espaço ainda não tem produtos. Você pode criar a loja agora e cadastrar produtos em Produtos.</p>'}
         <button class="lo-btn lo-btn-primary lo-btn-wide" ${state.busy?'disabled':''}>${state.busy?'<span class="lo-spinner" aria-hidden="true"></span>Criando…':s2On()?`<span>Continuar</span>${icon('arrow-right')}`:`${icon('store')}<span>Criar minha loja</span>`}</button>
       </form></section>`;
   }
@@ -489,12 +512,12 @@
   const wizardUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/store-wizard.js?v=loja2`,document.baseURI).href;
   // A loja ainda não existe: tudo em memória, com os dados do aparelho (mesma conta da prévia e da publicação).
   function newStoreData(f){
-    const brand=window.SpaceBranding?.resolve?.({spaceId:state.spaceId})||{},ids=f.all?index.list.slice(0,LIMIT).map(p=>p.id):[];
+    const brand=demo?demo.brand||{}:window.SpaceBranding?.resolve?.({spaceId:state.spaceId})||{},ids=f.all?index.list.slice(0,LIMIT).map(p=>p.id):[];
     const settings=M.settings({publicName:f.name,contactPhone:f.phone?K.formatPhone(f.phone):'',instagram:brand.instagram||'',address:brand.address||'',logoUrl:brand.logo||'',
       primaryColor:brand.primary||K.PALETTES[0].primary,secondaryColor:brand.secondary||K.PALETTES[0].secondary,pickupEnabled:true,deliveryEnabled:false});
     const items=M.publicOrder(ids.map(id=>index.byId.get(id)).filter(Boolean).map(p=>{
       const raw=index.local.products.get(p.id);let item=null;
-      if(raw)try{item=M.product(raw,index.local.variants,{});}catch{item=null;}
+      if(raw)try{item=product(raw,index.local.variants,{});}catch{item=null;}
       return item||{...p.src,category:p.baseCategory,featured:false,displayOrder:0,active:true};}));
     return {ids,settings,items,categories:[],brand:{accent:settings.primaryColor,header:settings.secondaryColor},banners:[]};
   }
@@ -563,7 +586,7 @@
       <div class="lo-more-body">
         <div class="lo-more-block"><h3>Endereço da loja</h3><p>Ao trocar, o link antigo continua abrindo esta mesma loja.</p><div class="lo-inline-form"><div class="lo-affix"><span>…?loja=</span><input data-slug value="${esc(state.errors.slugValue??state.draft.slug)}" maxlength="48" autocapitalize="off" spellcheck="false" aria-label="Endereço da loja" ${owner()?'':'disabled'}></div><button type="button" class="lo-btn lo-btn-quiet" data-act="save-slug" ${owner()?'':'disabled'}>Salvar endereço</button></div><small class="lo-error" role="alert">${esc(state.errors.slug||'')}</small></div>
         <div class="lo-more-block">${receptionPanel()}</div>
-        ${st==='published'?`<div class="lo-more-block"><h3>Pausar a loja</h3><p>O link continua existindo, mas mostra que a loja está indisponível. Produtos e configurações ficam guardados.</p><button type="button" class="lo-btn lo-btn-danger-quiet" data-act="ask-pause" ${owner()&&!state.busy?'':'disabled'}>${icon('pause')}<span>Pausar loja</span></button></div>`:''}
+        ${st==='published'?`<div class="lo-more-block" data-tour="pause-store"><h3>Pausar a loja</h3><p>O link continua existindo, mas mostra que a loja está indisponível. Produtos e configurações ficam guardados.</p><button type="button" class="lo-btn lo-btn-danger-quiet" data-act="ask-pause" ${owner()&&!state.busy?'':'disabled'}>${icon('pause')}<span>Pausar loja</span></button></div>`:''}
       </div></details>`;
   }
   // Recebimento de pedidos registrados (fluxo existente, com reserva de estoque). Textos e regras preservados.
@@ -717,7 +740,7 @@
     const cats=categoryRows();if(!state.sortCategory||!cats.some(c=>c.name===state.sortCategory))state.sortCategory=cats[0]?.name||'';
     const rows=productRows(state.sortCategory),move=(kind,key,label,i,len)=>`<button type="button" class="lo-icon-btn" data-act="move" data-kind="${kind}" data-key="${esc(key)}" data-dir="-1" aria-label="Mover ${esc(label)} para cima" ${i===0?'disabled':''}>${icon('chevron-up')}</button><button type="button" class="lo-icon-btn" data-act="move" data-kind="${kind}" data-key="${esc(key)}" data-dir="1" aria-label="Mover ${esc(label)} para baixo" ${i===len-1?'disabled':''}>${icon('chevron-down')}</button>`;
     return `<div class="lo-sheet-backdrop" data-act="close-sheet"></div><section class="lo-sheet lo-sheet-wide" role="dialog" aria-modal="true" aria-labelledby="lo-organize-title"><header class="lo-sheet-head"><div><h2 id="lo-organize-title">Organizar a vitrine</h2><p>Arraste pela alça, use as setas ou Alt + ↑/↓. Cada mudança é salva no rascunho.</p></div><button type="button" class="lo-icon-btn" data-act="close-sheet" aria-label="Fechar">${icon('x')}</button></header>
-      <div class="lo-organize"><section aria-labelledby="lo-cat-title"><h3 id="lo-cat-title">Categorias</h3><p class="lo-note">A primeira aparece primeiro. O nome exibido vale só para a loja.</p><ol class="lo-sortable" data-sortable="categories">${cats.map((c,i)=>`<li class="lo-sort-row" data-key="${esc(c.name)}"><span class="lo-handle" data-drag tabindex="0" role="button" aria-label="Arrastar ${esc(c.publicName)}. Use Alt mais setas para mover.">${SVG.grip}</span><input class="lo-rename" data-rename="${esc(c.name)}" value="${esc(c.publicName)}" maxlength="100" aria-label="Nome exibido para ${esc(c.name)}" ${owner()?'':'disabled'}><small>${c.count}</small>${move('categories',c.name,c.publicName,i,cats.length)}</li>`).join('')}</ol></section>
+      <div class="lo-organize"><section aria-labelledby="lo-cat-title"><h3 id="lo-cat-title">Categorias</h3><p class="lo-note">A primeira aparece primeiro. O nome exibido vale só para a loja.</p><ol class="lo-sortable" data-sortable="categories" data-tour="store-categories">${cats.map((c,i)=>`<li class="lo-sort-row" data-key="${esc(c.name)}"><span class="lo-handle" data-drag tabindex="0" role="button" aria-label="Arrastar ${esc(c.publicName)}. Use Alt mais setas para mover.">${SVG.grip}</span><input class="lo-rename" data-rename="${esc(c.name)}" value="${esc(c.publicName)}" maxlength="100" aria-label="Nome exibido para ${esc(c.name)}" ${owner()?'':'disabled'}><small>${c.count}</small>${move('categories',c.name,c.publicName,i,cats.length)}</li>`).join('')}</ol></section>
       <section aria-labelledby="lo-prod-title"><h3 id="lo-prod-title">Ordem dos produtos</h3><div class="lo-chips lo-chips-tight" role="group" aria-label="Categoria">${cats.map(c=>`<button type="button" class="lo-chip" data-act="sort-category" data-key="${esc(c.name)}" aria-pressed="${c.name===state.sortCategory}">${esc(c.publicName)}</button>`).join('')}</div><p class="lo-note">Destaques ficam no topo da categoria.</p><ol class="lo-sortable" data-sortable="products">${rows.map((p,i)=>`<li class="lo-sort-row" data-key="${esc(p.id)}"><span class="lo-handle" data-drag tabindex="0" role="button" aria-label="Arrastar ${esc(p.name)}. Use Alt mais setas para mover.">${SVG.grip}</span><span class="lo-sort-thumb">${p.image?`<img src="${esc(p.image)}" alt="">`:esc(initials(p.name))}</span><span class="lo-sort-name">${esc(p.name)}${featured(p.id)?' <em class="lo-tag">Destaque</em>':''}</span>${move('products',p.id,p.name,i,rows.length)}</li>`).join('')||'<li class="lo-note">Nenhum produto nesta categoria.</li>'}</ol></section></div>
       <footer class="lo-sheet-foot"><button type="button" class="lo-btn lo-btn-primary" data-act="close-sheet">Concluir</button></footer></section>`;
   }
@@ -747,11 +770,11 @@
   }
 
   /* ---------- Aparência ---------- */
-  function fieldHtml({key,label,value,type='text',max=300,hint='',placeholder='',multiline=false,inputmode='',autocomplete='off',required=false,disabled=false}){
+  function fieldHtml({key,label,value,type='text',max=300,hint='',placeholder='',multiline=false,inputmode='',autocomplete='off',required=false,disabled=false,tour=''}){
     const err=state.errors[key+'Error']||'',id=`lo-${key}`,desc=[hint?`${id}-hint`:'',`${id}-error`].filter(Boolean).join(' ');
     value=state.errors[key+'Input']??value;
     const attrs=`id="${id}" name="${key}" data-field="${key}" maxlength="${max}" ${placeholder?`placeholder="${esc(placeholder)}"`:''} ${inputmode?`inputmode="${inputmode}"`:''} autocomplete="${autocomplete}" aria-describedby="${desc}" ${err?'aria-invalid="true"':''} ${required?'required':''} ${disabled?'disabled':''}`;
-    return `<div class="lo-field"><label for="${id}">${label}${required?'':' <span class="lo-optional">(opcional)</span>'}</label>${multiline?`<textarea ${attrs} rows="3">${esc(value)}</textarea>`:`<input type="${type}" ${attrs} value="${esc(value)}">`}${max>=120&&multiline?`<small class="lo-counter" data-counter="${key}">${String(value||'').length}/${max}</small>`:''}${hint?`<small id="${id}-hint">${hint}</small>`:''}<small class="lo-error" id="${id}-error" role="alert">${esc(err)}</small></div>`;
+    return `<div class="lo-field"${tour?` data-tour="${tour}"`:''}><label for="${id}">${label}${required?'':' <span class="lo-optional">(opcional)</span>'}</label>${multiline?`<textarea ${attrs} rows="3">${esc(value)}</textarea>`:`<input type="${type}" ${attrs} value="${esc(value)}">`}${max>=120&&multiline?`<small class="lo-counter" data-counter="${key}">${String(value||'').length}/${max}</small>`:''}${hint?`<small id="${id}-hint">${hint}</small>`:''}<small class="lo-error" id="${id}-error" role="alert">${esc(err)}</small></div>`;
   }
   let layoutSession = null;
   // Editor de banners universais (layout V2): só para empresas liberadas no painel master. As demais seguem com o editor atual.
@@ -791,7 +814,7 @@
     const ticket=state.sequence,spaceId=state.spaceId;
     const processed=await ProductImages.processImage(file,{keepAlpha:true});
     if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
-    const asset=await CatalogImageStorage.upload('store',{spaceId,slot:'banner'},processed);
+    const asset=await uploadAsset('store',{spaceId,slot:'banner'},processed);
     if(ticket!==state.sequence)throw Error('A loja mudou durante o envio. Tente de novo.');
     return asset.imageUrl;
   }
@@ -888,7 +911,7 @@
         try{
           const processed=await ProductImages.processImage(file,{keepAlpha:true});
           if(ticket!==state.sequence || !el.isConnected)return;
-          const asset=await CatalogImageStorage.upload('store',{spaceId,slot:'banner'},processed);
+          const asset=await uploadAsset('store',{spaceId,slot:'banner'},processed);
           if(ticket!==state.sequence || !el.isConnected)return;
           slide.imageUrl=asset.imageUrl;changedLayout();refreshLayoutEditor();
         }catch(e){toast(e.message||'Não foi possível enviar a imagem.',true);}finally{el.disabled=false;}
@@ -912,7 +935,7 @@
       ${themed?'':`<section class="lo-panel" id="lo-sec-style" aria-labelledby="lo-style-title"><header class="lo-panel-head"><div><h2 id="lo-style-title">Estilo</h2><p>Escolha um estilo pronto. O texto se ajusta para continuar legível.</p></div></header>
         <div class="lo-palettes" role="radiogroup" aria-label="Estilo da loja">${K.PALETTES.map(p=>{const t=K.theme({primaryColor:p.primary,secondaryColor:p.secondary});return `<button type="button" class="lo-palette" role="radio" aria-checked="${current===p.id}" data-act="palette" data-id="${p.id}" style="--pb:${t.band};--pf:${t.onBand};--pa:${t.accent};--pt:${t.onAccent}" ${ro?'disabled':''}><span class="lo-palette-band"><b>Aa</b><i></i></span><span class="lo-palette-name">${p.name}</span></button>`;}).join('')}</div>
         <details class="lo-custom lo-custom-colors" ${current==='custom'?'open':''}><summary>Cores personalizadas</summary><div class="lo-colors"><label class="lo-color"><span>Destaque <small>botões e preços</small></span><input type="color" data-color="primaryColor" value="${esc(d.primaryColor||'#0f9f94')}" ${ro?'disabled':''}></label><label class="lo-color"><span>Faixa da marca <small>topo da loja</small></span><input type="color" data-color="secondaryColor" value="${esc(d.secondaryColor||'#0b2730')}" ${ro?'disabled':''}></label></div>${warn?`<p class="lo-warn" role="status">${icon('triangle-alert')}<span>${esc(warn)}</span></p>`:''}</details></section>`}
-      <section class="lo-panel" id="lo-sec-service" aria-labelledby="lo-service-title"><header class="lo-panel-head"><div><h2 id="lo-service-title">Atendimento e pedidos</h2><p>Para onde vão os pedidos e como o cliente recebe.</p></div></header>
+      <section class="lo-panel" id="lo-sec-service" aria-labelledby="lo-service-title" data-tour="store-settings"><header class="lo-panel-head"><div><h2 id="lo-service-title">Atendimento e pedidos</h2><p>Para onde vão os pedidos e como o cliente recebe.</p></div></header>
         ${fieldHtml({key:'contactPhone',label:'WhatsApp que recebe os pedidos',value:d.contactPhone,type:'tel',max:30,inputmode:'tel',autocomplete:'tel',placeholder:'(11) 91234-5678',hint:'O cliente abre uma conversa com este número já com o pedido escrito.',disabled:ro})}
         ${K.validPhone(d.contactPhone)?`<a class="lo-link-btn lo-test-wa" href="https://wa.me/${esc(K.phoneDigits(d.contactPhone))}" target="_blank" rel="noopener">${icon('message-circle')}<span>Testar este número no WhatsApp</span></a>`:''}
         <fieldset class="lo-modes"><legend>Como o cliente recebe</legend>
@@ -982,7 +1005,7 @@
     try{
       if(!window.ProductImages?.processImage||!window.CatalogImageStorage)throw Error('O serviço de imagens ainda está carregando. Tente de novo em instantes.');
       const processed=await ProductImages.processImage(file,{keepAlpha:true});if(ticket!==state.sequence)return;
-      const asset=await CatalogImageStorage.upload('store',{spaceId:c.spaceId,slot},processed);if(ticket!==state.sequence)return;
+      const asset=await uploadAsset('store',{spaceId:c.spaceId,slot},processed);if(ticket!==state.sequence)return;
       queue({t:'setting',key:slot+'Url',value:asset.imageUrl});flush();syncUpload(slot);if(slot==='logo')paint('head');toast('Imagem enviada. Salvando no rascunho…');
     }catch(e){toast(e.message||'Não foi possível enviar a imagem.',true);}finally{input.disabled=false;}
   }
@@ -1001,7 +1024,7 @@
     // Mesma ordem da publicação (M.publicOrder): a prévia não pode mostrar uma vitrine que a loja não terá.
     const items=reuse?previewItems.items:M.publicOrder((bannerOnly?[]:d.productIds).map(id=>index.byId.get(id)).filter(Boolean).map(p=>{
       const raw=index.local.products.get(p.id);let item=null;
-      if(raw)try{item=M.product(raw,index.local.variants,d.presentation);}catch{item=null;}
+      if(raw)try{item=product(raw,index.local.variants,d.presentation);}catch{item=null;}
       if(!item){const x=pres(p.id);item={...p.src,category:x.category||p.baseCategory,featured:!!x.featured,displayOrder:Number(x.order||0),active:true};}
       return item;}));
     if(!bannerOnly&&!reuse)previewItems={space:state.spaceId,index,items};
@@ -1027,10 +1050,13 @@
   function schedulePreview(layoutOnly=false){if(!layoutOnly)previewFull=true;clearTimeout(previewTimer);previewTimer=setTimeout(sendPreview,140);}
   function mountPreviews(){
     mountBannerEditor();
+    // Demonstração: pedidos de acesso e clientes são dados reais e passam por outra Function. Ficam de fora.
+    if(!demo){
     window.StoreCustomerAccessAdmin?.mountRequests?.(document.querySelector('#store-v2 [data-store-access-requests]'));
     const peopleTab=document.querySelector('#store-v2 [data-store-customers-tab][hidden]');
     if(peopleTab)void window.StoreCustomerAccessAdmin?.refreshPilot?.().then(p=>{if(p?.pilot?.consumerAccess&&peopleTab.isConnected)peopleTab.hidden=false;});
     if(state.view==='customers')void window.StoreCustomerAccessAdmin?.mountCustomers?.(document.querySelector('#store-v2 [data-store-customers]'));
+    }
     document.querySelectorAll('#store-v2 .lo-preview-frame').forEach(frame=>{if(!frame.dataset.bound){frame.dataset.bound='1';frame.addEventListener('load',sendPreview);}});
     document.querySelectorAll('#store-v2 [data-stage]').forEach(stage=>{
       const fit=()=>{const w=stage.clientWidth,base=stage.classList.contains('is-desktop')?1280:390;stage.style.setProperty('--scale',String(Math.min(1,w/base)));if(w)schedulePreview();};
@@ -1057,7 +1083,7 @@
   }
   function shareSheet(){
     const url=publicUrl(),st=status(),name=state.live?.publicName,text=`${name?`Conheça a loja ${name}.`:'Conheça nossa loja.'} ${url}`;
-    return `<div class="lo-sheet-backdrop" data-act="close-sheet"></div><section class="lo-sheet" role="dialog" aria-modal="true" aria-labelledby="lo-share-title"><header class="lo-sheet-head"><div><h2 id="lo-share-title">Compartilhar a loja</h2><p>${st==='published'?'Envie o link para clientes, coloque na bio do Instagram ou imprima o QR Code.':'O link só funciona depois de publicar a loja.'}</p></div><button type="button" class="lo-icon-btn" data-act="close-sheet" aria-label="Fechar">${icon('x')}</button></header>
+    return `<div class="lo-sheet-backdrop" data-act="close-sheet"></div><section class="lo-sheet" role="dialog" aria-modal="true" aria-labelledby="lo-share-title" data-tour="store-share"><header class="lo-sheet-head"><div><h2 id="lo-share-title">Compartilhar a loja</h2><p>${st==='published'?'Envie o link para clientes, coloque na bio do Instagram ou imprima o QR Code.':'O link só funciona depois de publicar a loja.'}</p></div><button type="button" class="lo-icon-btn" data-act="close-sheet" aria-label="Fechar">${icon('x')}</button></header>
       <div class="lo-sheet-body"><div class="lo-share-link"><input readonly value="${esc(url)}" aria-label="Link da loja"><button type="button" class="lo-btn lo-btn-primary" data-act="copy">${icon('copy')}<span>Copiar</span></button></div>
       <div class="lo-share-actions"><a class="lo-btn lo-btn-quiet" href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener">${icon('message-circle')}<span>Enviar pelo WhatsApp</span></a>${navigator.share?`<button type="button" class="lo-btn lo-btn-quiet" data-act="native-share">${icon('share-2')}<span>Mais opções</span></button>`:''}<button type="button" class="lo-btn lo-btn-quiet" data-act="qr">${icon('qr-code')}<span>QR Code</span></button></div><div id="store-qr" class="lo-qr"></div></div></section>`;
   }
@@ -1251,5 +1277,77 @@
   globalThis.addEventListener?.('beforeunload',e=>{if(state.ops.length||state.inflight||invalidAppearance()){e.preventDefault();e.returnValue='';}});
   globalThis.addEventListener?.('online',()=>{if(state.saveState==='error'&&state.ops.length)flush();});
   globalThis.document?.addEventListener?.('visibilitychange',()=>{if(document.hidden&&state.ops.length)flush();});
+  /* ---------- Tutorial da Loja Online (js/loja/store-tutorial.js, carregado só quando aparece) ---------- */
+  const TUTORIAL_KEY=uid=>'veconi:tutorialVersions:'+uid,PROGRESS_KEY=uid=>'veconi:tutorialProgress:'+uid;
+  let tutorialAsk=null,tutorialSync=false;
+  const readJson=k=>{try{const v=JSON.parse(localStorage.getItem(k)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch{return {};}};
+  function tutorialInfo(){
+    const s=window.FirebaseSession,uid=s?.user?.uid||'';
+    const local=uid?Number(readJson(TUTORIAL_KEY(uid)).catalog)||0:0,remote=Number(s?.profile?.tutorialVersions?.catalog)||0;
+    const p=uid?readJson(PROGRESS_KEY(uid)).catalog:null,seen=Array.isArray(p?.seen)?p.seen.filter(n=>Number.isInteger(n)&&n>=1&&n<=8):[];
+    const business=window.BusinessContext?.getCurrentBusinessId?.()||s?.businessId||'';
+    let enabled=false;try{enabled=localStorage.getItem('veconi.loja.storefront2.'+business)==='1';}catch{}
+    const access=window.TeamAccess?.has?window.TeamAccess.has('products.edit'):true;
+    return {uid,profile:!!s?.profile,local,remote,done:Math.max(local,remote)>=1,chapter:Number(p?.chapter)||0,step:String(p?.step||''),seen:[...new Set(seen)],total:8,available:!!uid&&access&&(enabled||!!p||local>=1||remote>=1)};
+  }
+  // Concluído offline: a cópia local manda e o perfil é atualizado quando houver conexão (uma gravação, só se faltar).
+  function syncTutorial(info){
+    if(tutorialSync||!info.uid||!info.profile||info.local<1||info.remote>=info.local||navigator.onLine===false)return;
+    const action=window.FirebaseAuthActions?.updateTutorialVersion;if(!action)return;
+    tutorialSync=true;Promise.resolve(action('catalog',info.local)).catch(e=>{tutorialSync=false;console.warn('[Tutorial da loja] Sincroniza depois.',e?.code||e?.message);});
+  }
+  async function maybeTutorial(){
+    const info=tutorialInfo();syncTutorial(info);
+    const asked=tutorialAsk;tutorialAsk=null;
+    // Só para quem tem a Loja 2.0 liberada: o tutorial ensina as três estruturas e o Studio novo.
+    if(!s2On()||demo||!state.data)return;
+    if(!asked&&(info.done||!info.profile))return;
+    const M2=window.VeconiTutorialManager;if(!M2||M2.isOpen())return;
+    const ticket=state.sequence;
+    let mod;try{mod=await import(new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/store-tutorial.js?v=loja2`,document.baseURI).href);}
+    catch(e){console.warn('[Tutorial da loja]',e?.message);return;}
+    if(ticket!==state.sequence||demo||!document.querySelector('#store-v2')||M2.isOpen())return;
+    mod.startStoreTutorial(tutorialApi(),{...(asked||{}),mandatory:!asked,info});
+  }
+  function enterDemo(next){
+    if(!demo)demoReal={data:state.data,view:state.view,live:state.live,liveMissing:state.liveMissing,unpublished:state.unpublished};
+    clearTimeout(state.saveTimer);demo=next;
+    Object.assign(state,{ops:[],inflight:null,saveState:'idle',saveError:'',saveConflict:false,busy:false,sheet:null,wizard:null,errors:{},selecting:false,receptionConfirm:null,receptionMessage:'',filter:{q:'',scope:'all',category:''}});
+    state.picked=new Set();document.body.classList.remove('lo-sheet-open');
+    adopt(next.data);state.live=null;state.liveMissing=false;state.unpublished=next.data.store?.published?false:null;
+    buildIndex();refreshDraft();state.view='home';draw();
+  }
+  // Fim ou pausa: a loja de demonstração some e a loja real volta como estava, sem nova leitura.
+  function exitDemo(){
+    if(!demo)return;
+    const real=demoReal;demo=null;demoReal=null;clearTimeout(state.saveTimer);state.sequence++;
+    Object.assign(state,{ops:[],inflight:null,saveState:'idle',saveError:'',saveConflict:false,busy:false,sheet:null,wizard:null,errors:{},selecting:false,receptionConfirm:null,receptionMessage:'',filter:{q:'',scope:'all',category:''}});
+    state.picked=new Set();document.body.classList.remove('lo-sheet-open');
+    if(!real?.data){state.data=null;return;}
+    adopt(real.data);Object.assign(state,{live:real.live,liveMissing:real.liveMissing,unpublished:real.unpublished,view:real.view||'home'});
+    if(!state.base.settings.publicName)state.base.settings.publicName=spaceName();
+    buildIndex();refreshDraft();
+    if(document.querySelector('#store-v2')){draw();if(!state.live&&!state.liveMissing)readLive();}
+  }
+  function tutorialApi(){
+    return {esc,K,M,DEMO_TEXT,enter:enterDemo,exit:exitDemo,active:()=>!!demo,
+      context:()=>({spaceId:state.spaceId,businessId:business(),owner:owner(),spaceName:spaceName()}),
+      index:()=>index,state:()=>state,status:()=>status(),featured:id=>featured(id),
+      view:v=>{if(state.sheet)closeSheet();const wiz=!!state.wizard;state.wizard=null;if(state.view!==v)goView(v);else if(wiz)paint('view');},
+      wizard:form=>{if(state.sheet)closeSheet();state.wizard={form,ui:{}};paint('view');},
+      sheet:type=>openSheet(type),closeSheet:()=>{if(state.sheet)closeSheet();},
+      newStoreData:form=>newStoreData(form),
+      paint:name=>paint(name)};
+  }
   window.OnlineStoreUI={render,bind:()=>load()};
+  Object.assign(window.OnlineStoreUI,{
+    // Configurações › Ajuda e tutoriais: situação do tutorial e pedido para abrir (a tela da loja abre e o tutorial começa).
+    tutorialInfo:()=>tutorialInfo(),
+    // Entrada pronta para Configurações (celular e computador): título, situação, barra e ações.
+    tutorialEntry:()=>{const i=tutorialInfo();if(!i.available)return null;const n=i.done?8:i.seen.length;
+      const actions=i.done?[['Rever tutorial',{restart:true},true],['Ver capítulos',{chapters:true}]]:i.step?[[`Continuar do capítulo ${i.chapter||1}`,{at:i.step},true],['Ver capítulos',{chapters:true}]]:[['Começar',{restart:true},true],['Ver capítulos',{chapters:true}]];
+      return {title:'Loja Online',summary:`Loja Online · ${n} de 8 capítulos`,text:`Criar, personalizar, publicar e cuidar dos pedidos. ${i.done?'Concluído.':`${n} de 8 capítulos.`}`,percent:Math.round(n/8*100),actions};},
+    openTutorial:(options={})=>{tutorialAsk={at:options.at||'',chapters:options.chapters===true,restart:options.restart===true};
+      if(document.querySelector('#store-v2')&&state.data&&!demo){void maybeTutorial();return true;}
+      if(window.Router?.ir){window.Router.ir('catalogo');return true;}return false;}});
 })();

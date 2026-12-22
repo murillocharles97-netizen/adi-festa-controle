@@ -26,6 +26,12 @@
     try { return JSON.parse(localStorage.getItem('adi_coupon_admin_summary') || '{}'); } catch { return {}; }
   };
 
+  // Loja Online 2.0: tutorial por capítulos, abaixo do tutorial inicial (só para quem tem acesso ao módulo).
+  function storeTutorial() {
+    const store = window.OnlineStoreUI?.tutorialEntry?.();
+    if (!store) return "";
+    return `<div class="desktop-tutorial-store"><p>${esc(store.summary)}</p><span class="tutorial-progress" aria-hidden="true"><i style="width:${Number(store.percent) || 0}%"></i></span><div class="tutorial-actions">${store.actions.map(([label, , primary], i) => `<button class="btn ${primary ? "btn-primary" : "btn-light"}" type="button" data-open-store-tutorial="${i}">${esc(label)}</button>`).join("")}</div></div>`;
+  }
   function card(iconName, title, subtitle, body, className = "") {
     return `<article class="desktop-settings-card ${className}"><header><span>${icon(iconName)}</span><div><h3>${esc(title)}</h3><p>${esc(subtitle)}</p></div></header>${body}</article>`;
   }
@@ -54,7 +60,7 @@
         ${card("puzzle", "Integrações e maquininhas", "Conecte terminais e serviços ao caixa.", `<ul class="desktop-integration-list"><li>${icon("credit-card")}<span>Cielo</span><em>Não configurado</em></li><li>${icon("badge-dollar-sign")}<span>Mercado Pago</span><em>Não configurado</em></li><li>${icon("landmark")}<span>PagBank</span><em>Em breve</em></li></ul><button class="btn btn-light" type="button" data-terminal-settings>Gerenciar maquininhas</button>`)}
         ${card("bell", "Notificações", "Configure alertas e avisos do sistema.", `<ul class="desktop-integration-list"><li>${icon("package-search")}<span>Estoque baixo</span><b>Ativado</b></li><li>${icon("badge-dollar-sign")}<span>Vendas e recebimentos</span><b>Ativado</b></li><li>${icon("megaphone")}<span>Campanhas e fidelidade</span><b>Ativado</b></li></ul><button class="btn btn-light" type="button" data-settings-placeholder="Notificações">Configurar notificações</button>`)}
         ${card("user-round", "Conta", "Gerencie seu acesso e segurança.", `<dl><dt>Usuário</dt><dd>${esc(profile.name || "Administrador")}</dd><dt>E-mail</dt><dd>${esc(session.user?.email || profile.email || "")}</dd><dt>Perfil</dt><dd>${esc(roleNames[profile.role] || profile.role || "Usuário")}</dd><dt>Acesso</dt><dd>${profile.active === false ? "Inativo" : "Ativo"}</dd></dl><div class="desktop-settings-actions"><button class="btn btn-light" type="button" data-desktop-edit-profile>Meus dados</button><button class="btn btn-light" type="button" data-desktop-reset-password>Trocar senha</button><button class="desktop-settings-logout" type="button" data-settings-logout>${icon("log-out")} Sair</button></div>`)}
-        ${card("circle-help", "Ajuda e tutoriais", "Conheça a navegação da VECONI no seu ritmo.", `<p>Primeiros passos com a VECONI</p><button class="btn btn-light" type="button" data-open-app-intro>Rever tutorial</button>`)}
+        ${card("circle-help", "Ajuda e tutoriais", "Conheça a navegação da VECONI no seu ritmo.", `<p>Primeiros passos com a VECONI</p><button class="btn btn-light" type="button" data-open-app-intro>Rever tutorial</button>${storeTutorial()}`)}
         ${card("ellipsis", "Outros", "Outras ações importantes.", `<ul class="desktop-settings-other"><li><button type="button" data-settings-placeholder="Preferências">${icon("sliders-horizontal")} Preferências do sistema</button></li><li><button type="button" id="desktop-clear-cache">${icon("eraser")} Limpar cache local</button></li><li><button type="button" data-settings-placeholder="Ferramentas">${icon("wrench")} Ferramentas</button></li></ul><button class="btn btn-light" type="button" id="clear-device">Limpar dados deste aparelho</button>`)}
         ${card("settings", "Detalhes técnicos", "Identifique a versão e o ambiente deste aparelho.", `<details class="desktop-technical-details"><summary>Mostrar diagnóstico</summary><dl class="firebase-details" id="firebase-details"></dl></details>`, "desktop-settings-technical")}
       </div>
@@ -198,6 +204,10 @@
     root.querySelector("[data-open-app-intro]")?.addEventListener("click", () =>
       window.VeconiAppIntro?.open?.({ manual: true }),
     );
+    root.querySelectorAll("[data-open-store-tutorial]").forEach((button) => button.addEventListener("click", () => {
+      const action = window.OnlineStoreUI?.tutorialEntry?.()?.actions?.[Number(button.dataset.openStoreTutorial)];
+      if (action) window.OnlineStoreUI?.openTutorial?.(action[1]);
+    }));
     root.querySelector("[data-terminal-settings]")?.addEventListener("click", () =>
       window.TerminalPayments?.openSettings?.(),
     );

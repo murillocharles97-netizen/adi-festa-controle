@@ -350,11 +350,11 @@ export function createStoreEditor(api) {
           : info.unpublished ? `<span class="se-chip is-draft">${icon('circle-check')}<span>Rascunho salvo<span class="se-chip-more"> · a loja ainda mostra a versão anterior</span></span></span>`
             : `<span class="se-chip is-ok">${icon(info.published ? 'globe' : 'circle-check')}<span>${info.published ? 'Tudo publicado' : 'Rascunho salvo'}</span></span>`;
     return `<button type="button" class="se-ic se-back" data-se="back" aria-label="Sair do editor">${icon('chevron-left')}</button>
-      <div class="se-title"><b>Editor da página</b><span class="se-status" role="status">${chip}</span></div>
-      <div class="se-device ts-seg" role="radiogroup" aria-label="Aparelho da prévia"><button type="button" role="radio" aria-checked="${ui.device === 'phone'}" data-se="device" data-v="phone" aria-label="Celular">${icon('smartphone')}</button><button type="button" role="radio" aria-checked="${ui.device === 'desktop'}" data-se="device" data-v="desktop" aria-label="Computador">${icon('monitor')}</button></div>
-      <button type="button" class="lo-btn lo-btn-quiet se-undo" data-se="undo" aria-label="Desfazer" title="Desfazer" ${ui.undo.length && !ro() ? '' : 'disabled'}>${icon('undo-2')}<span>Desfazer</span></button>
+      <div class="se-title"><b>Editor da página</b><span class="se-status" role="status" data-tour="demo-chip">${chip}</span></div>
+      <div class="se-device ts-seg" role="radiogroup" aria-label="Aparelho da prévia" data-tour="preview"><button type="button" role="radio" aria-checked="${ui.device === 'phone'}" data-se="device" data-v="phone" aria-label="Celular">${icon('smartphone')}</button><button type="button" role="radio" aria-checked="${ui.device === 'desktop'}" data-se="device" data-v="desktop" aria-label="Computador">${icon('monitor')}</button></div>
+      <button type="button" class="lo-btn lo-btn-quiet se-undo" data-se="undo" data-tour="undo" aria-label="Desfazer" title="Desfazer" ${ui.undo.length && !ro() ? '' : 'disabled'}>${icon('undo-2')}<span>Desfazer</span></button>
       <button type="button" class="lo-btn lo-btn-quiet se-save" data-se="save" aria-label="Salvar rascunho" ${info.pending && !ro() ? '' : 'disabled'}>${icon('save')}<span>Salvar rascunho</span></button>
-      <button type="button" class="lo-btn lo-btn-primary se-publish" data-act="ask-publish" ${info.unpublished && !ro() && !info.busy ? '' : 'disabled'}>${icon('globe')}<span>Publicar</span></button>`;
+      <button type="button" class="lo-btn lo-btn-primary se-publish" data-act="ask-publish" data-tour="editor-publish" ${info.unpublished && !ro() && !info.busy ? '' : 'disabled'}>${icon('globe')}<span>Publicar</span></button>`;
   }
   // Falha ao salvar: faixa visível em qualquer tamanho e em qualquer área do editor. Num conflito com outro aparelho,
   // tentar de novo não resolve: o lojista confere a versão atual, e a edição daqui só sai se ele pedir.
@@ -369,17 +369,17 @@ export function createStoreEditor(api) {
       <header class="se-bar" data-se-region="bar">${barHtml()}</header>
       <div class="se-alert" data-se-region="alert" role="alert"></div>
       <div class="se-body">
-        <aside class="se-tree" data-se-region="tree" aria-label="Estrutura da página">${treeHtml()}</aside>
+        <aside class="se-tree" data-se-region="tree" aria-label="Estrutura da página" data-tour="editor-tree">${treeHtml()}</aside>
         <main class="se-canvas" data-se-canvas><div class="se-device-frame"><iframe class="lo-preview-frame se-frame" src="${esc(api.previewSrc())}" title="Prévia da loja (clique num bloco para editar)"></iframe></div><div class="se-chip-sel" data-se-region="chip"></div></main>
         <aside class="se-insp" data-se-region="insp" aria-label="Ajustes do bloco">${inspectorHtml()}</aside>
         ${v2() ? `<section class="se-quick" data-se-region="quick" aria-label="Modo rápido">${quickHtml()}</section><div class="se-drawer" data-se-region="drawer" role="region" aria-label="Ajustes rápidos" hidden></div>` : ''}
       </div>
-      <nav class="se-nav" data-se-region="nav" aria-label="Áreas do editor">${navHtml()}</nav></div>`;
+      <nav class="se-nav" data-se-region="nav" aria-label="Áreas do editor" data-tour="mode">${navHtml()}</nav></div>`;
   }
   const region = name => ui.host?.querySelector(`[data-se-region="${name}"]`);
   function quickHtml() {
     return `<div class="se-q-head"><span>Estrutura: <b>${esc(T.info(th()?.template)?.name || '')}</b></span><button type="button" class="lo-link-btn" data-se="go" data-v="design">Trocar estrutura</button></div>
-      <div class="se-q-grid">${QUICK.map(([v, n, ic]) => `<button type="button" class="se-q-btn" data-se="drawer" data-v="${v}" aria-expanded="${ui.drawer === v}">${icon(ic)}<span>${n}</span></button>`).join('')}</div>`;
+      <div class="se-q-grid">${QUICK.map(([v, n, ic]) => `<button type="button" class="se-q-btn" data-se="drawer" data-v="${v}" data-tour="tile-${v}" aria-expanded="${ui.drawer === v}">${icon(ic)}<span>${n}</span></button>`).join('')}</div>`;
   }
   function drawerHtml(kind) {
     const title = QUICK.find(q => q[0] === kind)?.[1]; if (!title) return '';

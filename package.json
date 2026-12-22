@@ -19,6 +19,7 @@
     "test:public-catalog-browser": "node scripts/audit-loja-online-v3.cjs artifacts/loja-online-v3",
     "test:loja2-browser": "node scripts/audit-loja-2.0.cjs",
     "test:loja2-painel": "node scripts/audit-loja-2.0-painel.cjs",
+    "test:loja2-tutorial": "node scripts/audit-loja-2.0-tutorial.cjs",
     "test:loja-v3": "node --test tests/loja-online-v3.test.js tests/online-store-reception.test.js tests/public-catalog-desktop-v2.test.js tests/public-availability-refresh.test.js",
     "test:loja-v3:emulator": "firebase emulators:exec --only firestore,auth --project adi-festa-variations-test \"node --test --test-concurrency=1 tests/emulator/loja-online-v3.rules.test.js\"",
     "test:financial-browser": "node scripts/audit-financial-accounts-cards-v130.cjs && node scripts/audit-financial-shared-accounts-v131.cjs && node scripts/audit-financial-global-credit-cards-v132.cjs && node scripts/audit-global-financial-resources-v134.cjs",

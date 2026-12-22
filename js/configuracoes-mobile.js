@@ -141,8 +141,18 @@
     );
   }
   function tutorials() {
-    const root = modal(`${sheetHead("Ajuda e tutoriais", "Aprenda no seu ritmo.")}<div class="modal-body"><h4>Primeiros passos com a VECONI</h4><p>Um guia rápido para conhecer a navegação do aplicativo.</p></div><footer class="modal-foot"><button type="button" class="btn btn-primary mobile-button primary" data-settings-review-intro>Rever tutorial</button></footer>`);
+    // Loja Online 2.0: o tutorial da loja aparece abaixo do inicial para quem tem acesso ao módulo.
+    const store = window.OnlineStoreUI?.tutorialEntry?.() || null;
+    const storeHtml = store ? `<section class="settings-tutorial-store"><h4>${esc(store.title)}</h4><p>${esc(store.text)}</p><span class="tutorial-progress" aria-hidden="true"><i style="width:${Number(store.percent) || 0}%"></i></span><div class="tutorial-actions">${store.actions.map(([label, , primary], i) => `<button type="button" class="btn ${primary ? "btn-primary mobile-button primary" : "btn-light mobile-button"}" data-settings-store-tutorial="${i}">${esc(label)}</button>`).join("")}</div></section>` : "";
+    const intro = store ? `<div class="tutorial-actions"><button type="button" class="btn btn-light mobile-button" data-settings-review-intro>Rever tutorial</button></div>` : "";
+    const root = modal(`${sheetHead("Ajuda e tutoriais", "Aprenda no seu ritmo.")}<div class="modal-body"><h4>Primeiros passos com a VECONI</h4><p>Um guia rápido para conhecer a navegação do aplicativo.</p>${intro}${storeHtml}</div>${store ? "" : `<footer class="modal-foot"><button type="button" class="btn btn-primary mobile-button primary" data-settings-review-intro>Rever tutorial</button></footer>`}`);
     bindClose(root);
+    root.querySelectorAll("[data-settings-store-tutorial]").forEach((button) => button.addEventListener("click", () => {
+      const action = store?.actions?.[Number(button.dataset.settingsStoreTutorial)];
+      if (!action) return;
+      close();
+      window.OnlineStoreUI?.openTutorial?.(action[1]);
+    }));
     root.querySelector("[data-settings-review-intro]")?.addEventListener("click", () => {
       close();
       window.VeconiAppIntro?.open?.({ manual: true });

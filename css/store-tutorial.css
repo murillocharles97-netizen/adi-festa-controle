@@ -1,0 +1,15 @@
+/* Tutorial da Loja Online: pedidos fictícios da loja de demonstração (js/loja/store-tutorial.js). */
+.lo-demo-orders { margin-bottom: 16px; }
+.lo-demo-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.lo-demo-order { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--vf-line, #dfe8ea); border-radius: 14px; background: var(--vf-surface, #fff); }
+.lo-demo-order.is-open { border-color: color-mix(in srgb, var(--vf-brand, #0ea59b) 45%, transparent); box-shadow: 0 6px 20px rgba(3, 14, 25, .06); }
+.lo-demo-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.lo-demo-row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lo-demo-order small { color: var(--vf-text-2, #58717d); }
+.lo-demo-st { flex: none; padding: 3px 9px; border-radius: 999px; background: #fff1d6; color: #7a3d00; font-size: 12px; font-weight: 750; }
+.lo-demo-st[data-st="Confirmado"] { background: #e3f4f1; color: #0b5e57; }
+.lo-demo-st[data-st="Entregue"] { background: var(--vf-surface-3, #eef3f4); color: var(--vf-text-2, #3c5966); }
+.lo-demo-items { display: grid; gap: 4px; margin: 8px 0 0; padding: 8px 0 0; border-top: 1px dashed var(--vf-line, #dfe8ea); list-style: none; font-size: 14px; }
+.lo-demo-items li { display: flex; justify-content: space-between; gap: 10px; }
+.lo-demo-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.lo-demo-acts .lo-note { flex: 1 1 100%; margin: 0; }

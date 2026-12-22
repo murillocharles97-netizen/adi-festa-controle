@@ -483,6 +483,8 @@ export function createStudio(api) {
     } else {
       // Foto do cadastro: enquadramentos no produto. Na loja fica só a marca "sem fundo" (se houver).
       if (result.changed.loja || result.changed.destaque || legacy) {
+        // Tutorial: a loja de demonstração não grava nada no cadastro de produtos.
+        if (api.demo?.()) { api.toast('Na demonstração, o enquadramento não é salvo.'); return; }
         try { PI.saveFrames(productId, { loja: result.values.loja, destaque: result.values.destaque }); api.touched?.(); }
         catch (error) { api.toast(error?.message || 'Não foi possível salvar o enquadramento.', true); return; }
       }
