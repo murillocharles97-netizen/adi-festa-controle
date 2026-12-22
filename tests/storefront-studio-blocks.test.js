@@ -90,10 +90,10 @@ test('sob demanda: editor e ponte da prévia não entram na loja publicada nem n
   assert.doesNotMatch(html, /store-editor|studio-bridge/);
   const pub = read('js/catalogo-publico.js');
   assert.doesNotMatch(pub, /^import .*studio-bridge/m, 'sem import estático');
-  assert.match(pub, /import\('\.\/loja\/studio-bridge\.js\?v=24230-studio'\)/, 'import dinâmico');
+  assert.match(pub, /import\('\.\/loja\/studio-bridge\.js\?v=24244-loja2'\)/, 'import dinâmico');
   assert.match(pub, /if\(event\.data\?\.type==='veconi-studio-focus'\)/, 'só reage a mensagens da prévia');
   const ui = read('js/online-store-ui.js');
-  assert.match(ui, /js\/loja\/store-editor\.js\?v=24242-loja/);
+  assert.match(ui, /js\/loja\/store-editor\.js\?v=24244-loja2/);
   assert.match(ui, /if\(studioOn\(\)\)return `<div class="se-host" data-store-editor>/, 'editor só com templates liberados');
 });
 
@@ -103,12 +103,12 @@ test('cache: arquivos do Studio com a etiqueta em uso estão na lista do service
   const list = vm.runInContext('ARQUIVOS', ctx).map(f => f.replace(/^\.\//, '')), set = new Set(list);
   assert.equal(set.size, list.length, 'sem itens repetidos (addAll falharia)');
   // [quem referencia, como aparece no código, caminho servido]
-  const refs = [['catalogo.html', 'js/catalogo-publico.js?v=24243-ordem'], ['index.html', 'js/online-store-ui.js?v=24243-ordem'],
-    ['js/catalogo-publico.js', 'loja/storefront-pilot.js?v=24230-studio', 'js/loja/storefront-pilot.js?v=24230-studio'],
-    ['js/catalogo-publico.js', 'loja/studio-bridge.js?v=24230-studio', 'js/loja/studio-bridge.js?v=24230-studio'],
-    ['js/loja/storefront-pilot.js', 'functions/src/shared/storefront-theme.js?v=24230-studio'], ['js/loja/template-studio.js', 'functions/src/shared/storefront-theme.js?v=24230-studio'],
-    ['js/loja/storefront-pilot.js', 'css/store-templates.css?v=24230-studio'], ['js/online-store-ui.js', 'js/loja/template-studio.js?v=24242-loja'],
-    ['js/online-store-ui.js', 'js/loja/store-editor.js?v=24242-loja'], ['js/loja/store-editor.js', 'css/store-editor.css?v=24242-loja']];
+  const refs = [['catalogo.html', 'js/catalogo-publico.js?v=24244-loja2'], ['index.html', 'js/online-store-ui.js?v=24244-loja2'],
+    ['js/catalogo-publico.js', 'loja/storefront-pilot.js?v=24244-loja2', 'js/loja/storefront-pilot.js?v=24244-loja2'],
+    ['js/catalogo-publico.js', 'loja/studio-bridge.js?v=24244-loja2', 'js/loja/studio-bridge.js?v=24244-loja2'],
+    ['js/loja/storefront-pilot.js', 'functions/src/shared/storefront-theme.js?v=24244-loja2'], ['js/loja/template-studio.js', 'functions/src/shared/storefront-theme.js?v=24244-loja2'],
+    ['js/loja/storefront-pilot.js', 'css/store-templates.css?v=24230-studio'], ['js/online-store-ui.js', 'js/loja/template-studio.js?v=24244-loja2'],
+    ['js/online-store-ui.js', 'js/loja/store-editor.js?v=24244-loja2'], ['js/loja/store-editor.js', 'css/store-editor.css?v=24244-loja2']];
   for (const [file, text, served = text] of refs) {
     assert.ok(read(file).includes(text), `${file} referencia ${text}`);
     assert.ok(set.has(served), `faltando no cache: ${served}`);

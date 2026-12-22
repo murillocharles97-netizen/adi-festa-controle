@@ -35,7 +35,7 @@ const v2=()=>Number(catalog?.schemaVersion)>=6;
 const vitrine=()=>!!pilot&&catalog?.storefrontPilot?.visual===2;
 function ensurePilot(){
   if(pilot||catalog?.storefrontPilot?.visual!==2||!window.StoreBanners)return Promise.resolve(pilot);
-  pilotLoading||=import('./loja/storefront-pilot.js?v=24230-studio').then(m=>(pilot=m.createPilot({catalog:()=>catalog,visitToken,preview,callable,esc,money,I,root,
+  pilotLoading||=import('./loja/storefront-pilot.js?v=24244-loja2').then(m=>(pilot=m.createPilot({catalog:()=>catalog,visitToken,preview,callable,esc,money,I,root,
     render:()=>render(),go:v=>go(v),toast:t=>toast(t),openSheet:(id,el)=>openSheet(id,el),topbar:(t,b)=>topbar(t,b),initials:n=>initials(n),
     setCategory:k=>{catalogLimit=catalogBatch;category=k;if(view!=='catalog')go('catalog');else paintMain();},
     category:()=>category,query:()=>query,clearSearch:()=>{query='';catalogLimit=catalogBatch;},sections:()=>sections(),count:()=>count(),cartLines:()=>cartLines(),
@@ -680,7 +680,7 @@ async function start(){
 // VECONI Studio: na prévia do editor por blocos, uma ponte pequena (carregada só aqui) liga cliques na prévia ao editor.
 let studioBridge=null,studioLoading=null;
 function studio(msg){
-  studioLoading||=import('./loja/studio-bridge.js?v=24230-studio').then(m=>{studioBridge=m.createStudioBridge({root,post:x=>{try{window.parent.postMessage(x,location.origin);}catch{}}});}).catch(()=>{studioLoading=null;});
+  studioLoading||=import('./loja/studio-bridge.js?v=24244-loja2').then(m=>{studioBridge=m.createStudioBridge({root,post:x=>{try{window.parent.postMessage(x,location.origin);}catch{}}});}).catch(()=>{studioLoading=null;});
   studioLoading.then(()=>studioBridge?.apply(msg));
 }
 // Prévia do painel: só aceita mensagens da própria origem, vindas da janela que embute a loja.

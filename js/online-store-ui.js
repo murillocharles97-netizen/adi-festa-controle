@@ -436,7 +436,7 @@
       touched:()=>{buildIndex();if(store()?.published)state.unpublished=true;paint('save');paint('head');sendPreview();}};
   }
   // Mesmo endereço-base dos outros recursos da loja (ex.: QR Code), para funcionar fora da raiz do app.
-  const studioUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/template-studio.js?v=24242-loja`,document.baseURI).href;
+  const studioUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/template-studio.js?v=24244-loja2`,document.baseURI).href;
   function mountStudioThen(fn){if(studio)return fn(studio);studioLoading||=import(studioUrl()).then(m=>{studio=m.createStudio(studioApi());});studioLoading.then(()=>studio&&fn(studio)).catch(()=>toast('Não foi possível abrir o editor de fotos.',true));}
   function mountStudio(){
     const els=document.querySelectorAll('#store-v2 [data-studio]');if(!els.length||!studioOn())return;
@@ -449,7 +449,7 @@
   }
   /* ---------- VECONI Studio: editor por blocos (módulo carregado só na aba Layout) ---------- */
   let storeEditor=null,editorLoading=null,editorBev=null,editorFrom='home';
-  const editorUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/store-editor.js?v=24242-loja`,document.baseURI).href;
+  const editorUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/store-editor.js?v=24244-loja2`,document.baseURI).href;
   function editorApi(){
     return {...studioApi(),studio,bannerCtx:()=>bannerCtx(),previewSrc:()=>previewSrc()+'&studio=1',sendPreview:()=>sendPreview(),schedulePreview:()=>schedulePreview(true),
       flush:async()=>{if(state.saveState==='error')state.saveState='pending';await flush();},
@@ -1093,7 +1093,7 @@
   // Mesma regra de espaço do PDV (SpaceEngine); venda cancelada ou apagada não conta. Falhou: mantém o ranking que já estava.
   async function localRank(ids){
     try{
-      if(!window.StorefrontTheme)await import(new URL(`${window.OnlineStoreAssetBase||'./'}functions/src/shared/storefront-theme.js?v=24230-studio`,document.baseURI).href);
+      if(!window.StorefrontTheme)await import(new URL(`${window.OnlineStoreAssetBase||'./'}functions/src/shared/storefront-theme.js?v=24244-loja2`,document.baseURI).href);
       const T=window.StorefrontTheme,d=window.DB?.carregar?.()||{},E=window.SpaceEngine,sp=state.spaceId,known=new Set((window.SpaceContext?.list?.()||[]).map(r=>r.id));
       const mine=E?.saleBelongsTo?v=>E.saleBelongsTo(v,sp,known):v=>String(v.spaceId||v.financialSpaceId||'')===sp;
       const sales=(d.vendas||[]).filter(v=>v&&!v.deletedAt&&v.active!==false&&v.ativo!==false&&(!E?.isValidSale||E.isValidSale(v))&&mine(v))

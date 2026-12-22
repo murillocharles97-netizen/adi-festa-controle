@@ -2,7 +2,7 @@
 // Carregado só quando o lojista cria a loja ou abre "Trocar estrutura". Monta a loja em memória com os dados do
 // cadastro (produtos, categorias, fotos, cores e textos) e mostra a prévia real; nada é gravado até a confirmação.
 // Não cria preço, promoção, avaliação nem texto comercial: a geração usa só o que a loja já tem.
-import '../../functions/src/shared/storefront-theme.js?v=24230-studio';
+import '../../functions/src/shared/storefront-theme.js?v=24244-loja2';
 
 const T = window.StorefrontTheme;
 const SB = () => window.StoreBanners;

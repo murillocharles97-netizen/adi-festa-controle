@@ -8,7 +8,7 @@ const T = window.StorefrontTheme, B = window.StoreBanners;
 const cssReady = (function loadCss() {
   if (document.querySelector('link[data-store-editor]')) return Promise.resolve();
   const link = document.createElement('link'); link.rel = 'stylesheet'; link.dataset.storeEditor = '1';
-  link.href = new URL('../../css/store-editor.css?v=24242-loja', import.meta.url).href;
+  link.href = new URL('../../css/store-editor.css?v=24244-loja2', import.meta.url).href;
   return new Promise(resolve => { link.onload = link.onerror = () => resolve(); document.head.appendChild(link); });
 })();
 

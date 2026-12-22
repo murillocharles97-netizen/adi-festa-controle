@@ -2,7 +2,7 @@
 // (telefone + senha) e troca de pontos. Só carrega quando a publicação traz storefrontPilot, ou seja,
 // em empresas liberadas no painel master. A compra em reais continua no fluxo atual da loja.
 // Templates (Essencial, Criativo, Imersivo): só quando o layout publicado traz "theme"; sem ele, o visual Vitrine de antes.
-import '../../functions/src/shared/storefront-theme.js?v=24230-studio';
+import '../../functions/src/shared/storefront-theme.js?v=24244-loja2';
 const B = window.StoreBanners;
 const T = window.StorefrontTheme;
 const TPL_CSS = { base: './css/store-templates.css?v=24230-studio', essencial: './css/store-tpl-essencial.css?v=24228-loja', criativo: './css/store-tpl-criativo.css?v=24228-loja', imersivo: './css/store-tpl-imersivo.css?v=24225-enq' };

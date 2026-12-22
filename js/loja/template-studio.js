@@ -1,7 +1,7 @@
 // VECONI Loja Online — estúdio do lojista: templates, personalização, seções, categorias da loja, fotos e guias.
 // Carregado só quando a área abre (js/online-store-ui.js). Tudo fica no rascunho do layout V2 até "Publicar".
 // Aparência nunca muda preço, estoque, pontos ou regras de fidelidade: só como a loja mostra esses dados.
-import '../../functions/src/shared/storefront-theme.js?v=24230-studio';
+import '../../functions/src/shared/storefront-theme.js?v=24244-loja2';
 import '../photo-guide.js?v=24225-enq';
 
 const T = window.StorefrontTheme;
@@ -9,7 +9,7 @@ const B = window.StoreBanners;
 const INK = '#15171c';
 (function loadCss() {
   if (document.querySelector('link[data-store-studio]')) return;
-  const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = new URL('../../css/store-studio.css?v=243-tpl', import.meta.url).href; link.dataset.storeStudio = '1';
+  const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = new URL('../../css/store-studio.css?v=24244-loja2', import.meta.url).href; link.dataset.storeStudio = '1';
   document.head.appendChild(link);
 })();
 
