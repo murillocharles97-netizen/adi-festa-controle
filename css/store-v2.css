@@ -322,9 +322,12 @@
   .sf[data-s2] .s2-chero.is-banner[data-mtext="abaixo"] .sb .sb-btn { display: inline-block; background: var(--t-accent); color: var(--t-on-accent); font-size: 15px; }
 }
 @media (min-width: 1024px) {
-  .sf[data-s2] .s2-chero.is-banner .sb { aspect-ratio: auto; min-height: 430px; }
-  .sf[data-s2] .s2-chero[data-h="baixa"].is-banner .sb { min-height: 320px; }
-  .sf[data-s2] .s2-chero[data-h="alta"].is-banner .sb { min-height: 540px; }
+  /* Altura definida (não mínima): o tamanho do texto do banner é calculado a partir dela. */
+  .sf[data-s2] .s2-chero.is-banner .sb { aspect-ratio: auto; height: 430px; }
+  .sf[data-s2] .s2-chero[data-h="baixa"].is-banner .sb { height: 320px; }
+  .sf[data-s2] .s2-chero[data-h="alta"].is-banner .sb { height: 540px; }
+  /* Texto alinhado com o conteúdo da página, também em telas largas. */
+  .sf[data-s2] .s2-chero.is-banner .sb:not([data-side="start"], [data-align="center"]) .sb-text { padding-left: max(var(--pad), calc((100cqi - var(--wrap)) / 2)); }
 }
 .sf[data-s2] .s2-chero.is-collage { background: radial-gradient(120% 90% at 85% 10%, var(--t-soft) 0%, var(--t-soft2) 45%, var(--t-page) 100%); }
 .sf[data-s2] .s2-chero-grid { display: grid; gap: 18px; padding-top: 22px; padding-bottom: 26px; }

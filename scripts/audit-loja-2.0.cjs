@@ -109,6 +109,16 @@ const ONLY = process.argv[2] ? process.argv[2].split(',') : ['direto', 'shopping
       check(`shopping@${w} texto do banner automático fora da foto`, total === 3 && over === 0, `${over} de ${total}`);
       await page.close();
     }
+    // Vitrine com banner do lojista na abertura: título grande e botão visível em toda largura e altura.
+    if (ONLY.includes('marca')) {
+      const own = build({ structure: 'shopping', n: 24 }).storefrontLayout.banners, gen = build({ structure: 'marca', n: 24 }).storefrontLayout.sections;
+      for (const [w, height] of [[390, ''], [768, ''], [1024, ''], [1366, 'baixa'], [1366, ''], [1920, 'alta']]) {
+        const { page } = await open({ structure: 'marca', n: 24, banners: own, sections: gen.map(s => s.type === 'banners' && height ? { ...s, look: { height } } : s) }, { w });
+        const hero = await q(page, () => { const h = document.querySelector('.s2-chero.is-banner'), t = h?.querySelector('.sb-title'), b = h?.querySelector('.sb-btn'); return { title: t ? parseFloat(getComputedStyle(t).fontSize) : 0, btn: !!b?.offsetParent && b.getBoundingClientRect().bottom <= h.getBoundingClientRect().bottom, h: Math.round(h?.getBoundingClientRect().height || 0) }; });
+        check(`marca@${w} abertura com banner ${height || 'padrão'}: título e botão legíveis`, hero.title >= (w < 1024 ? 24 : 34) && hero.btn, JSON.stringify(hero));
+        await page.close();
+      }
+    }
     // Shopping: carrossel automático, pausa e movimento reduzido
     if (ONLY.includes('shopping')) {
       const { page } = await open({ structure: 'shopping', banners: null }, { w: 1366 });
