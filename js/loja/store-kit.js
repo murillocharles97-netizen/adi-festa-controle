@@ -108,6 +108,11 @@
     const ids=new Set(productIds),keep=list=>(Array.isArray(list)?list:[]).filter(id=>ids.has(id));
     if(Array.isArray(layout.collections))layout.collections=layout.collections.map(c=>({...c,include:keep(c.include),exclude:keep(c.exclude),order:keep(c.order)}));
     if(layout.photos&&typeof layout.photos==='object')layout.photos=Object.fromEntries(Object.entries(layout.photos).filter(([id])=>ids.has(id)));
+    // Loja 2.0: mais vendidos, produtos tirados da seção e fotos de capa que apontam para produto saem junto com o produto (o servidor faz o mesmo).
+    const gone=x=>x?.type==='product'&&!ids.has(x.id);
+    if(Array.isArray(layout.rank))layout.rank=keep(layout.rank);
+    if(Array.isArray(layout.collections))layout.collections=layout.collections.map(c=>{if(!gone(c.image))return c;const {image,...rest}=c;return rest;});
+    if(Array.isArray(layout.sections))layout.sections=layout.sections.map(x=>{let y=x;if(Array.isArray(y.exclude)&&y.type==='bestsellers')y={...y,exclude:keep(y.exclude)};if(gone(y.image)){const {image,...rest}=y;y=rest;}return y;});
     return layout;
   }
   // Exatamente o contrato atual de saveOnlineStore: apresentação apenas dos itens selecionados.

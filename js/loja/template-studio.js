@@ -97,10 +97,10 @@ export function createStudio(api) {
   const store = () => api.settings().publicName || 'sua loja';
   const clone = v => JSON.parse(JSON.stringify(v ?? null));
   // Normaliza como o servidor (mesma função) e salva o layout inteiro no rascunho.
-  function save() {
+  function save(opts) {
     // Seleção salva da loja, não a lista carregada: um produto que não veio na tela não perde categoria nem foto.
     const l = L(); Object.assign(l, T.extras(l, { productIds: new Set(api.productIds ? api.productIds() : api.products().map(p => p.id)) }));
-    api.commit();
+    api.commit(opts);
   }
   let timer = 0;
   const saveSoon = () => { clearTimeout(timer); timer = setTimeout(save, 260); };
@@ -135,12 +135,65 @@ export function createStudio(api) {
       <footer class="ts-dlg-foot"><button type="button" class="lo-btn lo-btn-quiet" data-dlg="close">Fechar</button>${current === id || ro() ? '' : `<button type="button" class="lo-btn lo-btn-primary" data-dlg="choose">Escolher o ${x.name}</button>`}</footer>`,
       act => { if (act === 'choose') { ui.pick = id; rerender(); return true; } }, 'ts-dialog-wide');
   }
+  // Seleção na grade dos modelos anteriores (uma estrutura 2.0 em uso não vira escolha dessa grade).
+  const legacyPick = () => T.TEMPLATES[ui.pick] ? ui.pick : T.TEMPLATES[th()?.template] ? th().template : 'essencial';
+  const s2 = () => api.s2?.() === true;
   function templatesPanel() {
-    const t = th(), current = t?.template || '', pick = ui.pick || current || 'essencial', name = T.TEMPLATES[pick].name;
+    if (s2()) return structuresPanel();
+    return legacyPanel();
+  }
+  /* ---------- Loja 2.0: estrutura da loja, troca com prévia e versão anterior ---------- */
+  const REF = { direto: ['essencial', 384], shopping: ['shopping', 458], marca: ['vitrine', 463] };
+  const refShot = id => new URL(`../../assets/loja-estruturas/${REF[id][0]}-miniatura.webp`, import.meta.url).href;
+  function structuresPanel() {
+    const t = th(), current = t?.template || '', v2 = T.isV2(current);
+    const card = id => { const x = T.info(id), on = current === id;
+      return `<article class="ts-s2${on ? ' is-on' : ''}"><img class="ts-s2-shot" src="${refShot(id)}" width="720" height="${REF[id][1]}" alt="" loading="lazy" decoding="async"><span class="ts-tpl-copy"><b>${x.name}${on ? '<span class="ts-badge">Em uso</span>' : ''}</b><small>${esc(x.about)}</small></span>
+        <span class="ts-s2-acts"><button type="button" class="lo-link-btn" data-ts="ref" data-v="${id}">${icon('maximize-2')}<span>Ver exemplo</span></button>${on ? '' : `<button type="button" class="lo-btn lo-btn-quiet" data-ts="structure" data-v="${id}" ${dis()}>${t ? 'Comparar e trocar' : 'Ver prévia'}</button>`}</span></article>`; };
+    const legacy = `<details class="ts-legacy"${(ui.legacyOpen ?? (!v2 && !!t)) ? ' open' : ''}><summary>${icon('history')}<span><b>Modelos anteriores</b><small>Os templates de antes continuam valendo. Nenhuma loja muda sozinha.</small></span>${icon('chevron-down')}</summary><div class="ts-legacy-body">${legacyPanel(true)}</div></details>`;
+    return `<section class="lo-panel ts-templates ts-structures" aria-labelledby="ts-s2-title"><header class="lo-panel-head"><div><h2 id="ts-s2-title">Estrutura da loja</h2><p>${v2 ? 'Cada estrutura organiza a página de um jeito. A troca vai para o rascunho e você confere antes.' : t ? `Sua loja usa o modelo anterior ${esc(T.info(current)?.name || '')}. Ele continua valendo; troque só se quiser.` : 'Escolha como a página se organiza. A VECONI monta com o que você já cadastrou.'}</p></header>
+      <div class="ts-s2-grid">${T.V2_IDS.map(card).join('')}</div>
+      <div class="ts-tpl-actions"><button type="button" class="lo-btn lo-btn-primary" data-ts="switch" ${dis()}>${icon('replace')}<span>${t ? 'Trocar estrutura' : 'Escolher a estrutura'}</span></button>
+      <button type="button" class="lo-btn lo-btn-quiet" data-ts="previous" ${dis()}>${icon('history')}<span>Versões anteriores</span></button><small>A troca guarda a versão atual. Você pode voltar para ela depois.</small></div>
+      ${ui.notice ? `<p class="ts-notice" role="status">${icon('circle-check')}<span>${esc(ui.notice)}</span>${ui.undo ? '<button type="button" class="lo-link-btn" data-ts="undo">Desfazer</button>' : ''}</p>` : ''}${legacy}</section>`;
+  }
+  const wizard = () => import('./store-wizard.js?v=loja2');
+  function switchTo(pick) {
+    if (ro()) return;
+    wizard().then(m => m.openSwitch({ esc, current: th()?.template || '', pick: T.isV2(pick) ? pick : '', data: () => ({ items: live(), categories: api.categories(), settings: api.settings(), brand: brand(), banners: clone(L().banners || []) }),
+      layout: () => L(), previewSrc: () => api.previewSrc(), previewDoc: layout => ({ ...api.catalog(), storefrontLayout: layout }),
+      apply: (id, mode, layout) => {
+        const before = snapshot(), l = L();
+        for (const k of KEYS) { if (layout[k] == null) delete l[k]; else l[k] = clone(layout[k]); }
+        ui.undo = before; ui.pick = '';
+        ui.notice = mode === 'manter' ? `Estrutura ${T.info(id).name} aplicada ao rascunho, com os seus ajustes. A versão anterior ficou guardada.` : `Estrutura ${T.info(id).name} montada no rascunho com o padrão. Banners e fotos foram mantidos.`;
+        save({ keepPrevious: true }); rerender(); api.toast('Confira na prévia e publique quando estiver pronto.');
+      } })).catch(() => api.toast('Não foi possível abrir as estruturas. Verifique a conexão.', true));
+  }
+  function reference(id) { wizard().then(m => m.openReference(esc, id, ro() || th()?.template === id ? {} : { onChoose: pick => switchTo(pick), chooseLabel: `Comparar com a ${T.info(id).name}` })).catch(() => {}); }
+  // Versão guardada na última troca (uma leitura, só aqui). Voltar também guarda a atual no lugar dela.
+  async function previous(btn) {
+    if (ro()) return; btn.disabled = true;
+    let r = null; try { r = await api.previous(); } catch { api.toast('Não foi possível buscar a versão anterior. Verifique a conexão.', true); return; } finally { btn.disabled = false; }
+    const saved = r?.layout;
+    if (!saved) { api.toast('Ainda não há versão anterior: ela é guardada quando você troca de estrutura.'); return; }
+    const when = (() => { const v = r.savedAt, ms = typeof v === 'string' ? Date.parse(v) : Number(v?._seconds ?? v?.seconds) * 1000; return Number.isFinite(ms) && ms > 0 ? new Date(ms).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''; })();
+    const name = T.info(saved.theme?.template)?.name || 'anterior';
+    dialog(`<header class="ts-dlg-head"><h2>Voltar para a versão anterior?</h2><button type="button" class="lo-icon-btn" data-dlg="close" aria-label="Fechar">${icon('x')}</button></header>
+      <div class="ts-dlg-body"><p>Estrutura <b>${esc(name)}</b>${when ? `, guardada em ${esc(when)}` : ''}. Página, cores, coleções e banners voltam como estavam. Produtos, preços e pedidos não mudam.</p><p class="ts-hint">Vai para o rascunho e a versão atual fica guardada no lugar dela.</p></div>
+      <footer class="ts-dlg-foot"><button type="button" class="lo-btn lo-btn-quiet" data-dlg="close">Cancelar</button><button type="button" class="lo-btn lo-btn-primary" data-dlg="apply">Voltar para esta versão</button></footer>`,
+      act => { if (act !== 'apply') return; const before = snapshot(), l = L(); for (const k of KEYS) { if (saved[k] == null) delete l[k]; else l[k] = clone(saved[k]); }
+        ui.undo = before; ui.pick = ''; ui.notice = `Versão anterior (${name}) aplicada ao rascunho.`; save({ keepPrevious: true }); rerender(); return true; });
+  }
+  function legacyPanel(inner = false) {
+    const t = th(), current = t?.template || '', pick = legacyPick(), name = T.TEMPLATES[pick].name;
     const actions = !t
       ? `<button type="button" class="lo-btn lo-btn-primary" data-ts="generate" ${dis()}>${icon('wand-sparkles')}<span>Gerar minha loja com o ${name}</span></button><small>Usa seus produtos, categorias, fotos e cores. Você confere na prévia antes de publicar.</small>`
       : pick !== current ? `<button type="button" class="lo-btn lo-btn-primary" data-ts="ask-apply" ${dis()}>${icon('wand-sparkles')}<span>Usar o ${name}</span></button><small>Você escolhe o que manter antes de aplicar.</small>`
         : `<button type="button" class="lo-btn lo-btn-quiet" data-ts="ask-apply" data-v="regen" ${dis()}>${icon('refresh-cw')}<span>Gerar de novo</span></button><small>Em uso. Ajuste os detalhes abaixo.</small>`;
+    if (inner) return `<div class="ts-tpl-grid" role="radiogroup" aria-label="Modelos anteriores">${Object.values(T.TEMPLATES).map(x => `<button type="button" class="ts-tpl" role="radio" aria-checked="${pick === x.id}" data-ts="pick" data-v="${x.id}">${thumb(x.id)}<span class="ts-tpl-copy"><b>${x.name}${current === x.id ? '<span class="ts-badge">Em uso</span>' : ''}</b><small>${x.about}</small></span></button>`).join('')}</div>
+      <button type="button" class="lo-link-btn ts-example-btn" data-ts="example" data-v="${pick}">${icon('maximize-2')}<span>Ver o ${name} em tamanho maior</span></button>
+      <div class="ts-tpl-actions">${pick !== current ? `<button type="button" class="lo-btn lo-btn-quiet" data-ts="ask-apply" ${dis()}>${icon('wand-sparkles')}<span>Usar o ${name}</span></button>` : `<button type="button" class="lo-btn lo-btn-quiet" data-ts="ask-apply" data-v="regen" ${dis()}>${icon('refresh-cw')}<span>Gerar de novo</span></button>`}</div>`;
     return `<section class="lo-panel ts-templates" aria-labelledby="ts-tpl-title"><header class="lo-panel-head"><div><h2 id="ts-tpl-title">Template da loja</h2><p>${t ? 'A loja pública segue o template. O painel continua com a cara da VECONI.' : 'Escolha um ponto de partida. A VECONI monta a loja com o que você já cadastrou.'}</p></div></header>
       <div class="ts-tpl-grid" role="radiogroup" aria-label="Templates">${Object.values(T.TEMPLATES).map(x => `<button type="button" class="ts-tpl" role="radio" aria-checked="${pick === x.id}" data-ts="pick" data-v="${x.id}">${thumb(x.id)}<span class="ts-tpl-copy"><b>${x.name}${current === x.id ? '<span class="ts-badge">Em uso</span>' : ''}</b><small>${x.about}</small></span></button>`).join('')}</div>
       <button type="button" class="lo-link-btn ts-example-btn" data-ts="example" data-v="${pick}">${icon('maximize-2')}<span>Ver o ${name} em tamanho maior</span></button>
@@ -265,7 +318,9 @@ export function createStudio(api) {
   }
   async function run(mode) {
     if (ui.running) return; ui.running = true;
-    const id = ui.pick || th()?.template || 'essencial', l = L(), before = snapshot();
+    const id = legacyPick(), l = L(), before = snapshot();
+    // Voltar de uma estrutura 2.0 para um modelo anterior: as seções são de outro tipo, então gera tudo e guarda a versão atual.
+    const fromV2 = T.isV2(l.theme?.template); if (fromV2) mode = 'all';
     let cut = []; try { cut = await cutouts(); } catch { cut = []; } finally { ui.running = false; }
     const g = T.generate(id, { items: live(), categories: api.categories(), brand: brand(), storeName: store(), welcomeText: api.settings().welcomeText, banners: l.banners, cutouts: cut });
     for (const pid of cut) { const p = l.photos?.[pid]; if (p?.source === 'store' || typeof p?.cut === 'boolean') continue; l.photos = { ...(l.photos || {}), [pid]: { source: 'catalog', fit: '', positionX: 50, positionY: 50, zoom: 1, ...p, cut: true } }; }
@@ -274,14 +329,16 @@ export function createStudio(api) {
     if (g.banners?.length && !l.banners.length) l.banners = g.banners.map(b => B.normalize(b)).filter(Boolean);
     ui.undo = before; ui.pick = id;
     ui.notice = mode === 'style' ? `Visual ${T.TEMPLATES[id].name} aplicado ao rascunho. Seções, categorias, banners e fotos foram mantidos.` : `Rascunho criado com o template ${T.TEMPLATES[id].name}. Confira na prévia e publique quando estiver pronto.`;
-    save(); rerender();
+    if (fromV2) ui.notice += ' A versão anterior ficou guardada.';
+    save(fromV2 ? { keepPrevious: true } : undefined); rerender();
   }
   function askApply(regen) {
-    const id = ui.pick || th().template, name = T.TEMPLATES[id].name;
+    const id = legacyPick(), name = T.TEMPLATES[id].name;
+    const cross = T.isV2(th()?.template);
     dialog(`<header class="ts-dlg-head"><h2>${regen ? 'Gerar a loja de novo?' : `Usar o ${name}?`}</h2><button type="button" class="lo-icon-btn" data-dlg="close" aria-label="Fechar">${icon('x')}</button></header>
       <div class="ts-dlg-body"><fieldset class="ts-choice"><legend class="lo-sr">O que aplicar</legend>
-      ${regen ? '' : `<label><input type="radio" name="mode" value="style" checked><span><b>Trocar o visual e manter minha organização</b><small>Muda cores, tipografia, cabeçalho e cards para o ${name}. Seções, categorias, banners e fotos ficam como estão.</small></span></label>`}
-      <label><input type="radio" name="mode" value="all" ${regen ? 'checked' : ''}><span><b>Gerar tudo de novo pelo cadastro</b><small>Recria cores, seções e categorias da loja a partir dos produtos. Suas categorias e seções personalizadas serão substituídas. Banners e fotos são mantidos.</small></span></label></fieldset>
+      ${regen || cross ? '' : `<label><input type="radio" name="mode" value="style" checked><span><b>Trocar o visual e manter minha organização</b><small>Muda cores, tipografia, cabeçalho e cards para o ${name}. Seções, categorias, banners e fotos ficam como estão.</small></span></label>`}
+      <label><input type="radio" name="mode" value="all" ${regen || cross ? 'checked' : ''}><span><b>Gerar tudo de novo pelo cadastro</b><small>Recria cores, seções e categorias da loja a partir dos produtos. Suas categorias e seções personalizadas serão substituídas. Banners e fotos são mantidos.</small></span></label></fieldset>
       <p class="ts-hint">Fica tudo no rascunho: a loja publicada não muda até você publicar. Dá para desfazer em seguida.</p></div>
       <footer class="ts-dlg-foot"><button type="button" class="lo-btn lo-btn-quiet" data-dlg="close">Cancelar</button><button type="button" class="lo-btn lo-btn-primary" data-dlg="apply">Aplicar no rascunho</button></footer>`,
       (act, d) => { if (act === 'apply') { run(d.querySelector('input[name="mode"]:checked')?.value || 'style'); return true; } });
@@ -387,7 +444,7 @@ export function createStudio(api) {
         src: catalogSrc, productName: p.name, title: 'Foto na loja', active, readOnly: ro(),
         contexts: [
           { key: 'loja', value: isStore ? framing(saved) : frames.loja || legacy, ratio: r, fitDefault: t.card.fit, insetDefault: pad, background: well,
-            frames: [{ label: `Card do ${T.TEMPLATES[t.template].name}`, w: r.w, h: r.h, size: r.label }] },
+            frames: [{ label: `Card do ${T.info(t.template)?.name || 'template'}`, w: r.w, h: r.h, size: r.label }] },
           { key: 'destaque', value: isStore ? framing(saved.featured || saved) : frames.destaque || legacy, fitDefault: t.card.fit, insetDefault: pad, background: well, frames: featuredFrames(t, r) }
         ],
         store: { source: isStore ? 'store' : 'catalog', url: isStore ? saved.url : '', thumb: isStore ? saved.thumb || '' : '', cut: typeof saved.cut === 'boolean' ? saved.cut : undefined, upload: api.upload, detectCut }
@@ -425,6 +482,9 @@ export function createStudio(api) {
     const v = b.dataset.v, l = L();
     switch (b.dataset.ts) {
       case 'pick': ui.pick = v; ui.notice = ''; rerender(); return;
+      case 'structure': case 'switch': switchTo(v || ''); return;
+      case 'ref': reference(v); return;
+      case 'previous': void previous(b); return;
       case 'generate': if (!ro()) run('all'); return;
       case 'example': example(v); return;
       case 'ask-apply': if (!ro()) askApply(v === 'regen'); return;
@@ -471,7 +531,7 @@ export function createStudio(api) {
       l.sections = [...secs(), s]; save(); rerender(); api.toast('Seção adicionada ao final da página.');
     }
   }
-  function onToggle(e) { const g = e.target.closest?.('.ts-group'); if (g?.open) ui.group = g.dataset.group; }
+  function onToggle(e) { if (e.target.matches?.('.ts-legacy')) { ui.legacyOpen = e.target.open; return; } const g = e.target.closest?.('.ts-group'); if (g?.open) ui.group = g.dataset.group; }
 
   function mount(el, area) {
     ui.els.add(el); el.dataset.studio = area;

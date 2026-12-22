@@ -361,6 +361,33 @@
     }
     return out;
   }
+  // Troca de estrutura com "Manter meus ajustes" (especificação, seção 6): a organização da página vem da estrutura
+  // nova (gen); do layout anterior seguem as cores, as coleções editadas, títulos e seções escondidas do mesmo tipo,
+  // os textos próprios e os blocos que o lojista criou (banner, fidelidade, coleção manual). Visual por seção (look)
+  // é da estrutura e não segue. Banners, fotos e mais vendidos não mudam: quem chama não os troca.
+  function carry(prev={},gen={}){
+    const pt=prev.theme||{},theme=gen.theme&&pt.colors?{...gen.theme,colors:{...gen.theme.colors,...pt.colors}}:gen.theme;
+    const prevCols=Array.isArray(prev.collections)?prev.collections:[],byCat=new Map(prevCols.filter(c=>c.mode==='auto').map(c=>[c.category,c]));
+    const idMap=new Map(),used=new Set(),cols=[];
+    for(const c of gen.collections||[]){const p=c.mode==='auto'&&byCat.get(c.category);const out=p&&!used.has(p.id)?{...c,...p}:c;idMap.set(c.id,out.id);used.add(out.id);cols.push(out);}
+    for(const p of prevCols)if(!used.has(p.id)){used.add(p.id);cols.push(p);}
+    const prevSecs=Array.isArray(prev.sections)?prev.sections:[],taken=new Set(),ids=new Set();
+    const uid=id=>{let x=id,n=2;while(ids.has(x))x=`${id}-${n++}`;ids.add(x);return x;};
+    const own=p=>p.type==='strip'?{text:p.text||''}:p.type==='story'?{text:p.text||'',button:p.button||'whatsapp',...(p.image?{image:p.image}:{})}
+      :p.type==='bestsellers'?{exclude:[...(p.exclude||[])]}:p.type==='spotlights'?{collections:(p.collections||[]).filter(id=>used.has(id))}:p.type==='loyalty'?{text:p.text||'',button:p.button||''}:{};
+    const secs=(gen.sections||[]).map(s=>{
+      const t={...s,...(s.collection?{collection:idMap.get(s.collection)||s.collection}:{})};
+      const p=prevSecs.find(x=>!taken.has(x)&&x.type===t.type&&(t.type!=='collection'||x.collection===t.collection));
+      if(!p)return {...t,id:uid(t.id)};
+      taken.add(p);return {...t,id:uid(t.id),title:p.title||t.title||'',hidden:p.hidden===true,...own(p)};
+    });
+    // O que o lojista criou e a estrutura nova não traz: blocos de banner e de fidelidade, coleções manuais e textos próprios.
+    const extra=prevSecs.filter(p=>!taken.has(p)&&(p.type==='banner'||p.type==='loyalty'||(p.type==='collection'&&prevCols.some(c=>c.id===p.collection&&c.mode==='manual'))||((p.type==='story'||p.type==='strip')&&String(p.text||'').trim()&&!secs.some(x=>x.type===p.type))))
+      .map(p=>({...p,id:uid(p.id),look:undefined}));
+    const strips=extra.filter(p=>p.type==='strip'),rest=extra.filter(p=>p.type!=='strip'),cut=secs.findIndex(x=>x.type==='all');
+    const out=[...strips,...(cut<0?[...secs,...rest]:[...secs.slice(0,cut),...rest,...secs.slice(cut)])].map(x=>{const y={...x};if(y.look===undefined)delete y.look;return y;});
+    return {theme,sections:out,collections:cols};
+  }
   // Indicação do assistente, só com o cadastro: muitas fotos e catálogo pequeno → Vitrine; várias categorias e
   // catálogo médio ou grande → Shopping; nos demais casos → Essencial.
   function recommend(ctx={}){
@@ -403,5 +430,5 @@
   }
 
   return Object.freeze({TEMPLATES,STRUCTURES,info,CHOICES,RATIOS,SECTION_TYPES,BANNER_SIZES,LOOK,COLS_M,COLS_D,look,sectionLook,hex,contrast,mix,readable,ensure,legible,lum,isDark,saturation,palette,theme,collections,sections,photos,extras,members,vars,style,generate,
-    V2_IDS,LEGACY_IDS,isV2,V2_SECTIONS,LOOK_SECTIONS_V1,LOOK_V2_KEYS,ICONS,iconFor,bestsellers,rankShows,recommend,RANK:Object.freeze({max:RANK_MAX,minSales:RANK_MIN_SALES,minItems:RANK_MIN_ITEMS,minStore:RANK_MIN_STORE,days:RANK_DAYS})});
+    V2_IDS,LEGACY_IDS,isV2,V2_SECTIONS,LOOK_SECTIONS_V1,LOOK_V2_KEYS,ICONS,iconFor,bestsellers,rankShows,recommend,carry,RANK:Object.freeze({max:RANK_MAX,minSales:RANK_MIN_SALES,minItems:RANK_MIN_ITEMS,minStore:RANK_MIN_STORE,days:RANK_DAYS})});
 });

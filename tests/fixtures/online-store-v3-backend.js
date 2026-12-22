@@ -68,11 +68,13 @@
     if(name==='getOnlineStore'){
       if(scenario==='overlimit')fail('resource-exhausted','Este catálogo exige paginação antes de editar; nenhum produto foi omitido.');
       const s=stores.get(data.spaceId)||null;
-      return {data:structuredClone({...(qa.layout?{storefrontLayoutVersion:1}:{}),...(qa.pilot?{storefrontLayoutVersion:2,pilot:{storefront:true,bannerEditor:true,consumerAccess:true,onlineLoyalty:qa.loyalty===true,templates:qa.templates!==false}}:{}),store:s,products:productsFor(data.spaceId),orders:[],owner,phase:2,checkoutEnabled:s?.checkoutEnabled===true,orderReception:reception(s)})};
+      return {data:structuredClone({...(qa.layout?{storefrontLayoutVersion:1}:{}),...(qa.pilot?{storefrontLayoutVersion:2,pilot:{storefront:true,bannerEditor:true,consumerAccess:true,onlineLoyalty:qa.loyalty===true,templates:qa.templates!==false,storefront2:qa.storefront2===true}}:{}),store:s,products:productsFor(data.spaceId),orders:[],owner,phase:2,checkoutEnabled:s?.checkoutEnabled===true,orderReception:reception(s)})};
     }
     if(name==='saveOnlineStore'&&data.action==='layout_support'){if(!qa.layout)fail('invalid-argument','Ação inválida.');return {data:{storefrontLayoutVersion:1}};}
     if(name!=='saveOnlineStore')fail('not-found','Função desconhecida.');
     if(!owner)fail('permission-denied','Somente o proprietário pode configurar esta loja.');
+    // Loja 2.0: versão anterior guardada na troca de estrutura (memória da QA, como layoutVersions/anterior).
+    if(name==='saveOnlineStore'&&data.action==='layout_previous'){const p=(window.__lojaQAPrevious||{})[data.spaceId];return {data:p?structuredClone(p):{layout:null}};}
     const existing=stores.get(data.spaceId)||null,action=data.action||'save';
     if(action==='set_order_reception'){
       if((existing.revision||0)!==Number(data.revision))fail('aborted','A loja foi alterada em outro aparelho. Recarregue antes de alterar os pedidos.');
@@ -102,6 +104,7 @@
     const ids=data.productIds||[];if(ids.length>400||new Set(ids).size!==ids.length)fail('invalid-argument','Seleção inválida ou acima de 400 itens.');
     const allowed=new Set(productsFor(data.spaceId).map(p=>p.productId));const unavailable=ids.filter(id=>!allowed.has(id));
     if(unavailable.length)fail('failed-precondition','Há produto publicado fora do espaço escolhido ou indisponível. Revise a seleção deste espaço.',{unavailableProductIds:unavailable});
+    if(data.keepPrevious===true&&existing?.presentation?.storefrontLayout?.version===2){window.__lojaQAPrevious=window.__lojaQAPrevious||{};window.__lojaQAPrevious[data.spaceId]={layout:structuredClone(existing.presentation.storefrontLayout),savedAt:new Date().toISOString(),structure:existing.presentation.storefrontLayout.theme?.template||''};}
     const presentation=existing?.presentation||{products:{},categories:[],banners:[]};
     if((qa.layout||qa.pilot) && data.presentation?.storefrontLayout)presentation.storefrontLayout=structuredClone(data.presentation.storefrontLayout);
     for(const id of ids){const p=data.presentation?.products?.[id]||{};presentation.products[id]={...presentation.products[id],featured:p.featured===true,bestseller:p.bestseller===true,order:Math.max(0,Number(p.order)||0),category:String(p.category||'').slice(0,100)};}

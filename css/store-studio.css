@@ -213,3 +213,21 @@
   .ts-row-type { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .ts-group > summary > svg { transition: none; } }
+/* Loja 2.0: estrutura da loja (três estruturas, troca com prévia e modelos anteriores). */
+.ts-s2-grid { display: grid; gap: 12px; }
+@media (min-width: 900px) { .ts-s2-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.ts-s2 { display: grid; gap: 10px; align-content: start; min-width: 0; padding: 10px; border: 1.5px solid var(--vf-line); border-radius: 14px; background: var(--vf-surface); color: var(--vf-ink); }
+.ts-s2.is-on { border-color: var(--vf-brand-deep); box-shadow: 0 0 0 3px var(--vf-brand-soft); }
+.ts-s2-shot { display: block; width: 100%; height: auto; aspect-ratio: 720 / 410; object-fit: cover; object-position: top; border-radius: 9px; background: #1d1b22; }
+.ts-s2-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ts-s2-acts .lo-link-btn { display: inline-flex; align-items: center; gap: 6px; }
+.ts-s2-acts svg { width: 16px; height: 16px; }
+.ts-legacy { border: 1px solid var(--vf-line); border-radius: 14px; background: var(--vf-surface); }
+.ts-legacy > summary { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 10px 14px; cursor: pointer; list-style: none; }
+.ts-legacy > summary::-webkit-details-marker { display: none; }
+.ts-legacy > summary > span { display: grid; flex: 1; gap: 2px; }
+.ts-legacy > summary small { color: var(--vf-text-2); font-size: 12.5px; }
+.ts-legacy > summary > svg { width: 18px; height: 18px; flex-shrink: 0; transition: transform .2s; }
+.ts-legacy[open] > summary > svg:last-child { transform: rotate(180deg); }
+.ts-legacy-body { display: grid; gap: 12px; padding: 0 14px 14px; }
+@media (prefers-reduced-motion: reduce) { .ts-legacy > summary > svg { transition: none; } }

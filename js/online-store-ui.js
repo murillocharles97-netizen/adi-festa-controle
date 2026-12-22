@@ -203,7 +203,7 @@
   /* ---------- Fila de salvamento: nada aparece como salvo sem a confirmação do servidor ---------- */
   function queue(...ops){
     for(const op of ops){
-      if(op.t==='storefrontLayout')state.ops=state.ops.filter(o=>o.t!=='storefrontLayout');
+      if(op.t==='storefrontLayout'){if(state.ops.some(o=>o.t==='storefrontLayout'&&o.keepPrevious))op={...op,keepPrevious:true};state.ops=state.ops.filter(o=>o.t!=='storefrontLayout');}
       if(op.t==='setting'||op.t==='categoryName'){
         const field=op.t==='setting'?'key':'name',i=state.ops.findIndex(o=>o.t===op.t&&o[field]===op[field]);
         if(i>=0)state.ops.splice(i,1);
@@ -247,7 +247,9 @@
       payload.settings=M.settings({...d.settings,checkoutEnabled:store()?.checkoutEnabled===true});
       const revision=store()?.revision||0;
       let result;
-      try{result=await call('saveOnlineStore',{...c,action:'save',revision,layoutBlocks:2,...payload});}
+      // Troca de estrutura (Loja 2.0): o servidor guarda uma cópia do layout anterior para o lojista poder voltar.
+      const keepPrevious=ops.some(o=>o.keepPrevious)?{keepPrevious:true}:{};
+      try{result=await call('saveOnlineStore',{...c,action:'save',revision,layoutBlocks:2,...keepPrevious,...payload});}
       catch(error){
         if(codeOf(error)!=='aborted'||!ops.some(isLayout))throw error;
         const remote=await fetchStore(c);
@@ -331,7 +333,7 @@
   }
   function afterPaint(region){
     if((region==='all'||region==='view')&&state.view==='products'&&status()!=='new')mountGrid();
-    if(region!=='head'&&region!=='save'){mountPreviews();mountStudio();mountEditor();}
+    if(region!=='head'&&region!=='save'){mountPreviews();mountStudio();mountEditor();mountWizard();}
     if(region==='save'||region==='head')storeEditor?.status();
     if(state.sheet?.type==='organize'&&(region==='sheet'||region==='all'))bindSortables();
   }
@@ -367,7 +369,7 @@
     const editor=state.view==='layout'&&studioOn(),side=['home','design','layout','banners'].includes(state.view)&&!editor;
     return `${['design','layout','banners'].includes(state.view)&&!editor?`<button type="button" class="lo-btn lo-btn-quiet lo-fab" data-act="fullpreview">${icon('smartphone')}<span>Ver prévia</span></button>`:''}<div class="lo-layout lo-layout-${state.view}"><div class="lo-main" data-region="main">${mainContent()}</div>${side?`<aside class="lo-side">${previewPanel()}</aside>`:''}</div>`;
   }
-  function mainContent(){if(status()==='new')return createView();
+  function mainContent(){if(status()==='new'||state.wizard)return createView();
     // Empresas sem a liberação de templates: o painel de sempre (quatro áreas).
     if(state.view==='customers')return '<div class="lo-customers" data-store-customers></div>';
     if(!tplOn())return state.view==='products'?productsView():['layout','banners'].includes(state.view)?layoutEditor():state.view==='design'?designView():homeView();
@@ -376,6 +378,8 @@
   // O motor de templates usa o layout V2 (empresas liberadas no painel master). As demais seguem com a tela de sempre.
   // Liberação própria no painel master ("Templates e nova administração da loja"), que exige o editor de banners.
   const tplOn=()=>v2Layout()&&state.data?.pilot?.templates===true;
+  // Loja Online 2.0 (estruturas Essencial, Shopping e Vitrine, assistente e troca): liberação própria, que exige templates.
+  const s2On=()=>tplOn()&&state.data?.pilot?.storefront2===true;
   // Igual ao servidor: sem a liberação, a prévia mostra a loja sem o template guardado.
   const withoutTemplate=l=>{if(l?.version!==2)return l;const o={...l};for(const k of ['theme','sections','collections','photos'])delete o[k];return o;};
   const studioOn=()=>tplOn()&&status()!=='new';
@@ -391,7 +395,9 @@
     return {esc,icon,toast:(m,e)=>toast(m,e),owner:()=>owner()&&!state.busy,
       layout:()=>currentLayout().value,
       // Salva o layout inteiro no rascunho (mesma fila dos banners) e atualiza a prévia.
-      commit:()=>{bannerCtxCache=null;changedLayout();},
+      commit:(opts)=>{bannerCtxCache=null;changedLayout(opts);},
+      // Loja 2.0: estruturas, troca com prévia e versão anterior guardada no servidor (uma leitura, só quando pedida).
+      s2:()=>s2On(),previewSrc:()=>previewSrc(),previous:()=>call('saveOnlineStore',{...scope(),action:'layout_previous'}),
       catalog:()=>previewCatalog(),settings:()=>state.draft.settings,pilot:()=>state.data?.pilot||{},
       products:()=>M.publicOrder(state.draft.productIds.map(id=>index.byId.get(id)).filter(Boolean).map(p=>({id:p.id,name:p.name,image:p.image,category:categoryOf(p),displayOrder:Number(pres(p.id).order)||0}))),
       productIds:()=>[...state.draft.productIds],
@@ -444,6 +450,7 @@
 
   /* ---------- Criação ---------- */
   function createView(){
+    if(s2On()&&state.wizard)return '<div class="wz-host" data-store-wizard></div>';
     const brand=window.SpaceBranding?.resolve?.({spaceId:state.spaceId})||{},name=state.errors.createName??(brand.name&&brand.name!=='VECONI'?brand.name:spaceName()),count=index.list.length;
     const slug=state.errors.createSlugValue??K.slugify(name),phone=state.errors.createPhone??(brand.phone||'');
     if(!owner())return `<section class="lo-panel lo-create"><h2>A loja deste espaço ainda não foi criada</h2><p>Somente o proprietário pode criar e publicar a loja.</p></section>`;
@@ -453,7 +460,7 @@
         <div class="lo-field"><label for="lo-createSlug">Endereço da loja</label><div class="lo-affix"><span>…/catalogo.html?loja=</span><input id="lo-createSlug" name="createSlug" value="${esc(slug)}" maxlength="48" autocapitalize="off" spellcheck="false" aria-describedby="lo-createSlug-hint lo-createSlug-error"></div><small id="lo-createSlug-hint">Letras minúsculas, números e hífens. Dá para trocar depois.</small><small class="lo-error" id="lo-createSlug-error" role="alert">${esc(state.errors.createSlug||'')}</small></div>
         ${fieldHtml({key:'createPhone',label:'WhatsApp que recebe os pedidos',value:phone,type:'tel',inputmode:'tel',autocomplete:'tel',placeholder:'(11) 91234-5678',hint:'Opcional agora. Sem ele, o cliente vê a loja mas não consegue enviar o pedido.'})}
         ${count?`<label class="lo-check"><input type="checkbox" name="createAll" ${count<=60&&!partial()?'checked':''} ${count>LIMIT?'disabled':''}><span><b>${partial()?`Começar com os ${count} produtos já carregados`:`Começar com ${count>LIMIT?'':'todos os '}${count} produtos deste espaço`}</b><small>${count>LIMIT?`A loja aceita até ${LIMIT}. Você escolhe no próximo passo.`:partial()?'Este espaço pode ter mais produtos. Você carrega o restante e escolhe no próximo passo.':'Você pode tirar qualquer um depois. O cadastro dos produtos não muda.'}</small></span></label>`:partial()?'<p class="lo-note">A empresa tem muitos produtos. Crie a loja e carregue os deste espaço no próximo passo.</p>':'<p class="lo-note">Este espaço ainda não tem produtos. Você pode criar a loja agora e cadastrar produtos em Produtos.</p>'}
-        <button class="lo-btn lo-btn-primary lo-btn-wide" ${state.busy?'disabled':''}>${state.busy?'<span class="lo-spinner" aria-hidden="true"></span>Criando…':`${icon('store')}<span>Criar minha loja</span>`}</button>
+        <button class="lo-btn lo-btn-primary lo-btn-wide" ${state.busy?'disabled':''}>${state.busy?'<span class="lo-spinner" aria-hidden="true"></span>Criando…':s2On()?`<span>Continuar</span>${icon('arrow-right')}`:`${icon('store')}<span>Criar minha loja</span>`}</button>
       </form></section>`;
   }
   async function createStore(form){
@@ -462,6 +469,8 @@
     state.errors={createName:name,createSlugValue:slug,createPhone:phone};
     const errs={};if(!name)errs.createNameError='Informe o nome da loja.';const sp=K.slugProblem(slug);if(sp)errs.createSlug=sp;if(phone&&K.phoneProblem(phone))errs.createPhoneError=K.phoneProblem(phone);
     if(Object.keys(errs).length){Object.assign(state.errors,errs);paint('view');document.querySelector('#store-v2 [aria-invalid="true"],#store-v2 .lo-error:not(:empty)')?.closest('.lo-field')?.querySelector('input')?.focus();return;}
+    // Loja 2.0: este formulário é o passo 1. A estrutura é escolhida vendo a prévia; a gravação acontece só no fim.
+    if(s2On()){state.wizard={form:{name,slug,phone,all},ui:{}};paint('view');document.querySelector('#store-v2')?.scrollIntoView({block:'start'});return;}
     const brand=window.SpaceBranding?.resolve?.({spaceId:state.spaceId})||{},ids=all?index.list.slice(0,LIMIT).map(p=>p.id):[],c=scope(),ticket=state.sequence;
     state.busy=true;paint('view');
     try{
@@ -474,6 +483,57 @@
       toast(ids.length?'Loja criada. Agora deixe a cara da sua marca.':'Loja criada. Escolha os produtos que vão aparecer.');
     }catch(e){if(ticket!==state.sequence)return;if(codeOf(e)==='already-exists')state.errors.createSlug='Esse endereço já pertence a outra loja. Escolha outro.';else toast(friendly(e),true);}
     finally{if(ticket===state.sequence){state.busy=false;draw();}}
+  }
+
+  /* ---------- Loja 2.0: assistente de criação (passos 2 a 4, js/loja/store-wizard.js) ---------- */
+  const wizardUrl=()=>new URL(`${window.OnlineStoreAssetBase||'./'}js/loja/store-wizard.js?v=loja2`,document.baseURI).href;
+  // A loja ainda não existe: tudo em memória, com os dados do aparelho (mesma conta da prévia e da publicação).
+  function newStoreData(f){
+    const brand=window.SpaceBranding?.resolve?.({spaceId:state.spaceId})||{},ids=f.all?index.list.slice(0,LIMIT).map(p=>p.id):[];
+    const settings=M.settings({publicName:f.name,contactPhone:f.phone?K.formatPhone(f.phone):'',instagram:brand.instagram||'',address:brand.address||'',logoUrl:brand.logo||'',
+      primaryColor:brand.primary||K.PALETTES[0].primary,secondaryColor:brand.secondary||K.PALETTES[0].secondary,pickupEnabled:true,deliveryEnabled:false});
+    const items=M.publicOrder(ids.map(id=>index.byId.get(id)).filter(Boolean).map(p=>{
+      const raw=index.local.products.get(p.id);let item=null;
+      if(raw)try{item=M.product(raw,index.local.variants,{});}catch{item=null;}
+      return item||{...p.src,category:p.baseCategory,featured:false,displayOrder:0,active:true};}));
+    return {ids,settings,items,categories:[],brand:{accent:settings.primaryColor,header:settings.secondaryColor},banners:[]};
+  }
+  function newStoreDoc(d,layout){
+    const s=d.settings;
+    return {preview:true,previewTheme:document.documentElement.dataset.theme,schemaVersion:6,catalogType:'space_store',businessId:business(),spaceId:state.spaceId,...s,publicSettings:s,items:d.items,unplacedLast:true,categories:[],banners:[],storefrontLayout:layout,previewSlide:0,
+      ...(state.data.pilot?.storefront?{storefrontPilot:{visual:2,consumerAccess:state.data.pilot.consumerAccess===true,onlineLoyalty:state.data.pilot.onlineLoyalty===true}}:{}),
+      serviceModes:[...(s.pickupEnabled?[{id:'pickup',type:'pickup',label:'Retirada',active:true}]:[]),...(s.deliveryEnabled?[{id:'delivery',type:'delivery',label:'Entrega',active:true}]:[])],
+      acceptingOrders:false,active:true,catalogVisible:true};
+  }
+  // A única gravação do assistente: cria a loja como rascunho, já com a página montada. Ninguém vê até publicar.
+  async function createWithLayout(f,layout,d){
+    if(!owner()||state.busy)throw Object.assign(Error('Somente o proprietário pode criar a loja.'),{handled:false});
+    const c=scope(),ticket=state.sequence;state.busy=true;
+    try{
+      const payload=K.savePayload({slug:f.slug,settings:d.settings,productIds:d.ids,presentation:{products:{},categories:[],storefrontLayout:layout}});
+      const r=await call('saveOnlineStore',{...c,action:'save',revision:0,layoutBlocks:2,...payload});
+      if(ticket!==state.sequence)throw Object.assign(Error('A loja mudou durante a criação.'),{handled:true});
+      if(!confirmsDraft(r?.store,payload,0))throw Error('O servidor não confirmou a criação. Recarregue para conferir.');
+      state.data.store=r.store;state.base=K.draftFromStore(r.store,spaceName());state.errors={};refreshDraft();state.view='home';
+      return {name:f.name,products:d.ids.length,categories:new Set(d.items.map(i=>i.category||'Outros')).size,phone:!!f.phone};
+    }catch(e){
+      if(e?.handled)throw e;
+      if(codeOf(e)==='already-exists'){state.errors.createSlug='Esse endereço já pertence a outra loja. Escolha outro.';state.wizard=null;paint('view');throw Object.assign(Error(state.errors.createSlug),{handled:true});}
+      throw Object.assign(Error(e?.code==='unconfirmed'||/servidor/.test(e?.message||'')?e.message:friendly(e)),{handled:false});
+    }finally{state.busy=false;}
+  }
+  function wizardDone(action){
+    state.wizard=null;draw();
+    if(action==='publish')openSheet('publish');else if(action==='studio')goView('layout');else if(action==='preview')openSheet('preview');
+  }
+  function mountWizard(){
+    const el=document.querySelector('#store-v2 [data-store-wizard]');if(!el||!state.wizard||el.dataset.mounted)return;el.dataset.mounted='1';
+    el.innerHTML='<div class="lo-loading" role="status"><span class="lo-spinner" aria-hidden="true"></span>Abrindo as estruturas…</div>';
+    import(wizardUrl()).then(m=>{
+      const w=state.wizard;if(!el.isConnected||!w)return;const d=w.data||=newStoreData(w.form);
+      w.inst?.leave?.();w.inst=m.mountCreator(el,{esc,toast:(t,e)=>toast(t,e),ui:w.ui,data:()=>d,previewSrc:()=>previewSrc(),previewDoc:l=>newStoreDoc(d,l),
+        create:l=>createWithLayout(w.form,l,d),done:wizardDone,back:()=>{state.wizard=null;paint('view');}});
+    }).catch(e=>{delete el.dataset.mounted;console.warn('[Store wizard]',e?.message);el.innerHTML='<div class="lo-panel lo-fatal"><p>Não foi possível abrir as estruturas. Verifique a conexão e tente de novo.</p></div>';});
   }
 
   /* ---------- Painel ---------- */
@@ -765,9 +825,9 @@
     <label class="lo-banner-check"><input type="checkbox" data-slide-featured ${layout.featured?'checked':''}> Exibir seção de destaques</label><div class="lo-actions"><button type="button" class="lo-btn lo-btn-quiet" data-act="fullpreview">Pré-visualizar loja</button>${supportsLayout()?'<button type="button" class="lo-btn lo-btn-primary" data-slide-action="save">Salvar rascunho</button>':''}</div></fieldset></section>`;
   }
   const supportsLayout = () => state.data?.storefrontLayoutVersion >= 1 || (v2Layout() && owner());
-  function changedLayout() {
+  function changedLayout(opts={}) {
     const full=previewFull;
-    if(supportsLayout())queue({t:'storefrontLayout',value:structuredClone(currentLayout().value)});
+    if(supportsLayout())queue({t:'storefrontLayout',value:structuredClone(currentLayout().value),...(opts.keepPrevious?{keepPrevious:true}:{})});
     previewFull=full;schedulePreview(true);
   }
   function refreshLayoutEditor() {
@@ -1003,6 +1063,18 @@
   }
   function openSheet(type){state.sheet={type,opener:document.activeElement};paint('sheet');document.body.classList.add('lo-sheet-open');requestAnimationFrame(()=>document.querySelector('#store-v2 .lo-sheet [data-act]:not(.lo-sheet-backdrop), #store-v2 .lo-sheet input, #store-v2 .lo-sheet button')?.focus());}
   function closeSheet(){const opener=state.sheet?.opener;state.sheet=null;paint('sheet');document.body.classList.remove('lo-sheet-open');if(opener?.isConnected)opener.focus();}
+  // Mais vendidos (Loja 2.0): vendas locais deste espaço nos últimos 90 dias, no aparelho. Nenhuma leitura no Firebase.
+  // Mesma regra de espaço do PDV (SpaceEngine); venda cancelada ou apagada não conta. Falhou: mantém o ranking que já estava.
+  async function localRank(ids){
+    try{
+      if(!window.StorefrontTheme)await import(new URL(`${window.OnlineStoreAssetBase||'./'}functions/src/shared/storefront-theme.js?v=24230-studio`,document.baseURI).href);
+      const T=window.StorefrontTheme,d=window.DB?.carregar?.()||{},E=window.SpaceEngine,sp=state.spaceId,known=new Set((window.SpaceContext?.list?.()||[]).map(r=>r.id));
+      const mine=E?.saleBelongsTo?v=>E.saleBelongsTo(v,sp,known):v=>String(v.spaceId||v.financialSpaceId||'')===sp;
+      const sales=(d.vendas||[]).filter(v=>v&&!v.deletedAt&&v.active!==false&&v.ativo!==false&&(!E?.isValidSale||E.isValidSale(v))&&mine(v))
+        .map(v=>({at:Date.parse(v.data||v.createdAt||''),items:(v.itens||[]).map(i=>({productId:String(i.produtoId||''),quantity:Number(i.quantidade||0)}))}));
+      return T.bestsellers(sales,{productIds:new Set(ids)});
+    }catch(e){console.warn('[Loja 2.0] mais vendidos',e?.message);return null;}
+  }
   async function publish(kind){
     if(state.busy||!owner())return;
     const ticket=state.sequence;
@@ -1012,6 +1084,9 @@
     if(explicit&&invalidAppearance()){toast('Corrija os campos destacados antes de publicar.',true);return;}
     if(explicit&&!readiness().canPublish){toast('Dê um nome e escolha ao menos um produto antes de publicar.',true);return;}
     const c=scope(),d=state.base,payload=K.savePayload(d);
+    // Loja 2.0: "Mais vendidos" com as vendas reais deste espaço, contadas agora (vai junto com a publicação).
+    const lay=payload.presentation.storefrontLayout;
+    if(explicit&&s2On()&&lay?.version===2&&['direto','shopping','marca'].includes(lay.theme?.template)&&(lay.sections||[]).some(x=>x?.type==='bestsellers')){const rank=await localRank(payload.productIds);if(ticket!==state.sequence||state.busy)return;if(rank)lay.rank=rank;}
     state.busy=true;state.sheet=null;document.body.classList.remove('lo-sheet-open');draw();
     try{
       payload.settings=M.settings({...d.settings,checkoutEnabled:store()?.checkoutEnabled===true});
