@@ -180,8 +180,9 @@ export function startStoreTutorial(api, opts = {}) {
       description: () => `O olho tira a seção da loja e guarda tudo no rascunho. Veja: “${nameOf(pickSection('collection', 's-c-bebidas')?.id || '') || 'a seção'}” saiu da prévia.`,
       demo: () => { const s = pickSection('collection', 's-c-bebidas'), row = s && rowIn(s.id); if (row && !row.classList.contains('is-hidden')) row.querySelector('[data-se="hide"]')?.click(); }, demoText: 'A VECONI tocou no olho por você' },
     { id: 'c4-subir', enter: async () => { await sectionsList(); upBefore = sections().findIndex(s => s.id === pickSection('collection', 's-c-docinhos')?.id); },
-      // No computador as setas aparecem ao passar o mouse na linha: o recorte fica na linha inteira.
-      target: () => { const row = rowIn(pickSection('collection', 's-c-docinhos')?.id || ''), up = row?.querySelector('[data-se="up"]'); return tag(shown(up) ? up : row, 'up-section'); },
+      // No computador o recorte fica na linha inteira. As setas só aparecem com o mouse na linha: neste passo as duas ficam à mostra,
+      // para a pessoa achar onde tocar e para nada mudar de lugar quando o mouse chega.
+      target: () => { const row = rowIn(pickSection('collection', 's-c-docinhos')?.id || ''), up = row?.querySelector('[data-se="up"]'); if (panes()) return tag(shown(up) ? up : row, 'up-section'); row?.querySelectorAll('.se-move').forEach(b => { b.style.display = 'grid'; }); return tag(row, 'up-section'); },
       title: () => `${owner ? 'Sua vez: suba' : 'Para subir'} “${nameOf(pickSection('collection', 's-c-docinhos')?.id || '') || 'a seção'}” uma posição`,
       description: 'Toque na seta para cima ao lado da seção. A prévia muda na hora.', note: () => lookOnly(4) ? ONLY : 'É uma loja de demonstração: nada é salvo.',
       tryIt: { check: () => sections().findIndex(s => s.id === pickSection('collection', 's-c-docinhos')?.id) < upBefore, done: 'Isso. A seção subiu e a prévia já mostra a nova ordem.' },

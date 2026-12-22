@@ -113,7 +113,7 @@
         ${step.note ? `<p class="veconi-tour-note">${escapeHtml(resolve(step.note))}</p>` : ""}
         ${step.tryIt && active.tried && step.tryIt.done ? `<p class="veconi-tour-note tour-done" role="status">${escapeHtml(step.tryIt.done)}</p>` : ""}
         ${step.html ? resolve(step.html) : ""}
-        ${step.demo ? `<div class="tour-demo"><span>${escapeHtml(step.demoText || "A VECONI fez por você")}</span><button type="button" data-tour-action="demo">${escapeHtml(step.demoLabel || (step.tryIt ? "Mostrar como" : "Ver de novo"))}</button></div>` : ""}
+        ${step.demo ? `<div class="tour-demo"><span>${escapeHtml(step.demoText || (step.tryIt ? "Quer ver como faz?" : "A VECONI fez por você"))}</span><button type="button" data-tour-action="demo">${escapeHtml(step.demoLabel || (step.tryIt ? "Mostrar como" : "Ver de novo"))}</button></div>` : ""}
         <div class="veconi-tour-actions">
         ${Array.isArray(custom) ? custom.map(actionButton).join("") : `
           ${!first && !done ? `<button type="button" class="veconi-tour-secondary" data-tour-action="back">Voltar</button>` : ""}
