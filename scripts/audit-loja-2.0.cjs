@@ -134,6 +134,16 @@ const check = (name, ok, info = '') => { results.push(`${ok ? 'ok  ' : 'FAIL'} $
       check(`${structure} 400 produtos`, big.cards > 0 && big.cards <= 200 && errors.length === 0, JSON.stringify(big) + ` ${Date.now() - t0}ms`);
       await page.close();
     }
+    // Categoria com marcação HTML no nome: aparece como texto, com e sem fotos (a lista sem foto tem outro desenho).
+    for (const structure of ['direto', 'shopping', 'marca']) for (const photos of [0, 1]) {
+      const evil = '<b><img src=x onerror=window.__pwn=1>', data = build({ structure, n: 12, photos, rank: false });
+      const was = data.categories[0].internalName;
+      data.items.forEach(i => { if (i.category === was) i.category = evil; }); data.categories.forEach(c => { if (c.internalName === was) { c.internalName = evil; c.publicName = evil; } });
+      const { page } = await open({ structure }, { w: 390, doc: data }); await kit.sleep(500);
+      const r = await q(page, () => ({ ran: window.__pwn || 0, img: document.querySelectorAll('.s2-meta img, .s2-tile-name img, h2 img, .s2-links img').length, cards: document.querySelectorAll('#sf-main [data-item]').length }));
+      check(`${structure} categoria com HTML ${photos ? 'com' : 'sem'} fotos vira texto`, r.ran === 0 && r.img === 0 && r.cards > 0, JSON.stringify(r));
+      await page.close();
+    }
     for (const seg of ['doceria', 'papelaria', 'moda']) for (const structure of ['direto', 'shopping', 'marca']) for (const dark of [false, true]) {
       const { page } = await kit.openStore(browser, base, { width: 1366, slug: 'qa-contraste', doc: build({ seg, structure }) });
       await page.evaluate(d => { if (d) document.documentElement.dataset.storeTheme = 'dark'; }, dark);

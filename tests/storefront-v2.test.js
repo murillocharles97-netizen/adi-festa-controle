@@ -244,6 +244,15 @@ test('loja pública: sem a liberação, partes da Loja 2.0 ficam só guardadas',
   assert.deepEqual(publicLayout(lay).rank, lay.rank, 'com a liberação, o ranking vai para a loja');
 });
 
+// A prova em navegador fica em scripts/audit-loja-2.0.cjs e audit-loja-2.0-painel.cjs; aqui, a trava contra a volta do trecho.
+test('segurança: nome de categoria, seção e controle nunca entra na tela sem escape', () => {
+  const v2 = read('js/loja/storefront-v2.js');
+  assert.match(v2, /const meta = \[esc\(h\.categoryName\(item\.category\)\)/);
+  assert.doesNotMatch(v2, /startsWith\('<b>'\)/, 'nada decide o escape pelo começo do texto');
+  assert.match(read('js/loja/store-editor.js'), /class="se-label">\$\{esc\(label\)\}/);
+  assert.match(read('js/loja/template-studio.js'), /class="ts-label">\$\{esc\(label\)\}/);
+});
+
 test('liberação: "Loja Online 2.0" exige templates e começa desligada', () => {
   assert.equal(grants.REQUIRES.storefront2, 'templates');
   assert.ok(grants.FEATURES.storefront2);

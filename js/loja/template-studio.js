@@ -117,7 +117,7 @@ export function createStudio(api) {
   /* ---------- Controles ---------- */
   const get = path => path.split('.').reduce((o, k) => o?.[k], th());
   function setPath(path, value) { const keys = path.split('.'), last = keys.pop(); let o = th(); for (const k of keys) o = o[k] ||= {}; o[last] = value; }
-  const seg = (label, path, choices, opts = {}) => `<div class="ts-field"><span class="ts-label">${label}${opts.hint ? `<small>${opts.hint}</small>` : ''}</span><div class="ts-seg" role="radiogroup" aria-label="${esc(label)}">${Object.entries(choices).map(([v, name]) =>
+  const seg = (label, path, choices, opts = {}) => `<div class="ts-field"><span class="ts-label">${esc(label)}${opts.hint ? `<small>${opts.hint}</small>` : ''}</span><div class="ts-seg" role="radiogroup" aria-label="${esc(label)}">${Object.entries(choices).map(([v, name]) =>
     `<button type="button" role="radio" aria-checked="${get(path) === v}" data-ts="set" data-path="${path}" data-v="${v}" ${opts.disabled || ro() ? 'disabled' : ''}${opts.style ? ` style="${opts.style(v)}"` : ''}>${name}</button>`).join('')}</div></div>`;
   const color = (label, path, hint) => `<label class="ts-color"><span><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</span><input type="color" data-ts-color="${path}" value="${esc(get(path))}" ${dis()}></label>`;
   const toggle = (label, path, checked, hint, attr = 'data-ts-bool') => `<label class="lo-toggle ts-toggle"><input type="checkbox" ${attr}="${path}" ${checked ? 'checked' : ''} ${dis()}><span class="lo-switch" aria-hidden="true"></span><span><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</span></label>`;

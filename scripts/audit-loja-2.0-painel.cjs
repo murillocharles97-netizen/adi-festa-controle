@@ -223,6 +223,25 @@ async function studioEditor(browser, base) {
   }
 }
 
+// Nome de categoria, de seção e de banner com marcação HTML: nenhuma gaveta do modo rápido executa o texto.
+async function hostile(browser, base) {
+  const T = require('../functions/src/shared/storefront-theme.js'), evil = '<img src=x onerror=window.__pwn2=1>';
+  const items = Array.from({ length: 12 }, (_, i) => ({ productId: 'qa-000' + i, category: i % 2 ? evil : 'Doces', productImage: 'https://qa-images.veconi.test/Doces/1.svg', active: true }));
+  const g = T.generate('shopping', { items, categories: [], brand: { accent: '#1f6f5c' }, storeName: 'Doceria Aurora' });
+  const sections = g.sections.map((s, i) => i === 1 ? { ...s, title: evil } : s);
+  const { page } = await openAdmin(browser, base, { width: 390, scenario: 'published', layout: { version: 2, featured: true, banners: [], theme: g.theme, sections, collections: g.collections } });
+  await page.evaluate(() => document.querySelector('#store-v2 [data-act="view"][data-v="layout"]')?.click()); await page.waitForSelector('.se-q-btn', { timeout: 15000 }); await kit.sleep(900);
+  const opened = [];
+  for (const d of ['colors', 'opening', 'sections', 'cards', 'cats', 'devices']) {
+    await page.$eval(`.se-q-btn[data-v="${d}"]`, b => b.click()); await kit.sleep(300);
+    if (await page.evaluate(() => !document.querySelector('.se-drawer').hidden)) opened.push(d);
+    await page.evaluate(() => document.querySelector('#store-v2 [data-se="drawer-close"]')?.click()); await kit.sleep(120);
+  }
+  const r = await page.evaluate(() => ({ ran: window.__pwn2 || 0, preview: [...document.querySelectorAll('iframe')].map(f => f.contentWindow?.__pwn2 || 0) }));
+  check('studio@390: nomes com HTML não executam em nenhuma gaveta nem na prévia', g.collections.some(c => c.name === evil) && opened.length === 6 && r.ran === 0 && r.preview.every(n => !n), JSON.stringify({ opened, ...r }));
+  await page.close();
+}
+
 // Mais vendidos calculados na publicação com as vendas deste espaço (vendas apagadas, antigas e de outro espaço não contam).
 async function ranking(browser, base) {
   for (const [variant, engine] of [['com-vendas', true], ['poucas-vendas', true], ['outro-espaco', true], ['outro-espaco', false]]) {
@@ -255,6 +274,7 @@ async function ranking(browser, base) {
     for (const w of (process.argv[2] || '390,1366').split(',').map(Number)) await creation(browser, base, w);
     await compatibility(browser, base);
     await studioEditor(browser, base);
+    await hostile(browser, base);
     await ranking(browser, base);
   } finally { await browser.close(); server.close(); }
   console.log(results.join('\n')); console.log(fails ? `${fails} falha(s)` : 'tudo ok');

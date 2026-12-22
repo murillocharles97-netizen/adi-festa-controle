@@ -122,9 +122,10 @@ export function createStructure(p) {
   // Linha sem foto (catálogos com poucas fotos): nome, opções, preço e botão.
   function row(item) {
     const out = h.soldOut(item), low = lowStock(item, out), n = options(item);
-    const meta = [h.categoryName(item.category), n ? `${n} opções` : '', out ? '<b>Esgotado</b>' : low ? `Últimas ${low}` : ''].filter(Boolean);
+    // Cada parte já sai pronta para a tela: o nome da categoria é texto do cadastro e nunca vira marcação.
+    const meta = [esc(h.categoryName(item.category)), n ? `${n} opções` : '', out ? '<b>Esgotado</b>' : low ? `Últimas ${low}` : ''].filter(Boolean);
     return `<article class="s2-rowc${out ? ' is-out' : ''}" data-item="${esc(item.id)}"><button type="button" class="s2-open" data-open="${esc(item.id)}" aria-label="${esc(openLabel(item, out))}"></button>`
-      + `<span class="s2-rowc-main"><span class="s2-cname">${esc(item.productName)}</span><span class="s2-meta">${meta.map(m => m.startsWith('<b>') ? m : esc(m)).join(' · ')}</span></span>${price(item)}${addBtn(item, out)}</article>`;
+      + `<span class="s2-rowc-main"><span class="s2-cname">${esc(item.productName)}</span><span class="s2-meta">${meta.join(' · ')}</span></span>${price(item)}${addBtn(item, out)}</article>`;
   }
   // Mesmo bloco de cartões para computador (display) e celular (displayM): o CSS decide a forma em cada tela.
   function items(list, { d = 'grade', dm = 'grade', cls = '', eager = 0, rail = false, style = '' } = {}) {
