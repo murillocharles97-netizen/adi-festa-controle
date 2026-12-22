@@ -1318,7 +1318,10 @@
     if(ticket!==state.sequence||demo||!document.querySelector('#store-v2')||M2.isOpen()||unsettled())return;
     mod.startStoreTutorial(tutorialApi(),{...(asked||{}),mandatory:!asked,info});
   }
+  // Janela aberta (comparar estruturas, escolher template) guarda os dados da loja em que nasceu: fecha antes de trocar de loja.
+  const closeDialogs=()=>document.querySelectorAll('dialog.wz-dialog,dialog.wz-viewer,dialog.ts-dialog').forEach(d=>{if(d.open)d.close();d.remove();});
   function enterDemo(next){
+    closeDialogs();
     if(!demo)demoReal={data:state.data,view:state.view,live:state.live,liveMissing:state.liveMissing,unpublished:state.unpublished};
     clearTimeout(state.saveTimer);demo=next;state.sequence++;
     Object.assign(state,{ops:[],inflight:null,saveState:'idle',saveError:'',saveConflict:false,busy:false,sheet:null,wizard:null,errors:{},selecting:false,receptionConfirm:null,receptionMessage:'',filter:{q:'',scope:'all',category:''}});
@@ -1329,6 +1332,7 @@
   // Fim ou pausa: a loja de demonstração some e a loja real volta como estava, sem nova leitura.
   function exitDemo(){
     if(!demo)return;
+    closeDialogs();
     const real=demoReal;demo=null;demoReal=null;clearTimeout(state.saveTimer);state.sequence++;
     Object.assign(state,{ops:[],inflight:null,saveState:'idle',saveError:'',saveConflict:false,busy:false,sheet:null,wizard:null,errors:{},selecting:false,receptionConfirm:null,receptionMessage:'',filter:{q:'',scope:'all',category:''}});
     state.picked=new Set();document.body.classList.remove('lo-sheet-open');

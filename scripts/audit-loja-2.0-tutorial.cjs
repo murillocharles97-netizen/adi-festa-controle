@@ -191,6 +191,18 @@ async function safety(browser, base) {
     check('tutorial: Desfazer da demonstração não chega à loja real', demo && !real.undo && !real.notice && real.tpl === 'marca', JSON.stringify({ demo, ...real }));
     await page.close();
   }
+  { // janela de comparar aberta na demonstração: fecha ao sair, sem levar o layout fictício para a loja real
+    const { page } = await start(); await go(page, 'design');
+    await page.evaluate(() => window.OnlineStoreUI.openTutorial({ at: 'c4-subir' })); await page.waitForSelector('.veconi-tour-root', { timeout: 15000 }); await settle(page, 1200);
+    await go(page, 'design'); await page.evaluate(() => document.querySelector('#store-v2 [data-ts="structure"]')?.click());
+    const opened = !!await page.waitForSelector('dialog.wz-dialog [data-wz="apply"]', { timeout: 10000 }).catch(() => null); await kit.sleep(500);
+    const before = await page.evaluate(() => { window.__apply = document.querySelector('dialog.wz-dialog [data-wz="apply"]'); return JSON.stringify(window.__lojaQA.stores.get('qa-space-a').presentation.storefrontLayout); });
+    await page.$eval('.veconi-tour-close', b => b.click()); await kit.sleep(900);
+    const left = await page.evaluate(() => document.querySelectorAll('dialog.wz-dialog, dialog.wz-viewer, dialog.ts-dialog').length); await kit.sleep(1500);
+    const same = await page.evaluate(b => JSON.stringify(window.__lojaQA.stores.get('qa-space-a').presentation.storefrontLayout) === b, before);
+    check('tutorial: janela aberta na demonstração fecha ao sair', opened && left === 0 && same, JSON.stringify({ opened, left, same }));
+    await page.close();
+  }
 }
 
 (async () => {
