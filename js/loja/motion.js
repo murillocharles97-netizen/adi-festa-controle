@@ -166,7 +166,7 @@
       if (run) { started = performance.now(); timer = setTimeout(() => { timer = 0; tick(); }, left); }
     }
     function stop() { stopped = true; clearTimeout(timer); timer = 0; label(); schedule(); }
-    function label() { if (!play) return; play.textContent = stopped ? '▶' : 'Ⅱ'; play.setAttribute('aria-label', stopped ? 'Reproduzir banners' : 'Pausar banners'); }
+    function label() { if (!play) return; play.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="${stopped ? 'M8 5v14l11-7z' : 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z'}"/></svg>`; play.setAttribute('aria-label', stopped ? 'Reproduzir banners' : 'Pausar banners'); }
     const byUser = () => { if (!stopped) stop(); };
     sec.addEventListener('click', e => {
       const b = e.target.closest('[data-car]'); if (!b) return;

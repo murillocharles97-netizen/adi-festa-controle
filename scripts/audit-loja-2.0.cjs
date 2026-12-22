@@ -17,13 +17,13 @@ const SEG = {
     cats: { Roupas: ['Camiseta básica', 'Vestido midi', 'Calça jeans'], Acessórios: ['Bolsa de couro', 'Cinto', 'Brinco'], Calçados: ['Tênis casual', 'Sandália'] } }
 };
 const ART = { Bolos: 'Bolos', Doces: 'Doces', Tortas: 'Tortas', Presentes: 'Presentes', Bebidas: 'Bebidas', Biscoitos: 'Biscoitos' };
-function build({ seg = 'doceria', n = 24, photos = 1, longNames = false, longStore = false, structure = 'direto', featured = 4, rank = true, oneCat = false, accepting = false, banners = null, sections = null } = {}) {
+function build({ seg = 'doceria', n = 24, photos = 1, longNames = false, longStore = false, structure = 'direto', featured = 4, rank = true, oneCat = false, accepting = false, banners = null, sections = null, prices = null } = {}) {
   const S = SEG[seg], catNames = oneCat ? [Object.keys(S.cats)[0]] : Object.keys(S.cats), raw = [];
   for (let i = 0; i < n; i++) {
     const c = catNames[i % catNames.length], base = S.cats[c][Math.floor(i / catNames.length) % S.cats[c].length];
     const nome = longNames && i % 3 === 0 ? `${base} artesanal com cobertura especial e embalagem para presente tamanho família` : `${base}${i >= catNames.length * S.cats[c].length ? ' ' + (Math.floor(i / catNames.length) + 1) : ''}`;
     const withPhoto = photos >= 1 || (i * 0.37 % 1) < photos;
-    raw.push({ id: `p${i}`, nome, categoria: c, preco: 8 + (i * 7) % 90 + (i % 2 ? .9 : 0), estoqueAtual: i % 11 === 5 ? 0 : i % 7 === 3 ? 2 : 20, imageUrl: withPhoto ? `https://qa-images.veconi.test/${ART[c] || c}/${i % 5}.svg` : '' });
+    raw.push({ id: `p${i}`, nome, categoria: c, preco: prices ? prices[(i + Math.floor(i / catNames.length)) % prices.length] : 8 + (i * 7) % 90 + (i % 2 ? .9 : 0), estoqueAtual: i % 11 === 5 ? 0 : i % 7 === 3 ? 2 : 20, imageUrl: withPhoto ? `https://qa-images.veconi.test/${ART[c] || c}/${i % 5}.svg` : '' });
   }
   const pres = { products: Object.fromEntries(raw.map((p, i) => [p.id, { featured: i < featured, order: i + 1 }])) };
   const items = raw.map(p => model.product(p, [], pres));
@@ -121,6 +121,13 @@ const check = (name, ok, info = '') => { results.push(`${ok ? 'ok  ' : 'FAIL'} $
           check(`${structure}@${w} ${label}`, info.s2 === structure && info.over <= 0 && info.empty === 0 && info.brandOver <= 1 && (label === 'sem fotos' ? info.rows > 0 : true) && errors.length === 0, JSON.stringify(info) + (errors.length ? ' ' + errors.join(' / ') : ''));
           await page.close();
         }
+      }
+      // Preços do varejo: o preço e o botão da sacola cabem inteiros no cartão, sem corte e sem sobreposição.
+      for (const w of [320, 390, 1024, 1366]) {
+        const { page } = await open({ structure, n: 24, prices: [1299.9, 249.9, 12999.9, 89.9] }, { w });
+        const fit = await q(page, () => { let total = 0; const bad = []; for (const c of document.querySelectorAll('#sf-main [data-item]')) { const b = c.querySelector('.s2-add'), p = c.querySelector('.s2-price'); if (!b || !p || !c.offsetParent) continue; total++; const C = c.getBoundingClientRect(), B = b.getBoundingClientRect(), P = p.getBoundingClientRect(); if (B.right > C.right || P.right > C.right || (P.right > B.left && P.bottom > B.top && P.top < B.bottom)) bad.push(p.textContent.trim()); } return { total, bad: bad.slice(0, 4) }; });
+        check(`${structure}@${w} preços altos cabem no cartão`, fit.total > 0 && !fit.bad.length, JSON.stringify(fit));
+        await page.close();
       }
       const t0 = Date.now(); const { page, errors } = await open({ structure, n: 400 }, { w: 390 });
       const big = await q(page, () => ({ cards: document.querySelectorAll('#sf-main [data-item]').length, dom: document.querySelectorAll('*').length }));
