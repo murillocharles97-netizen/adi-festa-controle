@@ -372,7 +372,7 @@ test('empresa sem liberação: loja e painel continuam como estão', async () =>
   assert.equal(live.storefrontPilot, undefined); assert.equal(live.storefrontLayout, undefined);
   await assert.rejects(f.access.consumer({ data: { catalogToken: activated.store.publicToken, action: 'login', phone: '11987650000', password: 'qualquer-1' } }), { code: 'failed-precondition' });
   await assert.rejects(f.access.manage(f.req({ action: 'issueLink', clientId: f.clientId })), { code: 'failed-precondition' });
-  assert.deepEqual((await f.access.manage(f.req({ action: 'pilot' }))).pilot, { storefront: false, bannerEditor: false, consumerAccess: false, onlineLoyalty: false, templates: false });
+  assert.deepEqual((await f.access.manage(f.req({ action: 'pilot' }))).pilot, { storefront: false, bannerEditor: false, consumerAccess: false, onlineLoyalty: false, templates: false, storefront2: false });
 });
 
 test('painel master: dependências, revisão e pausa da liberação', async () => {
@@ -383,7 +383,7 @@ test('painel master: dependências, revisão e pausa da liberação', async () =
   assert.equal(on.revision, 1);
   await assert.rejects(set({ storefront: true }, 0), { code: 'aborted' });
   const off = await set({ storefront: true }, 1);
-  assert.deepEqual(off.features, { storefront: true, bannerEditor: false, consumerAccess: false, onlineLoyalty: false, templates: false });
+  assert.deepEqual(off.features, { storefront: true, bannerEditor: false, consumerAccess: false, onlineLoyalty: false, templates: false, storefront2: false });
   assert.equal((await db.collection(`platformVersionPolicy/current/storePilotGrants/${f.bid}/revisions`).get()).size, 2);
   await f.root.update({ workspaceGeneration: 1 });
   assert.equal((await pilotGrants.readStorePilot(db, f.bid, 1)).features.storefront, false, 'outra geração começa desligada');

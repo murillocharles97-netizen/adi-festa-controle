@@ -89,15 +89,15 @@
       kicker: line(input.kicker, LIMITS.kicker), title: line(input.title, LIMITS.title), text: line(input.text, LIMITS.text), button: line(input.button, LIMITS.button),
       target, images: (Array.isArray(input.images) ? input.images : []).map(image).filter(Boolean).slice(0, hi),
       colors: { bg: hex(input.colors?.bg) || dbg, fg: hex(input.colors?.fg) || dfg },
-      options: { side: o.side === 'start' ? 'start' : 'end', frame: o.frame === 'card' ? 'card' : 'fill', align: ['center', 'bottom'].includes(o.align) ? o.align : 'start' },
+      options: { side: o.side === 'start' ? 'start' : 'end', frame: o.frame === 'card' ? 'card' : 'fill', align: ['center', 'bottom'].includes(o.align) ? o.align : 'start', ...(['sobre', 'abaixo'].includes(o.mobileText) ? { mobileText: o.mobileText } : {}) },
       _minImages: lo
     };
   }
   const strip = b => { const { _minImages, ...rest } = b; return rest; };
   function layout(input) {
     const banners = (Array.isArray(input?.banners) ? input.banners : []).map(normalize).filter(Boolean).slice(0, MAX_BANNERS).map(strip);
-    // Template, seções, categorias da loja e fotos seguem junto (js/loja/... e functions/src/shared/storefront-theme.js).
-    const extra = {}; for (const k of ['theme', 'sections', 'collections', 'photos']) if (input?.[k]) extra[k] = input[k];
+    // Template, seções, categorias da loja, fotos e mais vendidos (Loja 2.0) seguem junto (functions/src/shared/storefront-theme.js).
+    const extra = {}; for (const k of ['theme', 'sections', 'collections', 'photos', 'rank']) if (input?.[k]) extra[k] = input[k];
     return { version: 2, banners, featured: input?.featured !== false, ...(input?.home ? { home: input.home } : {}), ...extra };
   }
 

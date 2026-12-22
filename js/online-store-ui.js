@@ -247,7 +247,7 @@
       payload.settings=M.settings({...d.settings,checkoutEnabled:store()?.checkoutEnabled===true});
       const revision=store()?.revision||0;
       let result;
-      try{result=await call('saveOnlineStore',{...c,action:'save',revision,layoutBlocks:1,...payload});}
+      try{result=await call('saveOnlineStore',{...c,action:'save',revision,layoutBlocks:2,...payload});}
       catch(error){
         if(codeOf(error)!=='aborted'||!ops.some(isLayout))throw error;
         const remote=await fetchStore(c);
@@ -467,7 +467,7 @@
     try{
       const settings=M.settings({publicName:name,contactPhone:phone?K.formatPhone(phone):'',instagram:brand.instagram||'',address:brand.address||'',primaryColor:K.PALETTES[0].primary,secondaryColor:K.PALETTES[0].secondary,pickupEnabled:true,deliveryEnabled:false});
       const payload=K.savePayload({slug,settings,productIds:ids,presentation:{products:{},categories:[]}});
-      const r=await call('saveOnlineStore',{...c,action:'save',revision:0,layoutBlocks:1,...payload});
+      const r=await call('saveOnlineStore',{...c,action:'save',revision:0,layoutBlocks:2,...payload});
       if(ticket!==state.sequence)return;
       if(!confirmsDraft(r?.store,payload,0))throw Error('O servidor não confirmou a criação. Recarregue para conferir.');
       state.data.store=r.store;state.base=K.draftFromStore(r.store,spaceName());state.errors={};refreshDraft();state.view=ids.length?'design':'products';
@@ -1016,7 +1016,7 @@
     try{
       payload.settings=M.settings({...d.settings,checkoutEnabled:store()?.checkoutEnabled===true});
       const revision=store()?.revision||0;
-      const r=await call('saveOnlineStore',{...c,action:'publish',confirmed:true,published:wanted,revision,layoutBlocks:1,...(explicit?payload:{})});
+      const r=await call('saveOnlineStore',{...c,action:'publish',confirmed:true,published:wanted,revision,layoutBlocks:2,...(explicit?payload:{})});
       if(ticket!==state.sequence)return;
       if(r?.store?.published!==wanted||!confirmsDraft(r.store,payload,revision))throw Error('O servidor não confirmou a publicação. Recarregue a loja para conferir.');
       state.data.store=r.store;state.base=K.draftFromStore(r.store,spaceName());refreshDraft();

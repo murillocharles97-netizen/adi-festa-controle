@@ -5,7 +5,8 @@ const {FieldPath}=require('firebase-admin/firestore');
 const {assertWritable,validId}=require('./workspace-reset-policy');
 const {computeAccess}=require('./subscription-service');
 const Model=require('../shared/online-store');
-const {readLayout,publicLayout,keepStudioBlocks}=require('./storefront-layout');
+const {readLayout,publicLayout,keepStudioBlocks,keepStorefront2,withoutStorefront2}=require('./storefront-layout');
+const Theme=require('../shared/storefront-theme');
 const {readStorePilot}=require('./store-pilot-grants');
 const {loyaltyPlanAllows,projectPublishedOffers}=require('./online-loyalty-config');
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -37,13 +38,16 @@ function documentBytes(v){
 // Novo visual, acesso do consumidor e pontos só aparecem na loja de empresas liberadas, a partir da próxima publicação.
 // Sem liberação, a loja publicada fica idêntica à atual (layout 1 ou nenhum).
 // Template, seções, categorias da loja e fotos (motor de templates): só com a liberação "templates".
-const TEMPLATE_KEYS=['theme','sections','collections','photos'];
+const TEMPLATE_KEYS=['theme','sections','collections','photos','rank'];
 const withoutTemplate=layout=>{const out={...layout};for(const k of TEMPLATE_KEYS)delete out[k];return out;};
 function publicStorefront(layout,pilot,loyaltyCampaignId){
   const loyalty=pilot.onlineLoyalty===true&&!!loyaltyCampaignId;
   if(!pilot.storefront)return layout&&layout.version!==2?{storefrontLayout:publicLayout(layout)}:{};
   // Sem a liberação, a loja publica os banners universais de sempre; o template guardado volta quando religar.
   if(layout?.version===2&&pilot.templates!==true)layout=withoutTemplate(layout);
+  // Loja 2.0 só com a liberação "storefront2": sem ela, uma estrutura nova vira os banners universais (como sem
+  // templates) e os ajustes novos ficam só guardados. Religar traz tudo de volta na próxima publicação.
+  else if(layout?.version===2&&pilot.storefront2!==true)layout=Theme.isV2(layout.theme?.template)?withoutTemplate(layout):withoutStorefront2(layout);
   return {...(layout?{storefrontLayout:publicLayout(layout,{loyalty})}:{}),
     storefrontPilot:{visual:2,consumerAccess:pilot.consumerAccess===true,onlineLoyalty:loyalty}};
 }
@@ -154,6 +158,15 @@ function onlineStoreService(db){
       const pilot=(await readStorePilot(db,c.businessId,c.business.workspaceGeneration??0,tx)).features;
       return {storefrontLayoutVersion:pilot.bannerEditor?2:1};
     });
+    // Loja 2.0: a versão guardada na última troca de estrutura (uma leitura, só quando o lojista pede para voltar).
+    if(action==='layout_previous')return db.runTransaction(async tx=>{
+      const c=await context(tx,request,{ownerOnly:true});
+      const pilot=(await readStorePilot(db,c.businessId,c.business.workspaceGeneration??0,tx)).features;
+      if(pilot.storefront2!==true)fail('permission-denied','A Loja Online 2.0 não está liberada para esta empresa.');
+      const saved=(await tx.get(c.ref.collection('layoutVersions').doc('anterior'))).data();
+      const valid=saved&&saved.businessId===c.businessId&&saved.spaceId===c.spaceId&&saved.workspaceGeneration===(c.business.workspaceGeneration??0)&&saved.layout?.version===2;
+      return valid?{layout:saved.layout,savedAt:saved.savedAt||null,structure:saved.structure||''}:{layout:null};
+    },{readOnly:true});
     if(!['save','publish','activate','set_order_reception'].includes(action))fail('invalid-argument','Ação inválida.');
     const token=randomBytes(24).toString('hex');
     return db.runTransaction(async tx=>{
@@ -225,13 +238,20 @@ function onlineStoreService(db){
       if(unavailable.length)fail('failed-precondition','Há produto publicado fora do espaço escolhido ou indisponível. Revise a seleção deste espaço.',{unavailableProductIds:unavailable});
       const variants=action==='publish'?await publishedVariants(tx,c,ids):[],timestamp=new Date().toISOString();
       const presentation=existing?.presentation||{products:{},categories:[],banners:[]};
+      // Marca do app: 1 = conhece os blocos do Studio (V242.30); 2 = conhece também a Loja 2.0.
+      const blocks=input.layoutBlocks===1||input.layoutBlocks===2?input.layoutBlocks:0;
+      let previousLayout=null;
       if(Object.hasOwn(input.presentation||{},'storefrontLayout')){
         const legacyImages=new Set((presentation.banners||[]).map(b=>b.imageUrl).filter(Boolean));
         if(existing?.catalogSettings?.bannerUrl)legacyImages.add(existing.catalogSettings.bannerUrl);
         const prior=presentation.storefrontLayout;
         let next=readLayout(input.presentation.storefrontLayout,c,legacyImages,{productIds:new Set(ids)});
         // App anterior à V242.30 (sem a marca layoutBlocks): não apaga blocos e ajustes do editor por blocos.
-        if(input.layoutBlocks!==1)next=keepStudioBlocks(prior,next,{productIds:new Set(ids)});
+        if(!blocks)next=keepStudioBlocks(prior,next,{productIds:new Set(ids)});
+        // App anterior à Loja 2.0, ou empresa sem a liberação: não cria nem apaga nada da Loja 2.0.
+        if(blocks!==2||pilot.storefront2!==true)next=keepStorefront2(prior,next,{productIds:new Set(ids)});
+        // Troca de estrutura: guarda uma cópia do rascunho anterior para o lojista poder voltar (uma gravação).
+        else if(input.keepPrevious===true&&prior?.version===2)previousLayout=prior;
         // Sem a liberação de templates, o painel de antes não mexe no template guardado: ele fica como estava.
         if(next.version===2&&pilot.templates!==true){
           const kept=prior?.version===2?prior:presentation.storefrontLayoutV2||{};
@@ -281,6 +301,8 @@ function onlineStoreService(db){
       }
       // All reads precede writes. Only V2 aliases are retained.
       tx.set(c.ref,store);
+      if(previousLayout)tx.set(c.ref.collection('layoutVersions').doc('anterior'),{layout:previousLayout,structure:previousLayout.theme?.template||'',savedAt:timestamp,actorUid:c.uid,
+        businessId:c.businessId,spaceId:c.spaceId,storeId:c.ref.id,workspaceGeneration:c.workspaceGeneration});
       tx.set(slugRef,{businessId:c.businessId,storeId:c.ref.id,catalogToken:store.publicToken,workspaceGeneration:c.workspaceGeneration});
       if(action==='publish'){
         tx.set(db.doc(`catalogStoreBindings/${store.publicToken}`),{businessId:c.businessId,spaceId:c.spaceId,storeId:c.ref.id,workspaceGeneration:c.workspaceGeneration,status:'completed'},{merge:true});

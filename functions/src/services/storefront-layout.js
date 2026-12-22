@@ -85,7 +85,9 @@ function readLayoutV2(input,scope,legacyImages,options={}){
     const o=b.options||{};
     return {id:b.id,model:b.model,active:b.active,kicker:optional(b.kicker,LIMITS.kicker),title,text:optional(b.text,LIMITS.text),
       button:optional(b.button,LIMITS.button),target,images,colors:{bg:color(b.colors?.bg),fg:color(b.colors?.fg)},
-      options:{side:o.side==='start'?'start':'end',frame:o.frame==='card'?'card':'fill',align:['center','bottom'].includes(o.align)?o.align:'start'}};
+      options:{side:o.side==='start'?'start':'end',frame:o.frame==='card'?'card':'fill',align:['center','bottom'].includes(o.align)?o.align:'start',
+        // Loja 2.0 (opcional): no celular, o texto fica sobre a foto ou abaixo dela.
+        ...(['sobre','abaixo'].includes(o.mobileText)?{mobileText:o.mobileText}:{})}};
   });
   const home=readHome(input);
   // Template, seções, categorias da loja e fotos: só apresentação. Referências a produtos fora da loja são podadas.
@@ -146,4 +148,80 @@ function keepStudioBlocks(prior,next,options={}){
   // Normaliza de novo: banner apagado no app antigo leva o bloco junto; limites continuam valendo.
   return {...next,sections:Theme.extras({...next,sections:out},{productIds:options.productIds}).sections};
 }
-module.exports={readLayout,publicLayout,keepStudioBlocks};
+// Loja 2.0: o app anterior (sem layoutBlocks 2) não conhece as estruturas novas e salvaria sem elas; sem a liberação
+// "storefront2", o pedido também não pode criá-las. Nos dois casos o que chega da Loja 2.0 é ignorado e o que estava
+// guardado volta: estrutura, seções novas, ajustes novos das seções, textos/ícones/capas das coleções, texto dos
+// banners no celular e mais vendidos. O resto da edição (banners, cores, ordem, títulos) vale normalmente.
+const V2_SECTIONS=new Set(Theme.V2_SECTIONS),V2_LOOK=Theme.LOOK_V2_KEYS,V2_COLLECTION=['text','icon','image'];
+function v2Look(type,look){
+  if(!look)return null;
+  if(!Theme.LOOK_SECTIONS_V1.has(type))return look;
+  const o={};for(const k of V2_LOOK)if(look[k]!==undefined)o[k]=look[k];
+  if(look.display==='painel')o.display='painel';
+  return Object.keys(o).length?o:null;
+}
+function oldLook(type,look){
+  if(!look||!Theme.LOOK_SECTIONS_V1.has(type))return null;
+  const o={...look};for(const k of V2_LOOK)delete o[k];if(o.display==='painel')delete o.display;
+  return Object.keys(o).length?o:null;
+}
+function keepTheme2(pt,nt){
+  if(!nt)return nt;
+  const v2=Theme.isV2(nt.template);
+  // O app anterior mostra uma estrutura nova como "Essencial" (o template de antes): a estrutura guardada continua.
+  if(pt&&Theme.isV2(pt.template)&&(v2||nt.template==='essencial')){
+    const {soft,...colors}=nt.colors||{};
+    return {...nt,template:pt.template,colors:{...colors,...(pt.colors?.soft?{soft:pt.colors.soft}:{})},
+      header:{...nt.header,nav:pt.header?.nav,mobileNav:pt.header?.mobileNav},
+      card:{...nt.card,button:pt.card?.button,radius:pt.card?.radius,stockHint:pt.card?.stockHint}};
+  }
+  return v2?(pt||null):nt;
+}
+function keepStorefront2(prior,next,options={}){
+  if(next?.version!==2)return next;
+  const p=prior?.version===2?prior:null,out={...next};
+  const theme=keepTheme2(p?.theme,next.theme);
+  if(theme)out.theme=theme;else delete out.theme;
+  if(Array.isArray(out.sections)){
+    const looks=new Map((p?.sections||[]).map(s=>[s.id,v2Look(s.type,s.look)]).filter(x=>x[1]));
+    const secs=out.sections.filter(s=>!V2_SECTIONS.has(s.type)).map(s=>{
+      const {look,...rest}=s,lk={...oldLook(s.type,look),...looks.get(s.id)};
+      return Object.keys(lk).length?{...rest,look:lk}:rest;
+    });
+    (p?.sections||[]).forEach((s,i)=>{
+      if(!V2_SECTIONS.has(s.type)||secs.some(x=>x.id===s.id))return;
+      let at=0;for(let j=i-1;j>=0;j--){const k=secs.findIndex(x=>x.id===p.sections[j].id);if(k>=0){at=k+1;break;}}
+      secs.splice(at,0,s);
+    });
+    out.sections=secs;
+  }
+  if(Array.isArray(out.collections)){
+    const before=new Map((p?.collections||[]).map(c=>[c.id,c]));
+    out.collections=out.collections.map(c=>{
+      const o={...c},old=before.get(c.id);for(const k of V2_COLLECTION){delete o[k];if(old?.[k]!==undefined)o[k]=old[k];}
+      return o;
+    });
+  }
+  if(Array.isArray(out.banners)){
+    const before=new Map((p?.banners||[]).map(b=>[b.id,b.options?.mobileText]));
+    out.banners=out.banners.map(b=>{
+      const {mobileText,...o}=b.options||{},keep=before.get(b.id);
+      return {...b,options:{...o,...(keep?{mobileText:keep}:{})}};
+    });
+  }
+  if(Array.isArray(p?.rank))out.rank=p.rank;else delete out.rank;
+  // Normaliza de novo: limites, coleções e banners apagados no app antigo e produtos fora da loja continuam valendo.
+  const norm=Theme.extras(out,{productIds:options.productIds});
+  for(const k of ['theme','collections','sections','rank'])if(norm[k]!==undefined)out[k]=norm[k];
+  return out;
+}
+// Partes da Loja 2.0 dentro de um layout (para a loja pública de empresa sem a liberação "storefront2").
+function withoutStorefront2(layout){
+  if(layout?.version!==2)return layout;
+  const out={...layout};delete out.rank;
+  if(Array.isArray(out.sections))out.sections=out.sections.filter(s=>!V2_SECTIONS.has(s.type)).map(s=>{const {look,...rest}=s,lk=oldLook(s.type,look);return lk?{...rest,look:lk}:rest;});
+  if(Array.isArray(out.collections))out.collections=out.collections.map(c=>{const o={...c};for(const k of V2_COLLECTION)delete o[k];return o;});
+  if(Array.isArray(out.banners))out.banners=out.banners.map(b=>{if(!b.options?.mobileText)return b;const {mobileText,...o}=b.options;return {...b,options:o};});
+  return out;
+}
+module.exports={readLayout,publicLayout,keepStudioBlocks,keepStorefront2,withoutStorefront2};
